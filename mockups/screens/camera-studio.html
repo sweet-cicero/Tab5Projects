@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Camera &amp; Kid Filter Studio · Tab5 Explorer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e5ff'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='16' font-weight='bold' text-anchor='middle' fill='%2307111f'%3ET5%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .cam-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 12px;
+    }
+
+    .cam-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 320px;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .viewfinder-panel {
+      position: relative;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .viewfinder-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: #040a14;
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .viewfinder-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .hud-overlay {
+      position: absolute;
+      inset: 12px 14px auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      font-size: var(--text-sm);
+      font-weight: 700;
+      color: #f3f8ff;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.85);
+    }
+
+    .flash-layer {
+      position: absolute;
+      inset: 0;
+      background: #ffffff;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+
+    .flash-layer.active {
+      opacity: 0.88;
+      transition: none;
+    }
+
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .cam-sidebar {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .shutter-btn {
+      width: 100%;
+      padding: 13px 18px;
+      font-size: var(--text-heading);
+      border-radius: var(--radius-md);
+    }
+
+    .webcam-toggle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 8px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-tint);
+      color: var(--accent-cyan);
+      font-size: var(--text-body);
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-out);
+    }
+
+    .webcam-toggle:hover {
+      background: var(--bg-tint-strong);
+    }
+
+    .thumb-strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      overflow-y: auto;
+      min-height: 0;
+      flex: 1;
+      align-content: start;
+    }
+
+    .thumb-item {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-tint);
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-out), transform 150ms var(--ease-out);
+    }
+
+    .thumb-item:hover {
+      background: var(--bg-tint-strong);
+      transform: translateY(-1px);
+    }
+
+    .thumb-item img {
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      border-radius: 6px;
+      display: block;
+      background: #06101e;
+    }
+
+    .thumb-caption {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 959px) {
+      .cam-grid {
+        grid-template-columns: 1fr;
+      }
+      .viewfinder-stage {
+        min-height: 320px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to Home Mission Control">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Tab5 capability labs">
+        <a href="imu-lab.html" class="nav-link">Motion</a>
+        <a href="wireless-radar.html" class="nav-link">Radar</a>
+        <a href="camera-studio.html" class="nav-link">Camera</a>
+        <a href="sound-lab.html" class="nav-link">Sound</a>
+        <a href="hardware-deck.html" class="nav-link">Deck</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <span class="status-item">SC2356 CSI · <strong>2.0 MP</strong></span>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace cam-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>2MP Camera Viewfinder &amp; Kid Filter Studio</h1>
+          <p class="lab-subtitle">SmartSens SC2356 MIPI-CSI stream processed in real time by ESP32-P4 Pixel Accelerator</p>
+        </div>
+
+        <button type="button" class="webcam-toggle" id="webcamBtn">Test With PC Webcam</button>
+      </div>
+
+      <div class="cam-grid">
+        <!-- Left: Live Viewfinder + Vision Filter Bar -->
+        <section class="panel viewfinder-panel">
+          <div class="viewfinder-stage">
+            <canvas id="camCanvas" width="640" height="360" aria-label="Live camera viewfinder with kid vision filters"></canvas>
+            <div class="hud-overlay num">
+              <span id="hudLeft">SC2356 · 1280×720 HD · Normal HD</span>
+              <span id="hudFps">30 FPS · XCLK 24 MHz</span>
+            </div>
+            <div class="flash-layer" id="flashLayer"></div>
+          </div>
+
+          <div class="filter-bar">
+            <div class="seg-control amber" role="radiogroup" aria-label="Kid camera vision filters">
+              <label><input type="radio" name="camFilter" value="normal" checked>Normal HD</label>
+              <label><input type="radio" name="camFilter" value="thermal">Thermal Heat-Map</label>
+              <label><input type="radio" name="camFilter" value="edge">Cyber Edge-Glow</label>
+              <label><input type="radio" name="camFilter" value="pixel">Pixel-Bot 8-Bit</label>
+              <label><input type="radio" name="camFilter" value="night">Night-Vision</label>
+            </div>
+            <span class="panel-note" id="camSourceNote">Web mockup preview (Tab5 streams live SC2356 camera)</span>
+          </div>
+        </section>
+
+        <!-- Right: Shutter + MicroSD Gallery Strip -->
+        <section class="panel cam-sidebar">
+          <div>
+            <button type="button" class="btn-primary coral shutter-btn" id="shutterBtn">
+              Snap Photo to MicroSD
+            </button>
+            <ul class="metric-list" style="margin-top:10px;">
+              <li class="metric-row">
+                <span class="metric-label">Sensor &amp; Bus</span>
+                <span class="metric-val">SC2356 · I2C 0x36</span>
+              </li>
+              <li class="metric-row">
+                <span class="metric-label">Storage Path</span>
+                <span class="metric-val">/sdcard/DCIM/</span>
+              </li>
+            </ul>
+          </div>
+
+          <div style="display:flex;flex-direction:column;min-height:0;flex:1;">
+            <div class="panel-head" style="margin-bottom:8px;">
+              <h2>MicroSD Captures</h2>
+              <span class="panel-note num" id="shotCountNote">0 saved</span>
+            </div>
+            <div class="thumb-strip" id="thumbStrip" aria-label="Captured MicroSD photo thumbnails"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <video id="hiddenVideo" playsinline muted style="display:none;"></video>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const camCanvas = document.getElementById('camCanvas');
+      const ctx = camCanvas.getContext('2d', { willReadFrequently: true });
+      const offscreen = document.createElement('canvas');
+      offscreen.width = 320;
+      offscreen.height = 180;
+      const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+
+      const hudLeft = document.getElementById('hudLeft');
+      const hudFps = document.getElementById('hudFps');
+      const flashLayer = document.getElementById('flashLayer');
+      const shutterBtn = document.getElementById('shutterBtn');
+      const thumbStrip = document.getElementById('thumbStrip');
+      const shotCountNote = document.getElementById('shotCountNote');
+      const webcamBtn = document.getElementById('webcamBtn');
+      const camSourceNote = document.getElementById('camSourceNote');
+      const hiddenVideo = document.getElementById('hiddenVideo');
+
+      let activeFilter = 'normal';
+      let usingWebcam = false;
+      let webcamStream = null;
+      let shotIndex = 1;
+      let lastFrameTime = performance.now();
+      let smoothFps = 30;
+
+      const FILTER_NAMES = {
+        normal: 'Normal HD',
+        thermal: 'Thermal Heat-Map',
+        edge: 'Cyber Edge-Glow',
+        pixel: 'Pixel-Bot 8-Bit',
+        night: 'Night-Vision'
+      };
+
+      document.querySelectorAll('input[name="camFilter"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (!r.checked) return;
+          activeFilter = r.value;
+          hudLeft.textContent = 'SC2356 · 1280×720 HD · ' + FILTER_NAMES[activeFilter];
+          if (window.Tab5Sim) window.Tab5Sim.playTone(540, 0.08, 'triangle', 0.1);
+        });
+      });
+
+      webcamBtn.addEventListener('click', function () {
+        if (usingWebcam) {
+          if (webcamStream) {
+            webcamStream.getTracks().forEach(function (t) { t.stop(); });
+          }
+          usingWebcam = false;
+          webcamBtn.textContent = 'Test With PC Webcam';
+          camSourceNote.textContent = 'Web mockup preview (Tab5 streams live SC2356 camera)';
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          camSourceNote.textContent = 'Webcam unavailable, running Robo-Lab simulator';
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } })
+          .then(function (stream) {
+            webcamStream = stream;
+            hiddenVideo.srcObject = stream;
+            hiddenVideo.play();
+            usingWebcam = true;
+            webcamBtn.textContent = 'Switch to Robo-Lab Sim';
+            camSourceNote.textContent = 'Live USB/host webcam active';
+          })
+          .catch(function () {
+            camSourceNote.textContent = 'No webcam permission, running Robo-Lab simulator';
+          });
+      });
+
+      function drawProceduralScene(t) {
+        const w = offscreen.width;
+        const h = offscreen.height;
+
+        // Space lab backdrop gradient
+        const bg = offCtx.createLinearGradient(0, 0, w, h);
+        bg.addColorStop(0, '#102544');
+        bg.addColorStop(0.55, '#1b3f6e');
+        bg.addColorStop(1, '#0d2038');
+        offCtx.fillStyle = bg;
+        offCtx.fillRect(0, 0, w, h);
+
+        // Glowing sun / planet
+        const sunX = 64 + Math.sin(t * 0.7) * 18;
+        const sunY = 46 + Math.cos(t * 0.9) * 10;
+        const sunGrad = offCtx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 34);
+        sunGrad.addColorStop(0, '#fff4b8');
+        sunGrad.addColorStop(0.5, '#ffb300');
+        sunGrad.addColorStop(1, 'rgba(255, 84, 112, 0)');
+        offCtx.fillStyle = sunGrad;
+        offCtx.beginPath();
+        offCtx.arc(sunX, sunY, 34, 0, Math.PI * 2);
+        offCtx.fill();
+
+        // Orbiting ringed planet
+        const px = 252 + Math.cos(t * 0.8) * 20;
+        const py = 52 + Math.sin(t * 1.1) * 12;
+        offCtx.fillStyle = '#18f295';
+        offCtx.beginPath();
+        offCtx.arc(px, py, 16, 0, Math.PI * 2);
+        offCtx.fill();
+        offCtx.strokeStyle = '#00e5ff';
+        offCtx.lineWidth = 3;
+        offCtx.beginPath();
+        offCtx.ellipse(px, py, 28, 7, -0.3, 0, Math.PI * 2);
+        offCtx.stroke();
+
+        // Lab workbench floor
+        offCtx.fillStyle = '#143052';
+        offCtx.fillRect(0, 142, w, 38);
+
+        // Friendly Explorer Robot waving in center
+        const rx = 160 + Math.sin(t * 1.6) * 26;
+        const ry = 92 + Math.abs(Math.sin(t * 3.2)) * -8;
+
+        // Antenna
+        offCtx.strokeStyle = '#ffb300';
+        offCtx.lineWidth = 3;
+        offCtx.beginPath();
+        offCtx.moveTo(rx, ry - 42);
+        offCtx.lineTo(rx, ry - 28);
+        offCtx.stroke();
+        offCtx.fillStyle = '#ff5470';
+        offCtx.beginPath();
+        offCtx.arc(rx, ry - 45, 5, 0, Math.PI * 2);
+        offCtx.fill();
+
+        // Robot head
+        offCtx.fillStyle = '#e8f4ff';
+        offCtx.fillRect(rx - 28, ry - 28, 56, 40);
+        offCtx.fillStyle = '#09192e';
+        offCtx.fillRect(rx - 21, ry - 20, 42, 18);
+
+        // Glowing eyes
+        offCtx.fillStyle = '#00e5ff';
+        offCtx.beginPath();
+        offCtx.arc(rx - 10, ry - 11, 5, 0, Math.PI * 2);
+        offCtx.arc(rx + 10, ry - 11, 5, 0, Math.PI * 2);
+        offCtx.fill();
+
+        // Robot body
+        offCtx.fillStyle = '#3b82f6';
+        offCtx.fillRect(rx - 24, ry + 14, 48, 36);
+        offCtx.fillStyle = '#ffb300';
+        offCtx.fillRect(rx - 12, ry + 22, 24, 14);
+
+        // Waving arms
+        const wave = Math.sin(t * 5.0) * 16;
+        offCtx.strokeStyle = '#18f295';
+        offCtx.lineWidth = 6;
+        offCtx.lineCap = 'round';
+        offCtx.beginPath();
+        offCtx.moveTo(rx - 25, ry + 22);
+        offCtx.lineTo(rx - 44, ry + 6 + wave);
+        offCtx.moveTo(rx + 25, ry + 22);
+        offCtx.lineTo(rx + 44, ry + 6 - wave);
+        offCtx.stroke();
+      }
+
+      function applyFilterAndBlit(t) {
+        const sw = offscreen.width;
+        const sh = offscreen.height;
+
+        if (usingWebcam && hiddenVideo.readyState >= 2) {
+          offCtx.drawImage(hiddenVideo, 0, 0, sw, sh);
+        } else {
+          drawProceduralScene(t);
+        }
+
+        if (activeFilter === 'pixel') {
+          // 8-Bit Pixel-Bot mosaic + color quantization
+          const tinyW = 48;
+          const tinyH = 27;
+          const src = offCtx.getImageData(0, 0, sw, sh).data;
+          ctx.imageSmoothingEnabled = false;
+          const cellW = camCanvas.width / tinyW;
+          const cellH = camCanvas.height / tinyH;
+          for (let gy = 0; gy < tinyH; gy++) {
+            for (let gx = 0; gx < tinyW; gx++) {
+              const sx = Math.floor((gx / tinyW) * sw);
+              const sy = Math.floor((gy / tinyH) * sh);
+              const idx = (sy * sw + sx) * 4;
+              const r = Math.round(src[idx] / 64) * 64;
+              const g = Math.round(src[idx + 1] / 64) * 64;
+              const b = Math.round(src[idx + 2] / 64) * 64;
+              ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+              ctx.fillRect(Math.floor(gx * cellW), Math.floor(gy * cellH), Math.ceil(cellW), Math.ceil(cellH));
+            }
+          }
+          return;
+        }
+
+        if (activeFilter !== 'normal') {
+          const img = offCtx.getImageData(0, 0, sw, sh);
+          const d = img.data;
+
+          if (activeFilter === 'thermal') {
+            for (let i = 0; i < d.length; i += 4) {
+              const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+              if (lum > 195) {
+                d[i] = 255; d[i + 1] = 242; d[i + 2] = 110;
+              } else if (lum > 140) {
+                d[i] = 255; d[i + 1] = 130; d[i + 2] = 40;
+              } else if (lum > 85) {
+                d[i] = 215; d[i + 1] = 38; d[i + 2] = 115;
+              } else {
+                d[i] = 18; d[i + 1] = 34; d[i + 2] = 128;
+              }
+            }
+          } else if (activeFilter === 'night') {
+            for (let i = 0; i < d.length; i += 4) {
+              const py = Math.floor((i / 4) / sw);
+              const scan = py % 2 === 0 ? 1.15 : 0.82;
+              const lum = (0.3 * d[i] + 0.59 * d[i + 1] + 0.11 * d[i + 2]) * 1.35 * scan;
+              d[i] = Math.min(255, lum * 0.18);
+              d[i + 1] = Math.min(255, lum);
+              d[i + 2] = Math.min(255, lum * 0.32);
+            }
+          } else if (activeFilter === 'edge') {
+            const copy = new Uint8ClampedArray(d);
+            for (let y = 1; y < sh - 1; y++) {
+              for (let x = 1; x < sw - 1; x++) {
+                const idx = (y * sw + x) * 4;
+                const left = idx - 4;
+                const right = idx + 4;
+                const up = idx - sw * 4;
+                const down = idx + sw * 4;
+                const gx = Math.abs(copy[right] - copy[left]) + Math.abs(copy[right + 1] - copy[left + 1]);
+                const gy = Math.abs(copy[down] - copy[up]) + Math.abs(copy[down + 1] - copy[up + 1]);
+                const mag = Math.min(255, (gx + gy) * 1.8);
+                d[idx] = mag > 65 ? 0 : 6;
+                d[idx + 1] = mag > 65 ? Math.min(255, mag * 1.2) : 14;
+                d[idx + 2] = mag > 65 ? 255 : 28;
+              }
+            }
+          }
+
+          offCtx.putImageData(img, 0, 0);
+        }
+
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(offscreen, 0, 0, camCanvas.width, camCanvas.height);
+
+        // Reticle corner ticks
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.55)';
+        ctx.lineWidth = 2;
+        const cw = camCanvas.width;
+        const ch = camCanvas.height;
+        const m = 22;
+        const l = 18;
+        ctx.beginPath();
+        ctx.moveTo(m, m + l); ctx.lineTo(m, m); ctx.lineTo(m + l, m);
+        ctx.moveTo(cw - m - l, m); ctx.lineTo(cw - m, m); ctx.lineTo(cw - m, m + l);
+        ctx.moveTo(m, ch - m - l); ctx.lineTo(m, ch - m); ctx.lineTo(m + l, ch - m);
+        ctx.moveTo(cw - m - l, ch - m); ctx.lineTo(cw - m, ch - m); ctx.lineTo(cw - m, ch - m - l);
+        ctx.stroke();
+      }
+
+      function captureThumbnail(silent) {
+        const dataUrl = camCanvas.toDataURL('image/jpeg', 0.82);
+        const name = 'IMG_' + (shotIndex < 10 ? '0' + shotIndex : shotIndex) + '.JPG';
+        shotIndex += 1;
+
+        const card = document.createElement('div');
+        card.className = 'thumb-item';
+        card.innerHTML =
+          '<img src="' + dataUrl + '" alt="Captured Tab5 camera frame ' + name + '">' +
+          '<div class="thumb-caption"><span>' + name + '</span><span>' + FILTER_NAMES[activeFilter].split(' ')[0] + '</span></div>';
+        thumbStrip.prepend(card);
+        shotCountNote.textContent = thumbStrip.children.length + ' saved';
+
+        if (!silent) {
+          flashLayer.classList.add('active');
+          setTimeout(function () {
+            flashLayer.classList.remove('active');
+          }, 80);
+          if (window.Tab5Sim) window.Tab5Sim.playArcadeFX('shutter');
+        }
+      }
+
+      shutterBtn.addEventListener('click', function () {
+        captureThumbnail(false);
+      });
+
+      function loop(now) {
+        const dt = Math.max(1, now - lastFrameTime);
+        lastFrameTime = now;
+        smoothFps = smoothFps * 0.92 + (1000 / dt) * 0.08;
+        hudFps.textContent = Math.min(60, Math.round(smoothFps)) + ' FPS · XCLK 24 MHz';
+
+        applyFilterAndBlit(now / 1000);
+        requestAnimationFrame(loop);
+      }
+
+      // Render two initial sample frames into MicroSD gallery
+      applyFilterAndBlit(0.5);
+      captureThumbnail(true);
+      activeFilter = 'thermal';
+      applyFilterAndBlit(1.4);
+      captureThumbnail(true);
+      activeFilter = 'normal';
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

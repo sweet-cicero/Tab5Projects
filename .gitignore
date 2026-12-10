@@ -1,0 +1,17 @@
+# PlatformIO & Firmware Build Artifacts
+.pio/
+firmware/.pio/
+*.o
+*.d
+*.elf
+*.bin
+*.map
+
+# Python & Node Caches
+__pycache__/
+*.py[cod]
+*.pyc
+
+# OS & Editor Metadata
+.DS_Store
+.vscode/

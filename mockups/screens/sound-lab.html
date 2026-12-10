@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dual-Mic Spectrum &amp; Synth · Tab5 Explorer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e5ff'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='16' font-weight='bold' text-anchor='middle' fill='%2307111f'%3ET5%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .sound-workspace {
+      grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr);
+      gap: 12px;
+    }
+
+    .analyzer-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 260px;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .scope-box {
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: #050d18;
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .scope-box canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .clap-meter-box {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .db-big {
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent-mint);
+    }
+
+    .synth-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .piano-keys {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .piano-key {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 12px 6px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--line-strong);
+      background: linear-gradient(180deg, #162e50 0%, #0d1f38 100%);
+      cursor: pointer;
+      transition: transform 110ms var(--ease-out), background-color 110ms var(--ease-out), border-color 110ms var(--ease-out);
+    }
+
+    .piano-key:hover {
+      border-color: var(--key-color, var(--accent-cyan));
+    }
+
+    .piano-key:active,
+    .piano-key.playing {
+      transform: translateY(3px) scale(0.98);
+      background: var(--key-color, var(--accent-cyan));
+      color: #041320;
+    }
+
+    .key-note {
+      font-size: var(--text-heading);
+      font-weight: 700;
+    }
+
+    .key-hz {
+      font-size: var(--text-sm);
+      opacity: 0.82;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .fx-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .fx-pad {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 10px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--pad-color, var(--accent-cyan));
+      background: rgba(255, 255, 255, 0.04);
+      cursor: pointer;
+      text-align: left;
+      transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out);
+    }
+
+    .fx-pad:hover {
+      background: rgba(255, 255, 255, 0.09);
+    }
+
+    .fx-pad:active {
+      transform: scale(0.96);
+    }
+
+    .fx-title {
+      font-size: var(--text-body);
+      font-weight: 700;
+      color: var(--pad-color, var(--accent-cyan));
+    }
+
+    .fx-sub {
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+
+    .hp-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 8px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--bg-tint);
+      font-size: var(--text-sm);
+      font-weight: 700;
+      white-space: nowrap;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+
+    @media (max-width: 959px) {
+      .sound-workspace {
+        grid-template-rows: auto auto auto;
+      }
+      .analyzer-row,
+      .synth-row {
+        grid-template-columns: 1fr;
+      }
+      .scope-box {
+        min-height: 180px;
+      }
+      .piano-keys {
+        min-height: 140px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to Home Mission Control">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Tab5 capability labs">
+        <a href="imu-lab.html" class="nav-link">Motion</a>
+        <a href="wireless-radar.html" class="nav-link">Radar</a>
+        <a href="camera-studio.html" class="nav-link">Camera</a>
+        <a href="sound-lab.html" class="nav-link">Sound</a>
+        <a href="hardware-deck.html" class="nav-link">Deck</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <span class="status-item">ES7210 + ES8388 · <strong>48 kHz</strong></span>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace sound-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>Dual-Mic Spectrum &amp; Speaker Synth Soundboard</h1>
+          <p class="lab-subtitle">ES7210 front stereo mic array + ES8388 audio codec &amp; NS4150B 1W Class-D speaker</p>
+        </div>
+
+        <button type="button" class="hp-switch" id="hpToggleBtn" aria-pressed="false">
+          <span id="hpStatusText">Output: 1W Speaker (3.5mm Jack Empty)</span>
+        </button>
+      </div>
+
+      <!-- Top Row: Dual-Mic Oscilloscope + 32-Band Rainbow FFT + dB Clap Meter -->
+      <div class="analyzer-row">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>ES7210 Stereo Oscilloscope</h2>
+            <span class="panel-note">Mic L (Cyan) · Mic R (Mint)</span>
+          </div>
+          <div class="scope-box">
+            <canvas id="oscCanvas" width="380" height="175" aria-label="Dual microphone stereo waveform oscilloscope"></canvas>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>32-Band Rainbow FFT Spectrum</h2>
+            <span class="panel-note" id="peakHzNote">Peak: 440 Hz</span>
+          </div>
+          <div class="scope-box">
+            <canvas id="fftCanvas" width="460" height="175" aria-label="32-band rainbow FFT spectrum analyzer"></canvas>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Clap &amp; dB Meter</h2>
+            <span class="panel-note">I2C 0x40</span>
+          </div>
+          <div class="clap-meter-box">
+            <div>
+              <div class="db-big" id="dbValue">42 dB</div>
+              <p class="panel-note" id="clapStateNote">Quiet explorer room</p>
+            </div>
+            <div class="gauge-track" style="height:12px;">
+              <div class="gauge-fill" id="dbGauge" style="width:36%;background:linear-gradient(90deg,var(--accent-mint),var(--accent-amber),var(--accent-coral));"></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;font-size:var(--text-sm);color:var(--text-muted);">
+              <span>Claps counted: <strong id="clapCount" style="color:var(--accent-amber);">0</strong></span>
+            </div>
+            <button type="button" class="btn-primary amber" id="clapBtn" style="width:100%;">Test Loud Clap!</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Bottom Row: 8-Key Speaker Synth Piano + 4 Arcade Sound FX Pads -->
+      <div class="synth-row">
+        <section class="panel">
+          <div class="panel-head">
+            <h2>8-Key Speaker Touch Synth (C4 to C5)</h2>
+            <div class="seg-control" role="radiogroup" aria-label="Synth oscillator waveform">
+              <label><input type="radio" name="waveType" value="triangle" checked>Triangle</label>
+              <label><input type="radio" name="waveType" value="square">8-Bit Square</label>
+              <label><input type="radio" name="waveType" value="sawtooth">Synth Saw</label>
+              <label><input type="radio" name="waveType" value="sine">Pure Sine</label>
+            </div>
+          </div>
+          <div class="piano-keys" id="pianoKeys" role="group" aria-label="8-key touch synth piano"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h2>Arcade Sound FX Pads</h2>
+            <span class="panel-note">ES8388 I2S GPIO 26</span>
+          </div>
+          <div class="fx-grid">
+            <button type="button" class="fx-pad" data-fx="laser" style="--pad-color: var(--accent-coral);">
+              <span class="fx-title">Laser Blast</span>
+              <span class="fx-sub">980 → 140 Hz sweep</span>
+            </button>
+            <button type="button" class="fx-pad" data-fx="robot" style="--pad-color: var(--accent-cyan);">
+              <span class="fx-title">Robot Beep</span>
+              <span class="fx-sub">4-step square chirp</span>
+            </button>
+            <button type="button" class="fx-pad" data-fx="powerup" style="--pad-color: var(--accent-mint);">
+              <span class="fx-title">Power-Up</span>
+              <span class="fx-sub">5-note coin arpeggio</span>
+            </button>
+            <button type="button" class="fx-pad" data-fx="alarm" style="--pad-color: var(--accent-amber);">
+              <span class="fx-title">Space Alarm</span>
+              <span class="fx-sub">Dual-siren alert</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const oscCanvas = document.getElementById('oscCanvas');
+      const fftCanvas = document.getElementById('fftCanvas');
+      const oscCtx = oscCanvas.getContext('2d');
+      const fftCtx = fftCanvas.getContext('2d');
+
+      const pianoKeysEl = document.getElementById('pianoKeys');
+      const peakHzNote = document.getElementById('peakHzNote');
+      const dbValueEl = document.getElementById('dbValue');
+      const dbGaugeEl = document.getElementById('dbGauge');
+      const clapStateNote = document.getElementById('clapStateNote');
+      const clapCountEl = document.getElementById('clapCount');
+      const clapBtn = document.getElementById('clapBtn');
+      const hpToggleBtn = document.getElementById('hpToggleBtn');
+      const hpStatusText = document.getElementById('hpStatusText');
+
+      const NOTES = [
+        { note: 'C4', hz: 262, color: '#ff5470', band: 5 },
+        { note: 'D4', hz: 294, color: '#ff8a3d', band: 8 },
+        { note: 'E4', hz: 330, color: '#ffb300', band: 11 },
+        { note: 'F4', hz: 349, color: '#a8ff35', band: 14 },
+        { note: 'G4', hz: 392, color: '#18f295', band: 18 },
+        { note: 'A4', hz: 440, color: '#00e5ff', band: 21 },
+        { note: 'B4', hz: 494, color: '#3b82f6', band: 25 },
+        { note: 'C5', hz: 523, color: '#c084fc', band: 28 }
+      ];
+
+      let waveType = 'triangle';
+      let activeSynthHz = 440;
+      let synthEnergy = 0;
+      let activeBand = 15;
+      let clapBoost = 0;
+      let claps = 0;
+      let hpInserted = false;
+      const fftValues = new Array(32).fill(0.2);
+
+      NOTES.forEach(function (n) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'piano-key';
+        btn.style.setProperty('--key-color', n.color);
+        btn.innerHTML =
+          '<span class="key-note">' + n.note + '</span>' +
+          '<span class="key-hz">' + n.hz + ' Hz</span>';
+
+        function triggerKey() {
+          activeSynthHz = n.hz;
+          activeBand = n.band;
+          synthEnergy = 1.0;
+          peakHzNote.textContent = 'Peak: ' + n.hz + ' Hz (' + n.note + ')';
+          btn.classList.add('playing');
+          setTimeout(function () { btn.classList.remove('playing'); }, 220);
+          if (window.Tab5Sim) {
+            window.Tab5Sim.playTone(n.hz, 0.32, waveType, 0.2);
+          }
+        }
+
+        btn.addEventListener('click', triggerKey);
+        pianoKeysEl.appendChild(btn);
+      });
+
+      document.querySelectorAll('input[name="waveType"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (r.checked) waveType = r.value;
+        });
+      });
+
+      document.querySelectorAll('[data-fx]').forEach(function (pad) {
+        pad.addEventListener('click', function () {
+          const kind = pad.getAttribute('data-fx');
+          synthEnergy = 1.15;
+          activeBand = kind === 'laser' ? 26 : kind === 'robot' ? 14 : kind === 'powerup' ? 22 : 19;
+          activeSynthHz = 520 + activeBand * 14;
+          peakHzNote.textContent = 'FX: ' + pad.querySelector('.fx-title').textContent;
+          if (window.Tab5Sim) window.Tab5Sim.playArcadeFX(kind);
+        });
+      });
+
+      clapBtn.addEventListener('click', function () {
+        clapBoost = 1.3;
+        claps += 1;
+        clapCountEl.textContent = String(claps);
+        clapStateNote.textContent = 'CLAP SPIKE DETECTED!';
+        if (window.Tab5Sim) window.Tab5Sim.playTone(190, 0.09, 'sawtooth', 0.2);
+        setTimeout(function () {
+          clapStateNote.textContent = 'Quiet explorer room';
+        }, 1200);
+      });
+
+      hpToggleBtn.addEventListener('click', function () {
+        hpInserted = !hpInserted;
+        hpToggleBtn.setAttribute('aria-pressed', hpInserted ? 'true' : 'false');
+        hpStatusText.textContent = hpInserted
+          ? 'Output: 3.5mm Stereo Headphones Plugged In'
+          : 'Output: 1W Speaker (3.5mm Jack Empty)';
+        if (window.Tab5Sim) window.Tab5Sim.playTone(hpInserted ? 660 : 440, 0.1, 'sine', 0.12);
+      });
+
+      function resizeCanvases() {
+        [oscCanvas, fftCanvas].forEach(function (c) {
+          const rect = c.parentElement.getBoundingClientRect();
+          if (rect.width > 20 && rect.height > 20) {
+            c.width = Math.round(rect.width);
+            c.height = Math.round(rect.height);
+          }
+        });
+      }
+      window.addEventListener('resize', resizeCanvases);
+      resizeCanvases();
+
+      function drawOscilloscope(t) {
+        const w = oscCanvas.width;
+        const h = oscCanvas.height;
+        oscCtx.clearRect(0, 0, w, h);
+
+        oscCtx.strokeStyle = 'rgba(148, 189, 235, 0.14)';
+        oscCtx.lineWidth = 1;
+        oscCtx.beginPath();
+        oscCtx.moveTo(0, h / 2);
+        oscCtx.lineTo(w, h / 2);
+        oscCtx.stroke();
+
+        const amp = 0.22 + synthEnergy * 0.55 + clapBoost * 0.65;
+        const freqScale = activeSynthHz / 110;
+
+        // Mic Left (Cyan)
+        oscCtx.strokeStyle = '#00e5ff';
+        oscCtx.lineWidth = 2.2;
+        oscCtx.beginPath();
+        for (let x = 0; x < w; x += 3) {
+          const phase = (x / w) * Math.PI * 2 * freqScale + t * 9;
+          let sample = Math.sin(phase);
+          if (waveType === 'square') sample = sample >= 0 ? 0.85 : -0.85;
+          const noise = clapBoost > 0.1 ? (Math.random() - 0.5) * clapBoost : Math.sin(x * 0.09 - t * 4) * 0.15;
+          const y = h * 0.36 + (sample * amp + noise * 0.4) * (h * 0.26);
+          if (x === 0) oscCtx.moveTo(x, y);
+          else oscCtx.lineTo(x, y);
+        }
+        oscCtx.stroke();
+
+        // Mic Right (Mint, slight stereo phase offset)
+        oscCtx.strokeStyle = '#18f295';
+        oscCtx.lineWidth = 2.2;
+        oscCtx.beginPath();
+        for (let x = 0; x < w; x += 3) {
+          const phase = (x / w) * Math.PI * 2 * freqScale + t * 9 + 0.65;
+          let sample = Math.sin(phase);
+          if (waveType === 'sawtooth') sample = ((phase / Math.PI) % 2) - 1;
+          const noise = clapBoost > 0.1 ? (Math.random() - 0.5) * clapBoost : Math.cos(x * 0.08 + t * 3.5) * 0.15;
+          const y = h * 0.68 + (sample * amp + noise * 0.4) * (h * 0.26);
+          if (x === 0) oscCtx.moveTo(x, y);
+          else oscCtx.lineTo(x, y);
+        }
+        oscCtx.stroke();
+      }
+
+      function drawFFT(t) {
+        const w = fftCanvas.width;
+        const h = fftCanvas.height;
+        fftCtx.clearRect(0, 0, w, h);
+
+        const bars = 32;
+        const gap = 3;
+        const barW = (w - gap * (bars + 1)) / bars;
+
+        for (let i = 0; i < bars; i++) {
+          const ambient = 0.14 + (Math.sin(t * 3.6 + i * 0.45) * 0.5 + 0.5) * 0.22;
+          const dist = Math.abs(i - activeBand);
+          const synthPeak = Math.max(0, 1 - dist / 4.2) * synthEnergy * 0.85;
+          const clapBroad = clapBoost * (0.45 + Math.random() * 0.5);
+          const target = Math.min(0.97, ambient + synthPeak + clapBroad);
+          fftValues[i] = fftValues[i] * 0.75 + target * 0.25;
+
+          const bh = Math.max(6, fftValues[i] * (h - 18));
+          const x = gap + i * (barW + gap);
+          const y = h - bh - 6;
+          const hue = Math.round((i / bars) * 300);
+
+          fftCtx.fillStyle = 'hsl(' + hue + ', 92%, 58%)';
+          fftCtx.fillRect(x, y, barW, bh);
+        }
+      }
+
+      function animate(now) {
+        const t = now / 1000;
+        synthEnergy *= 0.955;
+        clapBoost *= 0.90;
+
+        const db = Math.min(96, Math.round(40 + Math.sin(t * 2.3) * 3 + synthEnergy * 28 + clapBoost * 46));
+        dbValueEl.textContent = db + ' dB';
+        dbGaugeEl.style.width = Math.min(100, Math.max(12, ((db - 28) / 70) * 100)).toFixed(0) + '%';
+
+        drawOscilloscope(t);
+        drawFFT(t);
+        requestAnimationFrame(animate);
+      }
+
+      requestAnimationFrame(animate);
+    })();
+  </script>
+</body>
+</html>

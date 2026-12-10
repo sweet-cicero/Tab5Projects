@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tab5 Explorer Mission Control</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e5ff'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='16' font-weight='bold' text-anchor='middle' fill='%2307111f'%3ET5%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .home-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+      padding: 10px 16px 12px;
+    }
+
+    .home-hero-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .home-hero-bar h1 {
+      margin: 0;
+      font-size: 1.5625rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+
+    .home-hero-sub {
+      margin: 2px 0 0;
+      font-size: var(--text-body);
+      color: var(--text-muted);
+    }
+
+    .home-hero-sub strong {
+      color: var(--accent-amber);
+      font-weight: 700;
+    }
+
+    .launcher-rows {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .row-top-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .row-bottom-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .lab-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 15px 18px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-panel);
+      border: 1px solid var(--line);
+      overflow: hidden;
+      transition: transform 170ms var(--ease-out), border-color 170ms var(--ease-out), background-color 170ms var(--ease-out);
+    }
+
+    .lab-tile::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 4px;
+      background: var(--tile-accent, var(--accent-cyan));
+    }
+
+    .lab-tile:hover {
+      transform: translateY(-2px);
+      border-color: var(--tile-accent, var(--accent-cyan));
+      background: var(--bg-elevated);
+    }
+
+    .lab-tile:active {
+      transform: scale(0.985);
+    }
+
+    .tile-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .tile-top h2 {
+      margin: 0 0 7px;
+      font-size: var(--text-heading);
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .tile-desc {
+      margin: 0;
+      font-size: var(--text-body);
+      color: var(--text-muted);
+      max-width: 46ch;
+    }
+
+    .tile-art {
+      width: 66px;
+      height: 66px;
+      flex-shrink: 0;
+    }
+
+    .tile-art.wide {
+      width: 96px;
+      height: 66px;
+    }
+
+    .tile-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-top: 11px;
+      border-top: 1px solid var(--line);
+      font-size: var(--text-sm);
+    }
+
+    .tile-idea {
+      color: var(--text-muted);
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tile-open {
+      font-weight: 700;
+      color: var(--tile-accent, var(--accent-cyan));
+      white-space: nowrap;
+    }
+
+    @media (max-width: 959px) {
+      .launcher-rows,
+      .row-top-3,
+      .row-bottom-2 {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto;
+      }
+      .home-hero-bar {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell with-ticker">
+    <header class="topbar">
+      <a href="home.html" class="brand-link">
+        <span class="brand-mark">T5</span>
+        <span>Tab5 Explorer Lab</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Tab5 capability labs">
+        <a href="home.html" class="nav-link">Home</a>
+        <a href="imu-lab.html" class="nav-link">Motion</a>
+        <a href="wireless-radar.html" class="nav-link">Radar</a>
+        <a href="camera-studio.html" class="nav-link">Camera</a>
+        <a href="sound-lab.html" class="nav-link">Sound</a>
+        <a href="hardware-deck.html" class="nav-link">Deck</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <span class="status-item" title="Wi-Fi 6 and Bluetooth 5 active">
+          <svg class="status-icon" viewBox="0 0 20 20" fill="none" stroke="#18f295" stroke-width="2" stroke-linecap="round">
+            <path d="M2.5 7.5a11 11 0 0 1 15 0"/>
+            <path d="M5.5 10.8a7 7 0 0 1 9 0"/>
+            <circle cx="10" cy="14.5" r="1.4" fill="#18f295" stroke="none"/>
+          </svg>
+          <span>Wi-Fi 6 · BLE 5</span>
+        </span>
+        <span class="status-item" title="Real-Time Clock">
+          <strong data-rtc-clock>12:00:00</strong>
+        </span>
+        <span class="status-item" title="Battery Level">
+          <svg class="status-icon" viewBox="0 0 20 20" fill="none">
+            <rect x="2" y="5" width="14" height="10" rx="2.5" stroke="#00e5ff" stroke-width="1.8"/>
+            <rect x="4" y="7" width="9" height="6" rx="1" fill="#18f295"/>
+            <path d="M17.5 8v4" stroke="#00e5ff" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <strong>94% ⚡</strong>
+        </span>
+      </div>
+    </header>
+
+    <main class="workspace home-workspace">
+      <div class="home-hero-bar">
+        <div style="min-width:0;">
+          <h1>Tap any lab to test Donnie's M5Stack Tab5 superpowers</h1>
+          <p class="home-hero-sub" id="ideaBannerText">
+            <strong>Cool Idea:</strong> Turn your Tab5 into a tilt-controlled space pinball game or secret spy radar!
+          </p>
+        </div>
+
+        <button type="button" class="btn-primary amber" id="ideaSparkBtn">
+          New Build Idea!
+        </button>
+      </div>
+
+      <section class="launcher-rows" aria-label="Capability launcher tiles">
+        <!-- Top Row: 3 Capability Cards -->
+        <div class="row-top-3">
+          <a href="imu-lab.html" class="lab-tile" style="--tile-accent: var(--accent-cyan);">
+            <div class="tile-top">
+              <div>
+                <h2>Tilt &amp; Gravity Marble Lab</h2>
+                <p class="tile-desc">Roll a glowing marble through a neon maze by tilting the screen, test Moon gravity, and shake for boost.</p>
+              </div>
+              <svg class="tile-art" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <circle cx="32" cy="32" r="26" stroke="rgba(0,229,255,0.28)" stroke-width="2"/>
+                <g id="miniHorizon">
+                  <line x1="10" y1="32" x2="54" y2="32" stroke="#00e5ff" stroke-width="2.5" stroke-linecap="round"/>
+                  <rect x="22" y="22" width="20" height="20" rx="4" stroke="#18f295" stroke-width="2.2" fill="rgba(0,229,255,0.14)"/>
+                  <circle cx="35" cy="29" r="4.5" fill="#ffb300"/>
+                </g>
+              </svg>
+            </div>
+            <div class="tile-footer">
+              <span class="tile-idea">Idea: Tilt racing games &amp; shake dice</span>
+              <span class="tile-open">Play Lab →</span>
+            </div>
+          </a>
+
+          <a href="wireless-radar.html" class="lab-tile" style="--tile-accent: var(--accent-mint);">
+            <div class="tile-top">
+              <div>
+                <h2>Wi-Fi 6 &amp; Bluetooth Radar</h2>
+                <p class="tile-desc">Sweep the room for invisible radio waves, see distance rings for nearby gadgets, and lock onto signals.</p>
+              </div>
+              <svg class="tile-art" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <circle cx="32" cy="32" r="26" stroke="rgba(24,242,149,0.28)" stroke-width="2"/>
+                <circle cx="32" cy="32" r="16" stroke="rgba(24,242,149,0.22)" stroke-width="1.6"/>
+                <g id="miniRadarSweep">
+                  <path d="M32 32 L54 19 A26 26 0 0 1 58 32 Z" fill="rgba(24,242,149,0.32)"/>
+                  <line x1="32" y1="32" x2="54" y2="19" stroke="#18f295" stroke-width="2.4" stroke-linecap="round"/>
+                </g>
+                <circle cx="43" cy="22" r="3" fill="#a8ff35"/>
+                <circle cx="21" cy="40" r="2.8" fill="#00e5ff"/>
+              </svg>
+            </div>
+            <div class="tile-footer">
+              <span class="tile-idea">Idea: Bluetooth treasure-hunt tracker</span>
+              <span class="tile-open">Open Radar →</span>
+            </div>
+          </a>
+
+          <a href="camera-studio.html" class="lab-tile" style="--tile-accent: var(--accent-coral);">
+            <div class="tile-top">
+              <div>
+                <h2>Camera &amp; Kid Filter Studio</h2>
+                <p class="tile-desc">Transform the camera feed with Thermal Heat-Map, Cyber Edge-Glow, 8-Bit Pixel-Bot, and Night-Vision.</p>
+              </div>
+              <svg class="tile-art" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                <rect x="8" y="15" width="48" height="36" rx="9" stroke="#ff5470" stroke-width="2.2" fill="rgba(255,84,112,0.1)"/>
+                <circle cx="32" cy="33" r="11" stroke="#ffb300" stroke-width="2.4"/>
+                <circle cx="32" cy="33" r="5" fill="#ff5470"/>
+                <circle cx="47" cy="22" r="2.4" fill="#18f295"/>
+              </svg>
+            </div>
+            <div class="tile-footer">
+              <span class="tile-idea">Idea: Spy night-goggles &amp; comic booth</span>
+              <span class="tile-open">Open Camera →</span>
+            </div>
+          </a>
+        </div>
+
+        <!-- Bottom Row: 2 Wide Hero Capability Cards -->
+        <div class="row-bottom-2">
+          <a href="sound-lab.html" class="lab-tile" style="--tile-accent: var(--accent-sky);">
+            <div class="tile-top">
+              <div>
+                <h2>Dual-Mic Spectrum &amp; Synth Soundboard</h2>
+                <p class="tile-desc">Clap or talk to make the 32-band rainbow visualizer dance, then play songs on the 8-key speaker synth piano and laser sound pads.</p>
+              </div>
+              <svg class="tile-art wide" viewBox="0 0 96 64" fill="none" aria-hidden="true">
+                <rect x="8" y="34" width="7" height="18" rx="3.5" fill="#00e5ff" id="eqBar0"/>
+                <rect x="19" y="22" width="7" height="30" rx="3.5" fill="#3b82f6" id="eqBar1"/>
+                <rect x="30" y="14" width="7" height="38" rx="3.5" fill="#18f295" id="eqBar2"/>
+                <rect x="41" y="25" width="7" height="27" rx="3.5" fill="#a8ff35" id="eqBar3"/>
+                <rect x="52" y="18" width="7" height="34" rx="3.5" fill="#ffb300" id="eqBar4"/>
+                <rect x="63" y="28" width="7" height="24" rx="3.5" fill="#ff8a3d" id="eqBar5"/>
+                <rect x="74" y="16" width="7" height="36" rx="3.5" fill="#ff5470" id="eqBar6"/>
+              </svg>
+            </div>
+            <div class="tile-footer">
+              <span class="tile-idea">Idea: Clap-activated room alarm, beatbox DJ pad &amp; robot soundboard</span>
+              <span class="tile-open">Jam Now →</span>
+            </div>
+          </a>
+
+          <a href="hardware-deck.html" class="lab-tile" style="--tile-accent: var(--accent-lime);">
+            <div class="tile-top">
+              <div>
+                <h2>5-Finger Neon Paint, Timer &amp; Gadget Deck</h2>
+                <p class="tile-desc">Draw glowing trails with 5 fingers at once, run the race stopwatch, watch live battery gauges, and plug in USB gamepads or robot lights.</p>
+              </div>
+              <svg class="tile-art wide" viewBox="0 0 96 64" fill="none" aria-hidden="true">
+                <path d="M12 44 Q30 16 48 34 T84 22" stroke="#00e5ff" stroke-width="3" stroke-linecap="round"/>
+                <path d="M12 52 Q30 24 48 42 T84 30" stroke="#18f295" stroke-width="3" stroke-linecap="round"/>
+                <path d="M12 36 Q30 8 48 26 T84 14" stroke="#ffb300" stroke-width="3" stroke-linecap="round"/>
+                <circle cx="84" cy="14" r="4" fill="#ffb300"/>
+                <circle cx="84" cy="22" r="4" fill="#00e5ff"/>
+                <circle cx="84" cy="30" r="4" fill="#18f295"/>
+              </svg>
+            </div>
+            <div class="tile-footer">
+              <span class="tile-idea">Idea: 5-finger fireworks art pad, race lap timer &amp; rover controller</span>
+              <span class="tile-open">Open Deck →</span>
+            </div>
+          </a>
+        </div>
+      </section>
+    </main>
+
+    <footer class="sensor-ticker status-telemetry" aria-label="Live onboard sensor stream">
+      <div class="ticker-items">
+        <span class="ticker-item">Tilt Sensor: <strong id="tickImu">Pitch +3.4° · Roll -1.2°</strong></span>
+        <span class="ticker-item">Wireless Radar: <strong id="tickWifi">7 Wi-Fi · 5 Bluetooth</strong></span>
+        <span class="ticker-item">Dual Mics: <strong id="tickAudio">42 dB room level</strong></span>
+        <span class="ticker-item">Battery Pack: <strong data-batt-volt>8.06 V</strong> · <strong data-batt-curr>+415 mA</strong></span>
+        <span class="ticker-item">MicroSD Card: <strong>31.4 GB free</strong></span>
+      </div>
+      <span>5-Finger Touch Ready</span>
+    </footer>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const IDEAS = [
+        'Turn your Tab5 into a tilt-controlled space pinball game or secret spy radar!',
+        'Build a bedroom door guardian that sounds a space siren when someone claps or walks in!',
+        'Make a Bluetooth treasure-hunt scanner that beeps faster as you walk closer to a hidden beacon!',
+        'Create a superhero thermal camera booth that saves comic-book snapshots to the MicroSD card!',
+        'Plug an 8BitDo USB gamepad into the side port and drive a remote-controlled Wi-Fi rover!',
+        'Build a 2-player 5-finger air-hockey table right on the 1280×720 touchscreen!'
+      ];
+
+      let ideaIdx = 0;
+      const ideaBtn = document.getElementById('ideaSparkBtn');
+      const ideaText = document.getElementById('ideaBannerText');
+
+      ideaBtn.addEventListener('click', function () {
+        ideaIdx = (ideaIdx + 1) % IDEAS.length;
+        ideaText.innerHTML = '<strong>Cool Idea:</strong> ' + IDEAS[ideaIdx];
+        if (window.Tab5Sim) {
+          window.Tab5Sim.playArcadeFX('powerup');
+        }
+      });
+
+      const horizon = document.getElementById('miniHorizon');
+      const radarSweep = document.getElementById('miniRadarSweep');
+      const tickImu = document.getElementById('tickImu');
+      const tickAudio = document.getElementById('tickAudio');
+      const eqBars = [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+        return document.getElementById('eqBar' + i);
+      });
+
+      let angle = 0;
+      function animateHome() {
+        if (!window.Tab5Sim || !window.Tab5Sim.prefersReducedMotion()) {
+          const t = performance.now() / 1000;
+          const tilt = Math.sin(t * 1.4) * 11;
+          const pitch = (Math.sin(t * 1.1) * 4.8).toFixed(1);
+          const roll = (Math.cos(t * 0.9) * 3.6).toFixed(1);
+          if (horizon) {
+            horizon.setAttribute('transform', 'rotate(' + tilt.toFixed(1) + ' 32 32)');
+          }
+          angle = (angle + 2.4) % 360;
+          if (radarSweep) {
+            radarSweep.setAttribute('transform', 'rotate(' + angle.toFixed(1) + ' 32 32)');
+          }
+          eqBars.forEach(function (bar, idx) {
+            if (!bar) return;
+            const h = Math.round(14 + (Math.sin(t * 4.2 + idx * 1.1) * 0.5 + 0.5) * 26);
+            bar.setAttribute('y', String(52 - h));
+            bar.setAttribute('height', String(h));
+          });
+          if (tickImu) {
+            tickImu.textContent = 'Pitch ' + (pitch >= 0 ? '+' : '') + pitch + '° · Roll ' + (roll >= 0 ? '+' : '') + roll + '°';
+          }
+          if (tickAudio) {
+            const db = Math.round(39 + (Math.sin(t * 2.7) * 0.5 + 0.5) * 9);
+            tickAudio.textContent = db + ' dB room level';
+          }
+        }
+        requestAnimationFrame(animateHome);
+      }
+      requestAnimationFrame(animateHome);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,524 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Touch, Power &amp; Pin Deck · Tab5 Explorer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e5ff'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='16' font-weight='bold' text-anchor='middle' fill='%2307111f'%3ET5%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .hw-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 12px;
+    }
+
+    .hw-grid {
+      display: grid;
+      grid-template-columns: 440px 360px minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .hw-col {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .paint-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: #040b16;
+      border: 1px solid var(--line);
+      overflow: hidden;
+      cursor: crosshair;
+      touch-action: none;
+    }
+
+    .paint-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .paint-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+
+    .stopwatch-readout {
+      font-size: 1.65rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent-cyan);
+    }
+
+    .pin-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 0;
+      border-top: 1px solid var(--line);
+      font-size: var(--text-sm);
+    }
+
+    .pin-row:first-child {
+      border-top: none;
+      padding-top: 2px;
+    }
+
+    .pin-toggle {
+      min-height: 36px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: rgba(0, 229, 255, 0.08);
+      color: var(--text-primary);
+      font-size: var(--text-sm);
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+
+    .pin-toggle[aria-pressed="true"] {
+      background: var(--accent-mint);
+      border-color: var(--accent-mint);
+      color: #041912;
+    }
+
+    .file-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-top: 6px;
+      font-size: var(--text-sm);
+    }
+
+    .file-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 5px 8px;
+      border-radius: 6px;
+      background: var(--bg-tint);
+      color: var(--text-primary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .file-row span:last-child {
+      color: var(--text-muted);
+    }
+
+    @media (max-width: 959px) {
+      .hw-grid {
+        grid-template-columns: 1fr;
+      }
+      .hw-col {
+        grid-template-rows: auto auto;
+      }
+      .paint-stage {
+        min-height: 280px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to Home Mission Control">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Tab5 capability labs">
+        <a href="imu-lab.html" class="nav-link">Motion</a>
+        <a href="wireless-radar.html" class="nav-link">Radar</a>
+        <a href="camera-studio.html" class="nav-link">Camera</a>
+        <a href="sound-lab.html" class="nav-link">Sound</a>
+        <a href="hardware-deck.html" class="nav-link">Deck</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <span class="status-item">5-Touch · <strong>Power &amp; Pins</strong></span>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace hw-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>Multi-Touch, Power, RTC, Storage &amp; Expansion Deck</h1>
+          <p class="lab-subtitle">GT911 5-point touch, INA226 battery monitor, RX8130CE RTC, MicroSD SDMMC0, USB-A &amp; Grove GPIO</p>
+        </div>
+
+        <div class="seg-control" role="radiogroup" aria-label="Touch brush mode">
+          <label><input type="radio" name="brushMode" value="five" checked>5-Finger Constellation</label>
+          <label><input type="radio" name="brushMode" value="single">Single Neon Finger</label>
+        </div>
+      </div>
+
+      <div class="hw-grid">
+        <!-- Column 1: 5-Point Multi-Touch Neon Finger-Paint Pad -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>5-Point Multi-Touch Pad</h2>
+            <button type="button" class="pin-toggle" id="clearPaintBtn">Clear Canvas</button>
+          </div>
+          <div class="paint-stage" id="paintStage">
+            <canvas id="paintCanvas" width="406" height="440" aria-label="Interactive 5-point multi-touch neon finger paint canvas"></canvas>
+          </div>
+          <div class="paint-footer num">
+            <span id="touchCoordNote">GT911 IRQ GPIO 23 · Drag to paint!</span>
+            <strong id="touchCountNote" style="color:var(--accent-cyan);">5 points ready</strong>
+          </div>
+        </section>
+
+        <!-- Column 2: INA226 Power/Battery + RX8130CE Real-Time Clock & Stopwatch -->
+        <div class="hw-col">
+          <section class="panel" style="justify-content:space-between;">
+            <div class="panel-head">
+              <h2>NP-F550 &amp; INA226 Power</h2>
+              <button type="button" class="pin-toggle" id="chargeModeBtn" aria-pressed="true">USB-C Charging</button>
+            </div>
+            <ul class="metric-list">
+              <li class="metric-row">
+                <span class="metric-label">2S Li-ion Bus Voltage (0x41)</span>
+                <span class="metric-val" id="pwrVolt" style="color:var(--accent-mint);">8.06 V</span>
+              </li>
+              <li class="metric-row">
+                <span class="metric-label">Pack Current &amp; Power</span>
+                <span class="metric-val" id="pwrCurr">+418 mA · 3.37 W</span>
+              </li>
+              <li class="metric-row">
+                <span class="metric-label">IP2326 Charge Level</span>
+                <span class="metric-val">94% (14.8 Wh)</span>
+              </li>
+            </ul>
+            <div class="gauge-track" style="margin-top:6px;">
+              <div class="gauge-fill" id="battBar" style="width:94%;background:linear-gradient(90deg,var(--accent-cyan),var(--accent-mint));"></div>
+            </div>
+          </section>
+
+          <section class="panel" style="justify-content:space-between;">
+            <div class="panel-head">
+              <h2>RX8130CE Clock &amp; Timer</h2>
+              <span class="panel-note" data-rtc-date>2026-12-10</span>
+            </div>
+            <div>
+              <div class="panel-note">Wall-Clock Time (I2C 0x32 · Supercap)</div>
+              <div style="font-size:var(--text-heading);font-weight:700;" class="num" data-rtc-clock>12:00:00</div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding-top:8px;border-top:1px solid var(--line);">
+              <div>
+                <div class="panel-note">Mission Stopwatch</div>
+                <div class="stopwatch-readout" id="swReadout">00:00.0</div>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn-primary" id="swStartBtn" style="padding:7px 13px;">Start</button>
+                <button type="button" class="pin-toggle" id="swResetBtn">Reset</button>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Column 3: MicroSD + USB-A Host + Grove GPIO / RS-485 Playground -->
+        <div class="hw-col">
+          <section class="panel" style="justify-content:space-between;">
+            <div class="panel-head">
+              <h2>MicroSD &amp; USB-A Host</h2>
+              <button type="button" class="pin-toggle" id="usbHostBtn" aria-pressed="true">USB-A 5V ON</button>
+            </div>
+            <div style="font-size:var(--text-sm);color:var(--text-muted);display:flex;justify-content:space-between;">
+              <span>SDMMC0 (GPIO 39..44) · FAT32</span>
+              <strong style="color:var(--text-primary);">31.4 / 32.0 GB free</strong>
+            </div>
+            <div class="file-list">
+              <div class="file-row"><span>/DCIM/IMG_001.JPG</span><span>184 KB</span></div>
+              <div class="file-row"><span>/AUDIO/SYNTH_JAM.WAV</span><span>612 KB</span></div>
+              <div class="file-row"><span>/LOGS/BMI270_FLIGHT.CSV</span><span>48 KB</span></div>
+            </div>
+            <div style="font-size:var(--text-sm);padding-top:6px;border-top:1px solid var(--line);display:flex;justify-content:space-between;">
+              <span style="color:var(--text-muted);">USB-A Host (GPIO 19/20):</span>
+              <strong id="usbDeviceText" style="color:var(--accent-amber);">8BitDo Gamepad Connected</strong>
+            </div>
+          </section>
+
+          <section class="panel" style="justify-content:space-between;">
+            <div class="panel-head">
+              <h2>Grove &amp; RS-485 Pin Deck</h2>
+              <span class="panel-note">HY2.0-4P &amp; SIT3088</span>
+            </div>
+            <div>
+              <div class="pin-row">
+                <span>Grove Port A · <strong>GPIO 53</strong> (SDA / OUT)</span>
+                <button type="button" class="pin-toggle" data-gpio="53" aria-pressed="true">HIGH 3.3V</button>
+              </div>
+              <div class="pin-row">
+                <span>Grove Port A · <strong>GPIO 54</strong> (SCL / OUT)</span>
+                <button type="button" class="pin-toggle" data-gpio="54" aria-pressed="false">LOW 0.0V</button>
+              </div>
+              <div class="pin-row">
+                <span>Ext 5V Rail · <strong>PI4IOE1 P2</strong> (EXT5V_EN)</span>
+                <button type="button" class="pin-toggle" data-gpio="5v" aria-pressed="true">5.0V ON</button>
+              </div>
+              <div class="pin-row">
+                <span>RS-485 Bus (GPIO 20/21/34): <strong id="rs485Status" style="color:var(--accent-cyan);">Idle · 120Ω</strong></span>
+                <button type="button" class="pin-toggle" id="rs485PingBtn">Send Ping</button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const paintCanvas = document.getElementById('paintCanvas');
+      const paintStage = document.getElementById('paintStage');
+      const pCtx = paintCanvas.getContext('2d');
+      const clearPaintBtn = document.getElementById('clearPaintBtn');
+      const touchCoordNote = document.getElementById('touchCoordNote');
+      const touchCountNote = document.getElementById('touchCountNote');
+
+      const FINGER_COLORS = ['#00e5ff', '#18f295', '#ffb300', '#ff5470', '#a8ff35'];
+      const activePointers = new Map();
+      let brushMode = 'five';
+
+      function resizePaintCanvas() {
+        const rect = paintStage.getBoundingClientRect();
+        if (rect.width > 20 && rect.height > 20) {
+          paintCanvas.width = Math.round(rect.width);
+          paintCanvas.height = Math.round(rect.height);
+          drawWelcomePattern();
+        }
+      }
+
+      function drawWelcomePattern() {
+        const w = paintCanvas.width;
+        const h = paintCanvas.height;
+        pCtx.clearRect(0, 0, w, h);
+
+        // Subtle grid
+        pCtx.strokeStyle = 'rgba(148, 189, 235, 0.08)';
+        pCtx.lineWidth = 1;
+        for (let x = 36; x < w; x += 36) {
+          pCtx.beginPath(); pCtx.moveTo(x, 0); pCtx.lineTo(x, h); pCtx.stroke();
+        }
+        for (let y = 36; y < h; y += 36) {
+          pCtx.beginPath(); pCtx.moveTo(0, y); pCtx.lineTo(w, y); pCtx.stroke();
+        }
+
+        // Sample 5-finger neon arc wave so canvas looks vibrant on open
+        FINGER_COLORS.forEach(function (col, idx) {
+          pCtx.strokeStyle = col;
+          pCtx.lineWidth = 4.5;
+          pCtx.lineCap = 'round';
+          pCtx.beginPath();
+          for (let s = 0; s <= 40; s++) {
+            const t = s / 40;
+            const px = w * 0.14 + t * w * 0.72;
+            const py = h * 0.30 + idx * 24 + Math.sin(t * Math.PI * 2 + idx * 0.45) * 32;
+            if (s === 0) pCtx.moveTo(px, py);
+            else pCtx.lineTo(px, py);
+          }
+          pCtx.stroke();
+
+          // End touch ring
+          const ex = w * 0.86;
+          const ey = h * 0.30 + idx * 24 + Math.sin(Math.PI * 2 + idx * 0.45) * 32;
+          pCtx.fillStyle = col;
+          pCtx.beginPath();
+          pCtx.arc(ex, ey, 6.5, 0, Math.PI * 2);
+          pCtx.fill();
+        });
+      }
+
+      window.addEventListener('resize', resizePaintCanvas);
+      resizePaintCanvas();
+
+      document.querySelectorAll('input[name="brushMode"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (r.checked) brushMode = r.value;
+        });
+      });
+
+      clearPaintBtn.addEventListener('click', function () {
+        pCtx.clearRect(0, 0, paintCanvas.width, paintCanvas.height);
+        touchCoordNote.textContent = 'Canvas cleared · Touch or drag to paint!';
+        if (window.Tab5Sim) window.Tab5Sim.playTone(480, 0.08, 'triangle', 0.1);
+      });
+
+      function getCanvasPoint(e) {
+        const rect = paintCanvas.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) / rect.width) * paintCanvas.width,
+          y: ((e.clientY - rect.top) / rect.height) * paintCanvas.height
+        };
+      }
+
+      function paintSegment(prev, curr, colorIndex) {
+        if (brushMode === 'five' && activePointers.size === 1) {
+          const offsets = [
+            [0, 0], [-28, -22], [28, -22], [-18, 26], [18, 26]
+          ];
+          offsets.forEach(function (off, idx) {
+            pCtx.strokeStyle = FINGER_COLORS[idx];
+            pCtx.lineWidth = 4.5;
+            pCtx.lineCap = 'round';
+            pCtx.beginPath();
+            pCtx.moveTo(prev.x + off[0], prev.y + off[1]);
+            pCtx.lineTo(curr.x + off[0], curr.y + off[1]);
+            pCtx.stroke();
+          });
+          touchCountNote.textContent = '5 virtual fingers';
+        } else {
+          pCtx.strokeStyle = FINGER_COLORS[colorIndex % FINGER_COLORS.length];
+          pCtx.lineWidth = 6;
+          pCtx.lineCap = 'round';
+          pCtx.beginPath();
+          pCtx.moveTo(prev.x, prev.y);
+          pCtx.lineTo(curr.x, curr.y);
+          pCtx.stroke();
+          touchCountNote.textContent = activePointers.size + ' / 5 active';
+        }
+        touchCoordNote.textContent = 'X: ' + Math.round(curr.x) + ' · Y: ' + Math.round(curr.y);
+      }
+
+      paintStage.addEventListener('pointerdown', function (e) {
+        if (activePointers.size >= 5) return;
+        paintStage.setPointerCapture(e.pointerId);
+        const pt = getCanvasPoint(e);
+        const colorIdx = activePointers.size;
+        activePointers.set(e.pointerId, { pt: pt, colorIdx: colorIdx });
+        paintSegment(pt, { x: pt.x + 0.5, y: pt.y + 0.5 }, colorIdx);
+      });
+
+      paintStage.addEventListener('pointermove', function (e) {
+        const entry = activePointers.get(e.pointerId);
+        if (!entry) return;
+        const nextPt = getCanvasPoint(e);
+        paintSegment(entry.pt, nextPt, entry.colorIdx);
+        entry.pt = nextPt;
+      });
+
+      function endPointer(e) {
+        activePointers.delete(e.pointerId);
+        if (activePointers.size === 0) {
+          touchCountNote.textContent = '5 points ready';
+        }
+      }
+      paintStage.addEventListener('pointerup', endPointer);
+      paintStage.addEventListener('pointercancel', endPointer);
+
+      // Power & Battery Charge toggle
+      const chargeModeBtn = document.getElementById('chargeModeBtn');
+      const pwrVolt = document.getElementById('pwrVolt');
+      const pwrCurr = document.getElementById('pwrCurr');
+      let isCharging = true;
+
+      chargeModeBtn.addEventListener('click', function () {
+        isCharging = !isCharging;
+        chargeModeBtn.setAttribute('aria-pressed', isCharging ? 'true' : 'false');
+        chargeModeBtn.textContent = isCharging ? 'USB-C Charging' : 'Battery Discharge';
+        pwrVolt.textContent = isCharging ? '8.06 V' : '7.68 V';
+        pwrCurr.textContent = isCharging ? '+418 mA · 3.37 W' : '-315 mA · 2.42 W';
+        if (window.Tab5Sim) window.Tab5Sim.playTone(isCharging ? 620 : 380, 0.1, 'sine', 0.1);
+      });
+
+      // Stopwatch
+      const swReadout = document.getElementById('swReadout');
+      const swStartBtn = document.getElementById('swStartBtn');
+      const swResetBtn = document.getElementById('swResetBtn');
+      let swRunning = false;
+      let swElapsedMs = 0;
+      let swLastTs = 0;
+
+      function formatStopwatch(ms) {
+        const totalTenths = Math.floor(ms / 100);
+        const tenths = totalTenths % 10;
+        const totalSec = Math.floor(totalTenths / 10);
+        const sec = totalSec % 60;
+        const min = Math.floor(totalSec / 60);
+        return (min < 10 ? '0' + min : min) + ':' + (sec < 10 ? '0' + sec : sec) + '.' + tenths;
+      }
+
+      swStartBtn.addEventListener('click', function () {
+        swRunning = !swRunning;
+        swStartBtn.textContent = swRunning ? 'Pause' : 'Start';
+        if (swRunning) swLastTs = performance.now();
+        if (window.Tab5Sim) window.Tab5Sim.playTone(swRunning ? 700 : 480, 0.08, 'triangle', 0.12);
+      });
+
+      swResetBtn.addEventListener('click', function () {
+        swRunning = false;
+        swElapsedMs = 0;
+        swStartBtn.textContent = 'Start';
+        swReadout.textContent = '00:00.0';
+      });
+
+      setInterval(function () {
+        if (!swRunning) return;
+        const now = performance.now();
+        swElapsedMs += now - swLastTs;
+        swLastTs = now;
+        swReadout.textContent = formatStopwatch(swElapsedMs);
+      }, 100);
+
+      // USB-A Host 5V VBUS switch
+      const usbHostBtn = document.getElementById('usbHostBtn');
+      const usbDeviceText = document.getElementById('usbDeviceText');
+      let usbOn = true;
+      usbHostBtn.addEventListener('click', function () {
+        usbOn = !usbOn;
+        usbHostBtn.setAttribute('aria-pressed', usbOn ? 'true' : 'false');
+        usbHostBtn.textContent = usbOn ? 'USB-A 5V ON' : 'USB-A 5V OFF';
+        usbDeviceText.textContent = usbOn ? '8BitDo Gamepad Connected' : 'USB Power Off';
+        if (window.Tab5Sim) window.Tab5Sim.playTone(usbOn ? 640 : 340, 0.09, 'sine', 0.1);
+      });
+
+      // Grove GPIO toggles
+      document.querySelectorAll('[data-gpio]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const next = btn.getAttribute('aria-pressed') !== 'true';
+          btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+          const pin = btn.getAttribute('data-gpio');
+          if (pin === '5v') {
+            btn.textContent = next ? '5.0V ON' : '0.0V OFF';
+          } else {
+            btn.textContent = next ? 'HIGH 3.3V' : 'LOW 0.0V';
+          }
+          if (window.Tab5Sim) window.Tab5Sim.playTone(next ? 740 : 410, 0.08, 'square', 0.1);
+        });
+      });
+
+      // RS-485 SIT3088 Ping
+      const rs485PingBtn = document.getElementById('rs485PingBtn');
+      const rs485Status = document.getElementById('rs485Status');
+      let pingSeq = 1;
+      rs485PingBtn.addEventListener('click', function () {
+        rs485Status.textContent = 'TX #0' + pingSeq + ' → ACK 2.1 ms';
+        pingSeq += 1;
+        if (window.Tab5Sim) window.Tab5Sim.playArcadeFX('robot');
+      });
+    })();
+  </script>
+</body>
+</html>

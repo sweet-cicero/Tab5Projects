@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Donnie's Tab5 Explorer Studio | M5Stack Tab5 UI Mockups</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230057ff'/%3E%3Crect x='5' y='8' width='22' height='16' rx='3' fill='%23070b14' stroke='%23ffffff' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='3' fill='%2338bdf8'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <!-- Single-line studio masthead -->
+  <header class="masthead">
+    <div class="brand-group">
+      <h1 class="brand-mark">
+        <svg class="brand-cube" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="16" rx="4" fill="#0057FF"/>
+          <rect x="4.5" y="6.5" width="15" height="11" rx="2" fill="#0D1526"/>
+          <path d="M8 12h2.5l1.5-2.5 2 5 1.5-2.5H17" stroke="#38BDF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Donnie's Tab5 Explorer Studio</span>
+      </h1>
+      <span class="brand-subtitle">M5Stack Tab5 5-inch 1280×720 touch UI showcase</span>
+    </div>
+
+    <div class="masthead-controls">
+      <!-- View toggle: Interactive device view vs All 6 mockups grid -->
+      <div class="segmented-control" role="tablist" aria-label="Showcase view mode">
+        <button type="button" class="segmented-option" role="tab" data-view-option="device" aria-selected="true">
+          Interactive device view
+        </button>
+        <button type="button" class="segmented-option" role="tab" data-view-option="grid" aria-selected="false">
+          All 6 mockups grid
+        </button>
+      </div>
+
+      <!-- Scale mode toggle: Fit stage vs 1:1 Native 1280x720 -->
+      <div class="segmented-control" id="scale-control-group" role="radiogroup" aria-label="Bezel display scale">
+        <button type="button" class="segmented-option" role="radio" data-scale-option="fit" aria-checked="true">
+          Fit stage
+        </button>
+        <button type="button" class="segmented-option" role="radio" data-scale-option="native" aria-checked="false">
+          1:1 native 1280×720
+        </button>
+      </div>
+
+      <!-- Hardware callout pins toggle switch -->
+      <button type="button" class="pin-switch" id="pin-visibility-switch" role="switch" aria-checked="true">
+        <span class="pin-switch-track" aria-hidden="true">
+          <span class="pin-switch-thumb"></span>
+        </span>
+        <span>Hardware pins</span>
+      </button>
+
+      <!-- Direct standalone page link -->
+      <a class="standalone-link" id="active-standalone-link" href="screens/home.html" target="_blank" rel="noopener">
+        <span>Open standalone page</span>
+        <span aria-hidden="true">↗</span>
+      </a>
+    </div>
+  </header>
+
+  <!-- 6-screen instant switcher & guided tour bar -->
+  <nav class="tour-bar" id="tour-bar" aria-label="M5Stack Tab5 screen tour">
+    <div class="screen-tabs" id="screen-tabs" role="tablist" aria-label="Mockup screens"></div>
+    <div class="tour-stepper">
+      <button type="button" class="step-btn" id="tour-prev-btn" aria-label="Previous screen">
+        <span aria-hidden="true">←</span>
+        <span>Previous</span>
+      </button>
+      <span class="tour-count" id="tour-counter">1 of 6</span>
+      <button type="button" class="step-btn" id="tour-next-btn" aria-label="Next screen">
+        <span>Next</span>
+        <span aria-hidden="true">→</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- View 1: Interactive M5Stack Tab5 Hardware Bezel + Capability Inspector -->
+  <main class="device-workspace" id="device-workspace" data-scale-mode="fit">
+    <section class="bezel-stage" id="bezel-stage" aria-label="Interactive M5Stack Tab5 hardware bezel">
+      <div class="bezel-stage-center">
+        <div class="bezel-pin-frame" id="bezel-pin-frame" data-pins-visible="true">
+          <div class="tab5-scale-shell" id="tab5-scale-shell">
+            <!-- Physical M5Stack Tab5 5-inch chassis (1352x784 native coordinates) -->
+            <div class="tab5-chassis" id="tab5-chassis">
+              <span class="chassis-hw-detail chassis-btn-power" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-btn-reset" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-usbc" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-usba" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-grove" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-sd" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-tripod" aria-hidden="true"></span>
+              <span class="chassis-hw-detail chassis-port-speaker" aria-hidden="true"></span>
+
+              <div class="tab5-glass-bezel">
+                <div class="bezel-top-optics" aria-hidden="true">
+                  <span class="mic-aperture"></span>
+                  <span class="camera-lens"></span>
+                  <span class="mic-aperture"></span>
+                </div>
+                <div class="tab5-display-viewport">
+                  <iframe
+                    id="tab5-screen-frame"
+                    src="screens/home.html"
+                    title="M5Stack Tab5 1280x720 interactive touch display"
+                  ></iframe>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unscaled crisp toggleable hardware callout pins around the bezel -->
+          <div class="hardware-pins-layer" id="hardware-pins-layer" aria-label="M5Stack Tab5 hardware callouts"></div>
+        </div>
+
+        <div class="stage-caption-bar">
+          <span id="scale-readout">1280×720 MIPI-DSI touch viewport</span>
+          <span id="active-file-readout">Active mockup: mockups/screens/home.html</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Concise Screen Capability & Project Ideas Inspector -->
+    <aside class="inspector-panel" aria-label="Active screen capability inspector">
+      <div class="inspector-section">
+        <h2 class="inspector-heading" id="inspector-screen-title">Explorer mission control launcher</h2>
+        <p class="inspector-copy" id="inspector-try-copy"></p>
+
+        <!-- Dynamic spotlight drawer when user clicks any bezel hardware pin -->
+        <div class="pin-spotlight" id="pin-spotlight" hidden>
+          <h3 class="pin-spotlight-title" id="pin-spotlight-title"></h3>
+          <p class="pin-spotlight-desc" id="pin-spotlight-desc"></p>
+          <button type="button" class="pin-jump-btn" id="pin-jump-btn"></button>
+        </div>
+      </div>
+
+      <div class="inspector-section">
+        <h3 class="inspector-subheading">Cool things to build with this</h3>
+        <p class="inspector-copy" id="inspector-ideas-copy"></p>
+      </div>
+
+      <div class="inspector-section">
+        <h3 class="inspector-subheading">Real Tab5 hardware exercised</h3>
+        <ul class="chip-spec-list" id="chip-spec-list"></ul>
+      </div>
+    </aside>
+  </main>
+
+  <!-- View 2: All 6 Mockups Gallery Grid View -->
+  <section class="gallery-workspace" id="gallery-workspace" aria-label="All 6 M5Stack Tab5 mockup screens" hidden>
+    <div class="gallery-header">
+      <div>
+        <h2 class="gallery-title">All six 1280×720 Tab5 Explorer screens</h2>
+        <p class="gallery-lead">
+          Preview every standalone 16:9 touch playground side by side, load any lab straight into the M5Stack Tab5 hardware bezel, or open a full-tab standalone view.
+        </p>
+      </div>
+    </div>
+    <div class="mockups-grid" id="mockups-grid"></div>
+  </section>
+
+  <script src="site.js"></script>
+</body>
+</html>

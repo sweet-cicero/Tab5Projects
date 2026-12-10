@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Music Box Seismograph · Donnie's Ghost-Hunting Field Rig</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318ff6d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='14' font-weight='bold' text-anchor='middle' fill='%23041208'%3EPKE%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .seismo-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    .seismo-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .seismo-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+      cursor: pointer;
+    }
+
+    .seismo-stage canvas,
+    .box-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .seismo-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 10px;
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+    }
+
+    .music-panel {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .arm-btn {
+      width: 100%;
+      min-height: 58px;
+      font-size: var(--text-heading);
+    }
+
+    .box-stage {
+      flex: 1;
+      min-height: 165px;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    @media (max-width: 959px), (orientation: portrait) {
+      .seismo-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1.2fr) minmax(0, 0.95fr);
+        gap: 10px;
+      }
+      .seismo-stage {
+        min-height: 200px;
+      }
+      .box-stage {
+        min-height: 120px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to PKE Hub">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Ghost-hunting field tools">
+        <a href="evp-lab.html" class="nav-link">EVP Lab</a>
+        <a href="seismo-box.html" class="nav-link">Music Box</a>
+        <a href="trap-camera.html" class="nav-link">Trap Cam</a>
+        <a href="rf-drain.html" class="nav-link">RF &amp; Drain</a>
+        <a href="grove-upgrades.html" class="nav-link">Port A</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <button type="button" class="theme-toggle-btn" data-theme-toggle aria-pressed="false">
+          Mode: Phosphor Green
+        </button>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace seismo-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>Paranormal Music Box &amp; Footstep Seismograph</h1>
+          <p class="lab-subtitle">BMI270 ±2g micro-vibration wiper scope: set the Tab5 on the floor to chime and auto-snap photos on footsteps</p>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="seg-control amber" role="radiogroup" aria-label="Vibration trigger threshold">
+            <label><input type="radio" name="thresh" value="8" checked>Hair (8 mg)</label>
+            <label><input type="radio" name="thresh" value="22">Med (22 mg)</label>
+            <label><input type="radio" name="thresh" value="48">Heavy (48 mg)</label>
+          </div>
+          <button type="button" class="btn-primary" id="stepSimBtn">Test Footstep!</button>
+        </div>
+      </div>
+
+      <div class="seismo-grid">
+        <!-- Left: 60 FPS Circular-Wiper Micro-Vibration Seismograph -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>60 FPS Floor Micro-Vibration Wiper (0.001g mg Scale)</h2>
+            <span class="panel-note num" id="liveMgReadout">Current: 2.3 mg · Peak: 54.0 mg</span>
+          </div>
+          <div class="seismo-stage" id="seismoStage" title="Tap anywhere to simulate a floor vibration">
+            <canvas id="seismoCanvas" width="820" height="390" aria-label="60 FPS circular wiper footstep seismograph"></canvas>
+          </div>
+          <div class="seismo-foot">
+            <span>Tap the seismograph floor or hit Test Footstep to send a vibration wave</span>
+            <strong class="num" id="triggerCounter" style="color:var(--accent-amber);">Triggers logged: 1</strong>
+          </div>
+        </section>
+
+        <!-- Right: Haunted Music-Box Drum & ARM Countdown -->
+        <section class="panel music-panel">
+          <div>
+            <button type="button" class="btn-primary amber arm-btn" id="armBoxBtn">
+              ARM MUSIC BOX
+            </button>
+            <p class="panel-note" id="armStatusText" style="margin-top:8px;text-align:center;font-weight:700;color:var(--accent-amber);">
+              STANDBY · Tap Arm for 3-second step-back countdown
+            </p>
+          </div>
+
+          <div class="box-stage">
+            <canvas id="drumCanvas" width="320" height="210" aria-label="Animated haunted music box chime cylinder"></canvas>
+          </div>
+
+          <ul class="metric-list">
+            <li class="metric-row">
+              <span class="metric-label">Auto Camera Trap Snap</span>
+              <span class="metric-val" id="lastSnapTag" style="color:var(--accent-main);">SEISMO_1306.BMP</span>
+            </li>
+            <li class="metric-row">
+              <span class="metric-label">Evidence Locker Total</span>
+              <span class="metric-val"><span data-evidence-count>4</span> saved</span>
+            </li>
+          </ul>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const seismoCanvas = document.getElementById('seismoCanvas');
+      const drumCanvas = document.getElementById('drumCanvas');
+      const sCtx = seismoCanvas.getContext('2d');
+      const dCtx = drumCanvas.getContext('2d');
+
+      const stepSimBtn = document.getElementById('stepSimBtn');
+      const seismoStage = document.getElementById('seismoStage');
+      const armBoxBtn = document.getElementById('armBoxBtn');
+      const armStatusText = document.getElementById('armStatusText');
+      const liveMgReadout = document.getElementById('liveMgReadout');
+      const triggerCounter = document.getElementById('triggerCounter');
+      const lastSnapTag = document.getElementById('lastSnapTag');
+
+      let thresholdMg = 8;
+      let state = 'standby'; // 'standby' | 'countdown' | 'armed'
+      let countdownTimer = null;
+      let shockMg = 0;
+      let peakMg = 54.0;
+      let triggers = 1;
+      let drumSpin = 0;
+      let chimeGlow = 0;
+      let cooldownFrames = 0;
+
+      const SAMPLES = 220;
+      const trace = new Array(SAMPLES).fill(2.2);
+      // Pre-seed a sample footstep packet in history so frame 1 looks dramatic
+      for (let i = 70; i < 105; i++) {
+        trace[i] = 2.2 + Math.sin((i - 70) * 0.9) * Math.exp(-(i - 70) * 0.08) * 52;
+      }
+      let wiperIdx = 140;
+
+      document.querySelectorAll('input[name="thresh"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (r.checked) thresholdMg = Number(r.value);
+        });
+      });
+
+      function fireMusicBoxAlert() {
+        triggers += 1;
+        chimeGlow = 1.0;
+        triggerCounter.textContent = 'Triggers logged: ' + triggers;
+        const stamp = window.Tab5Ghost ? window.Tab5Ghost.formatTimestamp().replace(/:/g, '') : '131500';
+        lastSnapTag.textContent = 'SEISMO_' + stamp + '.BMP';
+        armStatusText.textContent = 'CHIME TRIGGERED! Auto-snapped Trap Cam photo!';
+        if (window.Tab5Ghost) {
+          window.Tab5Ghost.playMusicBoxMelody();
+          window.Tab5Ghost.incrementEvidenceCount();
+        }
+      }
+
+      function injectFootstep(strength) {
+        shockMg = Math.max(shockMg, strength || 58);
+        if (shockMg > peakMg) peakMg = shockMg;
+        if (state === 'armed' && shockMg >= thresholdMg && cooldownFrames <= 0) {
+          cooldownFrames = 90;
+          fireMusicBoxAlert();
+        } else if (state !== 'armed') {
+          chimeGlow = 0.65;
+          if (window.Tab5Ghost) window.Tab5Ghost.playMusicBoxMelody();
+        }
+      }
+
+      stepSimBtn.addEventListener('click', function () {
+        injectFootstep(62);
+      });
+
+      seismoStage.addEventListener('pointerdown', function () {
+        injectFootstep(48);
+      });
+
+      armBoxBtn.addEventListener('click', function () {
+        if (countdownTimer) clearInterval(countdownTimer);
+        if (state === 'armed' || state === 'countdown') {
+          state = 'standby';
+          armBoxBtn.textContent = 'ARM MUSIC BOX';
+          armBoxBtn.classList.remove('alert');
+          armBoxBtn.classList.add('amber');
+          armStatusText.textContent = 'DISARMED · Music box resting';
+          return;
+        }
+
+        state = 'countdown';
+        let left = 3;
+        armBoxBtn.textContent = 'STEP BACK... ' + left + 's';
+        armStatusText.textContent = 'Set Tab5 on hallway floor (' + left + 's)...';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(3);
+
+        countdownTimer = setInterval(function () {
+          left -= 1;
+          if (left > 0) {
+            armBoxBtn.textContent = 'STEP BACK... ' + left + 's';
+            armStatusText.textContent = 'Set Tab5 on hallway floor (' + left + 's)...';
+            if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(4);
+          } else {
+            clearInterval(countdownTimer);
+            countdownTimer = null;
+            state = 'armed';
+            armBoxBtn.textContent = 'ARMED · TAP TO DISARM';
+            armBoxBtn.classList.remove('amber');
+            armBoxBtn.classList.add('alert');
+            armStatusText.textContent = 'ARMED WATCH · Waiting for vibration > ' + thresholdMg + ' mg';
+          }
+        }, 700);
+      });
+
+      function resizeCanvases() {
+        [seismoCanvas, drumCanvas].forEach(function (c) {
+          const rect = c.parentElement.getBoundingClientRect();
+          if (rect.width > 20 && rect.height > 20) {
+            c.width = Math.round(rect.width);
+            c.height = Math.round(rect.height);
+          }
+        });
+      }
+      window.addEventListener('resize', resizeCanvases);
+      resizeCanvases();
+
+      function drawSeismograph(currMg) {
+        const w = seismoCanvas.width;
+        const h = seismoCanvas.height;
+        const midY = h / 2;
+        const isRed = window.Tab5Ghost && window.Tab5Ghost.isRedTheme();
+        const mainCol = isRed ? '#ff384c' : '#18ff6d';
+
+        sCtx.clearRect(0, 0, w, h);
+
+        // Grid lines
+        sCtx.strokeStyle = isRed ? 'rgba(255, 82, 102, 0.12)' : 'rgba(68, 228, 134, 0.12)';
+        sCtx.lineWidth = 1;
+        for (let gx = 48; gx < w; gx += 48) {
+          sCtx.beginPath(); sCtx.moveTo(gx, 0); sCtx.lineTo(gx, h); sCtx.stroke();
+        }
+        for (let gy = 40; gy < h; gy += 40) {
+          sCtx.beginPath(); sCtx.moveTo(0, gy); sCtx.lineTo(w, gy); sCtx.stroke();
+        }
+
+        // Threshold dashed lines (+thresh and -thresh)
+        const thOffset = Math.min(midY - 14, (thresholdMg / 75) * (midY - 16));
+        sCtx.strokeStyle = '#ffb800';
+        sCtx.setLineDash([6, 6]);
+        sCtx.beginPath();
+        sCtx.moveTo(0, midY - thOffset); sCtx.lineTo(w, midY - thOffset);
+        sCtx.moveTo(0, midY + thOffset); sCtx.lineTo(w, midY + thOffset);
+        sCtx.stroke();
+        sCtx.setLineDash([]);
+
+        // Plot circular-wiper seismograph waveform
+        sCtx.strokeStyle = mainCol;
+        sCtx.lineWidth = 2.3;
+        sCtx.beginPath();
+        for (let i = 0; i < SAMPLES; i++) {
+          const x = (i / (SAMPLES - 1)) * w;
+          // Leave clean 6-sample gap ahead of wiper cursor
+          const distAhead = (i - wiperIdx + SAMPLES) % SAMPLES;
+          if (distAhead > 0 && distAhead < 7) continue;
+          const y = midY - Math.max(-midY + 10, Math.min(midY - 10, (trace[i] / 75) * (midY - 16)));
+          if (i === 0 || distAhead === 7) sCtx.moveTo(x, y);
+          else sCtx.lineTo(x, y);
+        }
+        sCtx.stroke();
+
+        // Bright vertical 60 FPS wiper bar
+        const wx = (wiperIdx / (SAMPLES - 1)) * w;
+        sCtx.strokeStyle = '#ffb800';
+        sCtx.lineWidth = 2.5;
+        sCtx.beginPath();
+        sCtx.moveTo(wx, 0);
+        sCtx.lineTo(wx, h);
+        sCtx.stroke();
+
+        liveMgReadout.textContent = 'Current: ' + Math.abs(currMg).toFixed(1) + ' mg · Peak: ' + peakMg.toFixed(1) + ' mg';
+      }
+
+      function drawMusicBoxDrum() {
+        const w = drumCanvas.width;
+        const h = drumCanvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        dCtx.clearRect(0, 0, w, h);
+
+        // Glowing aura when playing melody
+        if (chimeGlow > 0.03) {
+          const grad = dCtx.createRadialGradient(cx, cy, 12, cx, cy, 95);
+          grad.addColorStop(0, 'rgba(255, 184, 0, ' + (chimeGlow * 0.45).toFixed(2) + ')');
+          grad.addColorStop(1, 'rgba(255, 184, 0, 0)');
+          dCtx.fillStyle = grad;
+          dCtx.fillRect(0, 0, w, h);
+        }
+
+        // Brass cylinder body
+        const cylW = 160;
+        const cylH = 76;
+        dCtx.fillStyle = '#2a1f0a';
+        dCtx.strokeStyle = '#ffb800';
+        dCtx.lineWidth = 2.4;
+        dCtx.fillRect(cx - cylW / 2, cy - cylH / 2, cylW, cylH);
+        dCtx.strokeRect(cx - cylW / 2, cy - cylH / 2, cylW, cylH);
+
+        // Comb teeth on left
+        for (let t = 0; t < 8; t++) {
+          const ty = cy - cylH / 2 + 8 + t * 8.8;
+          dCtx.strokeStyle = chimeGlow > 0.15 && t % 2 === 0 ? '#18ff6d' : '#8bc9a3';
+          dCtx.lineWidth = 2;
+          dCtx.beginPath();
+          dCtx.moveTo(cx - cylW / 2 - 34, ty);
+          dCtx.lineTo(cx - cylW / 2 - 2, ty);
+          dCtx.stroke();
+        }
+
+        // Rotating pins across brass drum
+        dCtx.fillStyle = '#ffe600';
+        for (let p = 0; p < 18; p++) {
+          const px = cx - cylW / 2 + 12 + ((p * 23) % (cylW - 24));
+          const phase = (drumSpin + p * 0.55) % (Math.PI * 2);
+          if (Math.cos(phase) > -0.2) {
+            const py = cy + Math.sin(phase) * (cylH * 0.42);
+            dCtx.beginPath();
+            dCtx.arc(px, py, 3, 0, Math.PI * 2);
+            dCtx.fill();
+          }
+        }
+      }
+
+      function tick(now) {
+        const t = now / 1000;
+        if (cooldownFrames > 0) cooldownFrames -= 1;
+        shockMg *= 0.90;
+        chimeGlow *= 0.965;
+        if (chimeGlow > 0.05) {
+          drumSpin += 0.09;
+        }
+
+        const oscillation = shockMg > 0.5 ? Math.sin(t * 42) * shockMg : (Math.random() - 0.5) * 3.4;
+        if (!window.Tab5Ghost || !window.Tab5Ghost.prefersReducedMotion()) {
+          trace[wiperIdx] = oscillation;
+          wiperIdx = (wiperIdx + 1) % SAMPLES;
+        }
+
+        if (state === 'armed' && Math.abs(oscillation) >= thresholdMg && cooldownFrames <= 0) {
+          cooldownFrames = 90;
+          fireMusicBoxAlert();
+        }
+
+        drawSeismograph(oscillation);
+        drawMusicBoxDrum();
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

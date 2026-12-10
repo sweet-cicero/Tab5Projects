@@ -21,6 +21,11 @@ static uint32_t s_last_power_poll_ms = 0;
 static uint32_t s_last_rtc_poll_ms   = 0;
 static uint32_t s_last_exp_poll_ms   = 0;
 static uint32_t s_boot_rtc_sec       = 0;
+static bool     s_grove_i2c_active   = false;
+
+void hal_power_set_grove_i2c_active(bool active) {
+    s_grove_i2c_active = active;
+}
 
 /* Parse __DATE__ ("Mmm dd yyyy") and __TIME__ ("hh:mm:ss") to seed RX8130CE if unset (<2025) */
 static void seed_rtc_from_compile_time_if_needed(void) {
@@ -122,18 +127,26 @@ static void refresh_rtc_time(void) {
 }
 
 static void refresh_expansion_pins(void) {
-    if (!s_exp.grove_gpio53_output) {
-        s_exp.grove_gpio53_level  = (digitalRead(53) != LOW);
-        s_exp.grove_gpio53_adc_mv = (uint16_t)analogReadMilliVolts(53);
+    if (s_grove_i2c_active) {
+        /* Keep GPIO 53/54 attached to Wire1 (I2C1) without ADC mux disruption */
+        s_exp.grove_gpio53_level  = true;
+        s_exp.grove_gpio54_level  = true;
+        s_exp.grove_gpio53_adc_mv = 3300;
+        s_exp.grove_gpio54_adc_mv = 3300;
     } else {
-        s_exp.grove_gpio53_adc_mv = s_exp.grove_gpio53_level ? 3300 : 0;
-    }
+        if (!s_exp.grove_gpio53_output) {
+            s_exp.grove_gpio53_level  = (digitalRead(53) != LOW);
+            s_exp.grove_gpio53_adc_mv = (uint16_t)analogReadMilliVolts(53);
+        } else {
+            s_exp.grove_gpio53_adc_mv = s_exp.grove_gpio53_level ? 3300 : 0;
+        }
 
-    if (!s_exp.grove_gpio54_output) {
-        s_exp.grove_gpio54_level  = (digitalRead(54) != LOW);
-        s_exp.grove_gpio54_adc_mv = (uint16_t)analogReadMilliVolts(54);
-    } else {
-        s_exp.grove_gpio54_adc_mv = s_exp.grove_gpio54_level ? 3300 : 0;
+        if (!s_exp.grove_gpio54_output) {
+            s_exp.grove_gpio54_level  = (digitalRead(54) != LOW);
+            s_exp.grove_gpio54_adc_mv = (uint16_t)analogReadMilliVolts(54);
+        } else {
+            s_exp.grove_gpio54_adc_mv = s_exp.grove_gpio54_level ? 3300 : 0;
+        }
     }
 
     if (s_exp.usb_host_5v_enabled) {
@@ -150,7 +163,7 @@ static uint32_t count_sd_snapshots(void) {
     File entry = root.openNextFile();
     while (entry) {
         const char* nm = entry.name();
-        if (nm && (strstr(nm, "TAB5_") != nullptr) && (strstr(nm, ".BMP") != nullptr || strstr(nm, ".bmp") != nullptr)) {
+        if (nm && ((strstr(nm, "TAB5_") != nullptr) || (strstr(nm, "EVID_") != nullptr) || (strstr(nm, "EVP_") != nullptr))) {
             count++;
         }
         entry.close();

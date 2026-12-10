@@ -1,39 +1,88 @@
 /**
  * @file hal_audio.cpp
- * @brief M5Stack Tab5 Audio HAL: ES7210 Dual-Mic Stereo Capture, 128-Point Radix-2 FFT -> 32 Bands,
- *        dB SPL & Clap Detector, ES8388 + NS4150B 1W Speaker Tone/Arcade SFX Synth, and 3.5mm HP Detect
- *
- * Note on Tab5 hardware architecture:
- *   ES7210 (Dual-Mic ADC, DIN=GPIO28) and ES8388 (Speaker/HP DAC, DOUT=GPIO26) share I2S_NUM_0
- *   clocks (MCLK=30, BCLK=27, LRCK=29). A dedicated FreeRTOS audio manager task on Core 0 cleanly
- *   multiplexes I2S_NUM_0 between continuous ES7210 stereo capture and low-latency ES8388 synth playback.
+ * @brief M5Stack Tab5 Ghost-Hunter Audio & EVP HAL (Core 0):
+ *  - ES7210 Dual-Mic Stereo Capture, Dual-Mic Left/Right Sound Origin Compass (lr_balance -1..+1),
+ *    128-Point Radix-2 FFT -> 32 Spectrum Bands (for 60 FPS EVP Frequency Waterfall), dB Anomaly Delta
+ *  - Real 16 kHz 16-bit PSRAM EVP Recorder (up to 8s), Timestamped MicroSD RIFF/WAVE (.WAV) Auto-Save,
+ *    and Live 1x Normal, 0.5x Eerie Half-Speed, and Sample-Accurate Reverse EVP Playback
+ *  - Non-blocking Core-0 Ghost Audio Synth: Accelerated Geiger Clicks, Haunted Music-Box Chime Melody,
+ *    Ovilus/Spirit-Box FM Radio-Sweep Static Bursts, and Hallway Laser Tripwire Breach Klaxon
  */
 
 #include "hal_internal.h"
+#include "ui_common.h"
 #include <Arduino.h>
+#include <SD_MMC.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
+static constexpr uint32_t EVP_SAMPLE_RATE = 16000u;
+static constexpr uint32_t EVP_MAX_SEC     = 8u;
+static constexpr uint32_t EVP_MAX_SAMPLES = EVP_SAMPLE_RATE * EVP_MAX_SEC; /* 128,000 samples = 256 KB PSRAM */
+static constexpr int      REC_BLOCK_FRAMES = 512;  /* 32 ms stereo DMA block */
+static constexpr int      PLAY_CHUNK_LEN   = 1024; /* 64 ms mono playback block */
+
+typedef enum {
+    ACMD_TONE = 0,
+    ACMD_SFX,
+    ACMD_GEIGER,
+    ACMD_MUSIC_BOX,
+    ACMD_SPIRIT_SWEEP,
+    ACMD_TRIPWIRE_ALARM,
+    ACMD_EVP_RECORD,
+    ACMD_EVP_PLAY,
+    ACMD_EVP_STOP
+} audio_cmd_type_t;
+
 typedef struct {
-    bool       is_sfx;
-    uint16_t   freq_hz;
-    uint16_t   duration_ms;
-    tab5_sfx_t sfx;
+    audio_cmd_type_t type;
+    uint16_t         freq_hz;
+    uint16_t         duration_ms;
+    uint8_t          level;
+    tab5_sfx_t       sfx;
+    tab5_evp_mode_t  evp_mode;
 } audio_cmd_t;
 
 static tab5_audio_state_t s_audio;
+static tab5_evp_state_t   s_evp;
 static QueueHandle_t      s_audio_queue = nullptr;
-static int16_t            s_dma_rec_buf[TAB5_AUDIO_WAVEFORM_SAMPLES * 2];
+
+static int16_t*           s_evp_pcm        = nullptr; /* PSRAM 16 kHz mono recording buffer */
+static uint32_t           s_evp_clip_len   = 0;
+static int16_t            s_rec_pp[2][REC_BLOCK_FRAMES * 2];
+static int16_t            s_play_pp[2][PLAY_CHUNK_LEN];
+static int16_t            s_synth_pp[2][2560];
 static float              s_hann_win[TAB5_AUDIO_WAVEFORM_SAMPLES];
 
-static uint8_t            s_target_volume    = 170;
+static uint8_t            s_target_volume    = 190;
 static volatile bool      s_volume_dirty     = false;
+static volatile bool      s_evp_abort        = false;
+static volatile bool      s_geiger_queued    = false;
 static uint32_t           s_last_clap_ms     = 0;
 static uint32_t           s_clap_hold_until  = 0;
 static uint32_t           s_last_hp_poll_ms  = 0;
+static float              s_ambient_db_base  = 33.0f;
+static uint32_t           s_prng_state       = 0xA57F1337u;
+
+static inline int16_t clamp_i16(int32_t v) {
+    if (v >  32767) return  32767;
+    if (v < -32768) return -32768;
+    return (int16_t)v;
+}
+
+static inline float next_white_noise(void) {
+    uint32_t x = s_prng_state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    s_prng_state = x;
+    return ((float)(int32_t)(x & 0xFFFFu) - 32768.0f) / 32768.0f;
+}
 
 /* In-place 128-point Radix-2 Cooley-Tukey FFT */
 static void fft128_radix2(float re[128], float im[128]) {
@@ -77,11 +126,10 @@ static void fft128_radix2(float re[128], float im[128]) {
     }
 }
 
-static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_SAMPLES]) {
+static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_SAMPLES], bool is_mic_input) {
     float re[TAB5_AUDIO_WAVEFORM_SAMPLES];
     float im[TAB5_AUDIO_WAVEFORM_SAMPLES];
 
-    /* Compute DC offset & RMS loudness */
     int32_t mean_acc = 0;
     for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
         mean_acc += mono[i];
@@ -96,19 +144,29 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
         im[i] = 0.0f;
     }
 
-    float rms = sqrtf(sum_sq / (float)TAB5_AUDIO_WAVEFORM_SAMPLES);
-    float norm = sqrtf(rms * 6.0f);
+    float rms  = sqrtf(sum_sq / (float)TAB5_AUDIO_WAVEFORM_SAMPLES);
+    float norm = sqrtf(rms * 6.5f);
     if (norm > 1.0f) norm = 1.0f;
-    s_audio.mic_level_norm = s_audio.mic_level_norm * 0.65f + norm * 0.35f;
+    s_audio.mic_level_norm = s_audio.mic_level_norm * 0.60f + norm * 0.40f;
 
-    /* Map RMS to human-friendly ~28..98 dB SPL meter */
-    float db = 28.0f + 20.0f * log10f(rms * 180.0f + 1.0f);
+    float db = 28.0f + 20.0f * log10f(rms * 195.0f + 1.0f);
     if (db < 28.0f) db = 28.0f;
     if (db > 99.0f) db = 99.0f;
-    s_audio.mic_db = s_audio.mic_db * 0.70f + db * 0.30f;
+    s_audio.mic_db = s_audio.mic_db * 0.68f + db * 0.32f;
+
+    if (is_mic_input) {
+        if (s_audio.mic_db < s_ambient_db_base + 3.0f) {
+            s_ambient_db_base = s_ambient_db_base * 0.98f + s_audio.mic_db * 0.02f;
+        } else {
+            s_ambient_db_base = s_ambient_db_base * 0.996f + s_audio.mic_db * 0.004f;
+        }
+        float delta = s_audio.mic_db - s_ambient_db_base;
+        if (delta < 0.0f) delta = 0.0f;
+        s_evp.anomaly_db_delta = s_evp.anomaly_db_delta * 0.65f + delta * 0.35f;
+    }
 
     uint32_t now = millis();
-    if (rms > 0.14f && !s_audio.playing_tone && (now - s_last_clap_ms) > 280u) {
+    if (is_mic_input && rms > 0.13f && !s_audio.playing_tone && (now - s_last_clap_ms) > 260u) {
         s_audio.clap_count++;
         s_last_clap_ms    = now;
         s_clap_hold_until = now + 240u;
@@ -117,7 +175,6 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
 
     fft128_radix2(re, im);
 
-    /* Aggregate bins 1..64 into 32 spectrum bands (2 FFT bins per band) */
     for (int b = 0; b < TAB5_AUDIO_FFT_BANDS; ++b) {
         int b0 = 1 + b * 2;
         int b1 = b0 + 1;
@@ -125,12 +182,11 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
 
         float m0 = sqrtf(re[b0] * re[b0] + im[b0] * im[b0]);
         float m1 = sqrtf(re[b1] * re[b1] + im[b1] * im[b1]);
-        /* Slight high-frequency tilt compensation so higher bands stay lively */
-        float gain = 0.16f + 0.012f * (float)b;
+        float gain = 0.17f + 0.013f * (float)b;
         float val  = (m0 + m1) * gain;
         if (val > 1.0f) val = 1.0f;
 
-        float smoothed = s_audio.fft_bands[b] * 0.55f + val * 0.45f;
+        float smoothed = s_audio.fft_bands[b] * 0.48f + val * 0.52f;
         s_audio.fft_bands[b] = smoothed;
 
         if (smoothed >= s_audio.fft_peaks[b]) {
@@ -142,9 +198,67 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
     }
 }
 
-/* Feed synthetic tone waveform into visualizer while Speaker owns I2S_NUM_0 */
+/* Analyze ES7210 interleaved stereo block -> L/R Sound Origin Compass + 128-pt waveform & FFT */
+static void ingest_stereo_mic_frames(const int16_t* stereo_interleaved, int frames) {
+    if (!stereo_interleaved || frames <= 0) return;
+
+    int64_t sum_l = 0, sum_r = 0;
+    for (int i = 0; i < frames; ++i) {
+        sum_l += stereo_interleaved[i * 2 + 0];
+        sum_r += stereo_interleaved[i * 2 + 1];
+    }
+    float dc_l = (float)sum_l / (float)frames;
+    float dc_r = (float)sum_r / (float)frames;
+
+    float sq_l = 0.0f, sq_r = 0.0f;
+    for (int i = 0; i < frames; ++i) {
+        float fl = ((float)stereo_interleaved[i * 2 + 0] - dc_l) / 32768.0f;
+        float fr = ((float)stereo_interleaved[i * 2 + 1] - dc_r) / 32768.0f;
+        sq_l += fl * fl;
+        sq_r += fr * fr;
+    }
+    float rms_l = sqrtf(sq_l / (float)frames);
+    float rms_r = sqrtf(sq_r / (float)frames);
+    float tot   = rms_l + rms_r;
+
+    if (tot > 0.0045f) {
+        float raw_bal = ((rms_r - rms_l) / (tot + 0.0004f)) * 2.6f;
+        if (raw_bal < -1.0f) raw_bal = -1.0f;
+        if (raw_bal >  1.0f) raw_bal =  1.0f;
+        s_evp.lr_balance = s_evp.lr_balance * 0.70f + raw_bal * 0.30f;
+    } else {
+        s_evp.lr_balance *= 0.93f;
+    }
+
+    int start = (frames >= TAB5_AUDIO_WAVEFORM_SAMPLES) ? (frames - TAB5_AUDIO_WAVEFORM_SAMPLES) : 0;
+    int gain_q8 = s_evp.live_hp_monitor ? 540 : 320; /* Boosted whisper preamp when HP monitor active */
+
+    for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
+        int idx = (start + i) < frames ? (start + i) : (frames - 1);
+        int32_t l = ((int32_t)stereo_interleaved[idx * 2 + 0] * gain_q8) >> 8;
+        int32_t r = ((int32_t)stereo_interleaved[idx * 2 + 1] * gain_q8) >> 8;
+        int16_t cl = clamp_i16(l);
+        int16_t cr = clamp_i16(r);
+        s_audio.waveform_left[i]  = cl;
+        s_audio.waveform_right[i] = cr;
+        s_audio.waveform_mono[i]  = (int16_t)(((int32_t)cl + (int32_t)cr) >> 1);
+    }
+    compute_spectrum_and_levels(s_audio.waveform_mono, true);
+}
+
+static void feed_mono_visualizer(const int16_t* mono_samples, int count) {
+    if (!mono_samples || count <= 0) return;
+    for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
+        int16_t s = mono_samples[(i < count) ? i : (count - 1)];
+        s_audio.waveform_left[i]  = s;
+        s_audio.waveform_right[i] = s;
+        s_audio.waveform_mono[i]  = s;
+    }
+    compute_spectrum_and_levels(s_audio.waveform_mono, false);
+}
+
 static void synthesize_visual_tone(uint16_t freq_hz, float phase_rad) {
-    float step = 2.0f * (float)M_PI * (float)freq_hz / 16000.0f;
+    float step = 2.0f * (float)M_PI * (float)freq_hz / (float)EVP_SAMPLE_RATE;
     for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
         float ph = phase_rad + step * (float)i;
         int16_t s = (int16_t)(sinf(ph) * 14500.0f);
@@ -152,7 +266,69 @@ static void synthesize_visual_tone(uint16_t freq_hz, float phase_rad) {
         s_audio.waveform_right[i] = (int16_t)(cosf(ph) * 14500.0f);
         s_audio.waveform_mono[i]  = s;
     }
-    compute_spectrum_and_levels(s_audio.waveform_mono);
+    compute_spectrum_and_levels(s_audio.waveform_mono, false);
+}
+
+static void ensure_mic_stopped(bool* io_mic_running) {
+    if (*io_mic_running) {
+        uint32_t t0 = millis();
+        while (M5.Mic.isRecording() && (millis() - t0) < 80u) {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+        hal_i2c_lock();
+        M5.Mic.end();
+        hal_i2c_unlock();
+        *io_mic_running = false;
+    }
+}
+
+static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running) {
+    ensure_mic_stopped(io_mic_running);
+    if (!*io_spk_running) {
+        hal_i2c_lock();
+        bool ok = M5.Speaker.begin();
+        if (ok) {
+            *io_spk_running = true;
+            s_audio.speaker_available   = true;
+            s_audio.speaker_amp_enabled = true;
+            uint8_t vol = s_audio.volume;
+            if (s_evp.live_hp_monitor && s_audio.headphones_inserted && vol < 225) {
+                vol = 225;
+            }
+            M5.Speaker.setVolume(vol);
+        }
+        hal_i2c_unlock();
+    }
+}
+
+static void ensure_speaker_stopped(bool* io_spk_running) {
+    if (*io_spk_running) {
+        uint32_t t0 = millis();
+        while (M5.Speaker.isPlaying() && (millis() - t0) < 120u) {
+            vTaskDelay(pdMS_TO_TICKS(3));
+        }
+        hal_i2c_lock();
+        M5.Speaker.stop();
+        M5.Speaker.end();
+        hal_i2c_unlock();
+        *io_spk_running             = false;
+        s_audio.playing_tone        = false;
+        s_audio.current_tone_hz     = 0;
+        s_audio.speaker_amp_enabled = false;
+    }
+}
+
+static void ensure_mic_started(bool* io_mic_running, bool* io_spk_running) {
+    ensure_speaker_stopped(io_spk_running);
+    if (!*io_mic_running) {
+        hal_i2c_lock();
+        bool ok = M5.Mic.begin();
+        hal_i2c_unlock();
+        if (ok) {
+            *io_mic_running       = true;
+            s_audio.mic_available = true;
+        }
+    }
 }
 
 static void play_step_blocking(uint16_t freq_hz, uint16_t dur_ms, float* io_phase) {
@@ -164,13 +340,12 @@ static void play_step_blocking(uint16_t freq_hz, uint16_t dur_ms, float* io_phas
     M5.Speaker.tone((float)freq_hz, dur_ms, 0, true);
     uint32_t start = millis();
     while ((millis() - start) < dur_ms) {
-        /* Check if a newer sound command preempted this note */
-        if (uxQueueMessagesWaiting(s_audio_queue) > 0) {
+        if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) {
             return;
         }
         *io_phase += 0.45f;
         synthesize_visual_tone(freq_hz, *io_phase);
-        vTaskDelay(pdMS_TO_TICKS(16));
+        vTaskDelay(pdMS_TO_TICKS(14));
     }
 }
 
@@ -180,7 +355,7 @@ static void execute_sfx(tab5_sfx_t sfx, float* io_phase) {
             const uint16_t freqs[] = {1680, 1420, 1180, 960, 760, 580, 420, 310};
             for (size_t i = 0; i < sizeof(freqs) / sizeof(freqs[0]); ++i) {
                 play_step_blocking(freqs[i], 24, io_phase);
-                if (uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
@@ -188,37 +363,377 @@ static void execute_sfx(tab5_sfx_t sfx, float* io_phase) {
             const uint16_t notes[] = {523, 784, 659, 1047, 587, 880};
             for (size_t i = 0; i < sizeof(notes) / sizeof(notes[0]); ++i) {
                 play_step_blocking(notes[i], 48, io_phase);
-                if (uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
         case TAB5_SFX_POWERUP: {
             const uint16_t notes[] = {523, 659, 784, 1047, 1319, 1568};
             for (size_t i = 0; i < sizeof(notes) / sizeof(notes[0]); ++i) {
-                play_step_blocking(notes[i], 52, io_phase);
-                if (uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                play_step_blocking(notes[i], 48, io_phase);
+                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
         case TAB5_SFX_SIREN: {
             for (int c = 0; c < 3; ++c) {
                 play_step_blocking(660, 85, io_phase);
-                if (uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
                 play_step_blocking(988, 85, io_phase);
-                if (uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
         case TAB5_SFX_SHUTTER:
-            play_step_blocking(1900, 18, io_phase);
-            play_step_blocking(1100, 26, io_phase);
+            play_step_blocking(1900, 16, io_phase);
+            play_step_blocking(1100, 22, io_phase);
             break;
-
         case TAB5_SFX_CLICK:
         default:
-            play_step_blocking(1250, 16, io_phase);
+            play_step_blocking(1250, 14, io_phase);
             break;
     }
+}
+
+/* Crisp high-voltage Geiger-Muller tube tick (scaled by K-II level 1..5) */
+static void play_geiger_click_pcm(uint8_t level_1_5, int buf_slot) {
+    if (level_1_5 < 1) level_1_5 = 1;
+    if (level_1_5 > 5) level_1_5 = 5;
+    const int len = 112; /* 7 ms @ 16 kHz */
+    int16_t* out = s_synth_pp[buf_slot & 1];
+    float freq = 2250.0f + 360.0f * (float)level_1_5;
+    float amp  = 13500.0f + 3600.0f * (float)level_1_5;
+
+    for (int i = 0; i < len; ++i) {
+        float env  = expf(-(float)i * 0.055f);
+        float ring = sinf(2.0f * (float)M_PI * freq * (float)i / (float)EVP_SAMPLE_RATE);
+        float snap = (i < 8) ? ((i & 1) ? 1.0f : -1.0f) : (next_white_noise() * 0.35f);
+        out[i] = clamp_i16((int32_t)((ring * 0.65f + snap * 0.55f) * amp * env));
+    }
+    s_audio.current_tone_hz = (uint16_t)freq;
+    M5.Speaker.playRaw(out, len, EVP_SAMPLE_RATE, false, 1, 0, true);
+    vTaskDelay(pdMS_TO_TICKS(8));
+}
+
+/* Ovilus / SB7 Spirit-Box FM Radio-Sweep Static + Heterodyne Whistle Burst (~150 ms) */
+static void play_spirit_sweep_pcm(void) {
+    const int len = 2400; /* 150 ms @ 16 kHz */
+    int16_t* out = s_synth_pp[0];
+    float bp = 0.0f;
+    float phase = 0.0f;
+    float start_f = 680.0f + (float)((s_prng_state >> 4) % 1200u);
+    float end_f   = 1850.0f - (float)((s_prng_state >> 11) % 1100u);
+
+    for (int i = 0; i < len; ++i) {
+        float t = (float)i / (float)len;
+        float env = (t < 0.08f) ? (t / 0.08f) : ((t > 0.86f) ? ((1.0f - t) / 0.14f) : 1.0f);
+        float wn = next_white_noise();
+        bp = bp * 0.72f + wn * 0.28f;
+        float hiss = (wn - bp) * 14500.0f;
+        float f_cur = start_f + (end_f - start_f) * t;
+        phase += 2.0f * (float)M_PI * f_cur / (float)EVP_SAMPLE_RATE;
+        float whistle = sinf(phase) * 7200.0f * (0.4f + 0.6f * sinf(t * 18.0f));
+        out[i] = clamp_i16((int32_t)((hiss + whistle) * env));
+    }
+    s_audio.current_tone_hz = (uint16_t)((start_f + end_f) * 0.5f);
+    feed_mono_visualizer(out + 400, TAB5_AUDIO_WAVEFORM_SAMPLES);
+    M5.Speaker.playRaw(out, len, EVP_SAMPLE_RATE, false, 1, 0, true);
+    uint32_t t0 = millis();
+    while (M5.Speaker.isPlaying() && (millis() - t0) < 170u) {
+        if (s_evp_abort) break;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+/* Eerie Haunted Music-Box Plucked Tine Melody (8 minor-key crystalline bell chimes) */
+static void play_haunted_music_box_pcm(void) {
+    /* E minor / harmonic minor haunted music-box motif: E6, G6, F#6, B5, E6, C7, B6, E6 */
+    static const uint16_t kMelodyHz[8] = { 1319, 1568, 1480, 988, 1319, 2093, 1976, 1319 };
+    static const uint16_t kDurMs[8]    = {  155,  155,  165, 190,  155,  175,  185,  240 };
+
+    for (int n = 0; n < 8; ++n) {
+        if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+        int len = ((int)kDurMs[n] * (int)EVP_SAMPLE_RATE) / 1000;
+        if (len > 2560) len = 2560;
+        int16_t* out = s_synth_pp[n & 1];
+        float f1 = (float)kMelodyHz[n];
+        float f2 = f1 * 2.0f;
+        float f3 = f1 * 3.015f; /* Slight inharmonic metallic music-box comb overtone */
+
+        for (int i = 0; i < len; ++i) {
+            float env1 = expf(-(float)i * 0.00145f);
+            float env3 = expf(-(float)i * 0.0045f);
+            float att  = (i < 32) ? ((float)i / 32.0f) : 1.0f;
+            float w = 2.0f * (float)M_PI * (float)i / (float)EVP_SAMPLE_RATE;
+            float s = (sinf(f1 * w) * 0.68f * env1) +
+                      (sinf(f2 * w) * 0.20f * env1) +
+                      (sinf(f3 * w) * 0.24f * env3);
+            out[i] = clamp_i16((int32_t)(s * 23000.0f * att));
+        }
+
+        s_audio.current_tone_hz = kMelodyHz[n];
+        feed_mono_visualizer(out + 64, TAB5_AUDIO_WAVEFORM_SAMPLES);
+        M5.Speaker.playRaw(out, len, EVP_SAMPLE_RATE, false, 1, 0, false);
+
+        uint32_t t0 = millis();
+        while ((millis() - t0) < (uint32_t)(kDurMs[n] - 8u)) {
+            if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) return;
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+    }
+}
+
+/* Urgent Hallway Laser Tripwire Breach Klaxon */
+static void play_tripwire_alarm_pcm(void) {
+    float phase = 0.0f;
+    for (int p = 0; p < 4; ++p) {
+        if (s_evp_abort) break;
+        play_step_blocking(1865, 65, &phase);
+        if (s_evp_abort) break;
+        play_step_blocking(932,  65, &phase);
+    }
+}
+
+/* Save recorded 16 kHz 16-bit mono EVP clip as standard RIFF/WAVE (.WAV) on MicroSD */
+static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
+    const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
+    char base_name[36];
+    if (rtc) {
+        snprintf(base_name, sizeof(base_name), "EVP_%04u%02u%02u_%02u%02u%02u.WAV",
+                 (unsigned)rtc->year, (unsigned)rtc->month, (unsigned)rtc->day,
+                 (unsigned)rtc->hour, (unsigned)rtc->minute, (unsigned)rtc->second);
+    } else {
+        snprintf(base_name, sizeof(base_name), "EVP_CLIP_%03u.WAV",
+                 (unsigned)(s_evp.saved_wav_count + 1u));
+    }
+
+    const tab5_storage_state_t* st = tab5_storage_get_state();
+    if (!st || !st->sd_mounted || !s_evp_pcm || num_samples == 0) {
+        snprintf(s_evp.last_wav_name, sizeof(s_evp.last_wav_name), "RAM:%s", base_name);
+        return;
+    }
+
+    char sd_path[44];
+    snprintf(sd_path, sizeof(sd_path), "/%s", base_name);
+    File f = SD_MMC.open(sd_path, FILE_WRITE);
+    if (!f) {
+        snprintf(s_evp.last_wav_name, sizeof(s_evp.last_wav_name), "RAM:%s", base_name);
+        return;
+    }
+
+    uint32_t data_bytes = num_samples * sizeof(int16_t);
+    uint32_t riff_size  = 36u + data_bytes;
+    uint32_t fmt_size   = 16u;
+    uint16_t audio_fmt  = 1u; /* PCM */
+    uint16_t channels   = 1u;
+    uint32_t srate      = EVP_SAMPLE_RATE;
+    uint32_t byte_rate  = EVP_SAMPLE_RATE * sizeof(int16_t);
+    uint16_t block_al   = sizeof(int16_t);
+    uint16_t bits_ps    = 16u;
+
+    uint8_t hdr[44];
+    memcpy(&hdr[0],  "RIFF", 4);
+    memcpy(&hdr[4],  &riff_size, 4);
+    memcpy(&hdr[8],  "WAVEfmt ", 8);
+    memcpy(&hdr[16], &fmt_size, 4);
+    memcpy(&hdr[20], &audio_fmt, 2);
+    memcpy(&hdr[22], &channels, 2);
+    memcpy(&hdr[24], &srate, 4);
+    memcpy(&hdr[28], &byte_rate, 4);
+    memcpy(&hdr[32], &block_al, 2);
+    memcpy(&hdr[34], &bits_ps, 2);
+    memcpy(&hdr[36], "data", 4);
+    memcpy(&hdr[40], &data_bytes, 4);
+    f.write(hdr, sizeof(hdr));
+
+    const uint8_t* raw_bytes = (const uint8_t*)s_evp_pcm;
+    uint32_t written = 0;
+    while (written < data_bytes) {
+        uint32_t chunk = (data_bytes - written > 4096u) ? 4096u : (data_bytes - written);
+        f.write(raw_bytes + written, chunk);
+        written += chunk;
+        if ((written & 0x3FFFu) == 0u) {
+            vTaskDelay(pdMS_TO_TICKS(1));
+        }
+    }
+    f.close();
+
+    s_evp.saved_wav_count++;
+    strncpy(s_evp.last_wav_name, base_name, sizeof(s_evp.last_wav_name) - 1);
+    s_evp.last_wav_name[sizeof(s_evp.last_wav_name) - 1] = '\0';
+    Serial.printf("[TAB5-EVP] Saved %u-sample WAV to /sdcard/%s\n", (unsigned)num_samples, base_name);
+}
+
+/* Gapless Core-0 16 kHz EVP Recording Job (keeps 60 FPS waterfall + L/R compass live!) */
+static void run_evp_record_job(uint16_t duration_sec, bool* io_mic_running, bool* io_spk_running) {
+    if (!s_evp_pcm) return;
+    if (duration_sec < 1) duration_sec = 5;
+    if (duration_sec > EVP_MAX_SEC) duration_sec = EVP_MAX_SEC;
+
+    ensure_mic_started(io_mic_running, io_spk_running);
+    if (!*io_mic_running) {
+        s_evp.mode = TAB5_EVP_IDLE;
+        return;
+    }
+
+    const uint32_t target_samples = (uint32_t)duration_sec * EVP_SAMPLE_RATE;
+    uint32_t rec_pos = 0;
+    s_evp_abort          = false;
+    s_evp.mode           = TAB5_EVP_RECORDING;
+    s_evp.progress_0_1   = 0.0f;
+
+    int cur_slot = 0;
+    M5.Mic.record(s_rec_pp[cur_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
+
+    while (rec_pos < target_samples && !s_evp_abort) {
+        int next_slot = cur_slot ^ 1;
+        bool queued_next = false;
+        if (rec_pos + REC_BLOCK_FRAMES < target_samples) {
+            queued_next = M5.Mic.record(s_rec_pp[next_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
+        }
+
+        uint32_t wait_t0 = millis();
+        while (M5.Mic.isRecording() > (queued_next ? 1 : 0) && (millis() - wait_t0) < 80u) {
+            if (s_evp_abort) break;
+            vTaskDelay(pdMS_TO_TICKS(4));
+        }
+
+        const int16_t* src = s_rec_pp[cur_slot];
+        ingest_stereo_mic_frames(src, REC_BLOCK_FRAMES);
+
+        /* Store whisper-boosted 16-bit mono PCM into PSRAM EVP clip buffer */
+        uint32_t to_copy = target_samples - rec_pos;
+        if (to_copy > (uint32_t)REC_BLOCK_FRAMES) to_copy = (uint32_t)REC_BLOCK_FRAMES;
+        for (uint32_t i = 0; i < to_copy; ++i) {
+            int32_t mono = ((int32_t)src[i * 2 + 0] + (int32_t)src[i * 2 + 1]) >> 1;
+            /* 2.5x EVP whisper preamp with soft saturation */
+            int32_t boosted = (mono * 640) >> 8;
+            s_evp_pcm[rec_pos + i] = clamp_i16(boosted);
+        }
+        rec_pos += to_copy;
+        s_evp.progress_0_1 = (float)rec_pos / (float)target_samples;
+
+        if (!queued_next && rec_pos < target_samples && !s_evp_abort) {
+            cur_slot = next_slot;
+            M5.Mic.record(s_rec_pp[cur_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
+        } else {
+            cur_slot = next_slot;
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+    }
+
+    uint32_t drain_t0 = millis();
+    while (M5.Mic.isRecording() && (millis() - drain_t0) < 60u) {
+        vTaskDelay(pdMS_TO_TICKS(3));
+    }
+
+    if (rec_pos >= 1600u) {
+        s_evp_clip_len     = rec_pos;
+        s_evp.has_clip     = true;
+        s_evp.progress_0_1 = 1.0f;
+        save_evp_wav_if_sd_mounted(rec_pos);
+    }
+    s_evp.mode = TAB5_EVP_IDLE;
+}
+
+/* Core-0 Live EVP Playback (1x Normal, 0.5x Eerie Half-Speed, or Sample-Reversed!) */
+static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running, bool* io_spk_running) {
+    if (!s_evp_pcm || !s_evp.has_clip || s_evp_clip_len < 512u) {
+        s_evp.mode = TAB5_EVP_IDLE;
+        return;
+    }
+
+    ensure_speaker_started(io_spk_running, io_mic_running);
+    if (!*io_spk_running) {
+        s_evp.mode = TAB5_EVP_IDLE;
+        return;
+    }
+
+    /* Boost speaker/HP output during EVP playback so subtle whispers stand out clearly */
+    uint8_t boost_vol = (s_audio.volume < 220) ? 220 : s_audio.volume;
+    hal_i2c_lock();
+    M5.Speaker.setVolume(boost_vol);
+    hal_i2c_unlock();
+
+    s_evp_abort          = false;
+    s_evp.mode           = play_mode;
+    s_evp.progress_0_1   = 0.0f;
+    s_audio.playing_tone = true;
+
+    const uint32_t total = s_evp_clip_len;
+    uint32_t src_pos = 0;
+    int slot = 0;
+
+    while (src_pos < total && !s_evp_abort) {
+        int16_t* out = s_play_pp[slot & 1];
+        int out_samples = 0;
+
+        if (play_mode == TAB5_EVP_PLAY_HALF_SPEED) {
+            /* 0.5x Eerie Half-Speed: 2x linear interpolation played cleanly at 16 kHz */
+            uint32_t step_in = PLAY_CHUNK_LEN / 2;
+            if (src_pos + step_in > total) step_in = total - src_pos;
+            for (uint32_t i = 0; i < step_in; ++i) {
+                int16_t s0 = s_evp_pcm[src_pos + i];
+                int16_t s1 = (src_pos + i + 1u < total) ? s_evp_pcm[src_pos + i + 1u] : s0;
+                out[i * 2 + 0] = s0;
+                out[i * 2 + 1] = (int16_t)(((int32_t)s0 + (int32_t)s1) >> 1);
+            }
+            out_samples = (int)(step_in * 2u);
+            src_pos += step_in;
+        } else if (play_mode == TAB5_EVP_PLAY_REVERSE) {
+            /* Sample-accurate Reversed EVP audio! */
+            uint32_t step_in = PLAY_CHUNK_LEN;
+            if (src_pos + step_in > total) step_in = total - src_pos;
+            for (uint32_t i = 0; i < step_in; ++i) {
+                out[i] = s_evp_pcm[total - 1u - (src_pos + i)];
+            }
+            out_samples = (int)step_in;
+            src_pos += step_in;
+        } else {
+            /* 1.0x Normal EVP playback */
+            uint32_t step_in = PLAY_CHUNK_LEN;
+            if (src_pos + step_in > total) step_in = total - src_pos;
+            memcpy(out, s_evp_pcm + src_pos, step_in * sizeof(int16_t));
+            out_samples = (int)step_in;
+            src_pos += step_in;
+        }
+
+        if (out_samples <= 0) break;
+
+        /* Wait until M5.Speaker double-buffer has an open slot (keeping >=1 tick WDT yield) */
+        uint32_t wait_t0 = millis();
+        while (M5.Speaker.isPlaying() > 1 && (millis() - wait_t0) < 120u) {
+            if (s_evp_abort) break;
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        if (s_evp_abort) break;
+
+        M5.Speaker.playRaw(out, (size_t)out_samples, EVP_SAMPLE_RATE, false, 1, 0, false);
+        feed_mono_visualizer(out, out_samples);
+        s_evp.progress_0_1 = (float)src_pos / (float)total;
+        slot ^= 1;
+        vTaskDelay(pdMS_TO_TICKS(6));
+    }
+
+    if (s_evp_abort) {
+        hal_i2c_lock();
+        M5.Speaker.stop();
+        hal_i2c_unlock();
+    } else {
+        uint32_t drain_t0 = millis();
+        while (M5.Speaker.isPlaying() && (millis() - drain_t0) < 140u) {
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        s_evp.progress_0_1 = 1.0f;
+    }
+
+    /* Restore user master volume and return I2S_NUM_0 to ES7210 Dual-Mic capture */
+    hal_i2c_lock();
+    M5.Speaker.setVolume(s_audio.volume);
+    hal_i2c_unlock();
+    ensure_speaker_stopped(io_spk_running);
+    ensure_mic_started(io_mic_running, io_spk_running);
+    s_evp.mode = TAB5_EVP_IDLE;
 }
 
 static void audio_worker_task(void* arg) {
@@ -226,14 +741,9 @@ static void audio_worker_task(void* arg) {
     bool mic_running = false;
     bool spk_running = false;
     float vis_phase  = 0.0f;
+    int   geiger_pp  = 0;
 
-    hal_i2c_lock();
-    bool mic_ok = M5.Mic.begin();
-    hal_i2c_unlock();
-    if (mic_ok) {
-        mic_running = true;
-        s_audio.mic_available = true;
-    }
+    ensure_mic_started(&mic_running, &spk_running);
 
     while (true) {
         if (s_volume_dirty) {
@@ -248,117 +758,119 @@ static void audio_worker_task(void* arg) {
 
         audio_cmd_t cmd;
         if (xQueueReceive(s_audio_queue, &cmd, 0) == pdTRUE) {
-            /* Switch I2S_NUM_0 cleanly from ES7210 Mic -> ES8388 Speaker under shared I2C0 mutex */
-            if (mic_running) {
-                while (M5.Mic.isRecording()) {
-                    vTaskDelay(pdMS_TO_TICKS(2));
-                }
-                hal_i2c_lock();
-                M5.Mic.end();
-                hal_i2c_unlock();
-                mic_running = false;
+            if (cmd.type == ACMD_EVP_STOP) {
+                s_evp_abort = false;
+                s_evp.mode  = TAB5_EVP_IDLE;
+                ensure_mic_started(&mic_running, &spk_running);
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
             }
-            if (!spk_running) {
-                hal_i2c_lock();
-                bool spk_ok = M5.Speaker.begin();
-                if (spk_ok) {
-                    spk_running = true;
-                    s_audio.speaker_available   = true;
-                    s_audio.speaker_amp_enabled = true;
-                    M5.Speaker.setVolume(s_audio.volume);
-                }
-                hal_i2c_unlock();
+            if (cmd.type == ACMD_EVP_RECORD) {
+                run_evp_record_job(cmd.duration_ms, &mic_running, &spk_running);
+                ensure_mic_started(&mic_running, &spk_running);
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
+            }
+            if (cmd.type == ACMD_EVP_PLAY) {
+                run_evp_playback_job(cmd.evp_mode, &mic_running, &spk_running);
+                vTaskDelay(pdMS_TO_TICKS(5));
+                continue;
             }
 
+            /* Synth / Geiger / Music-Box / Spirit-Sweep / Tripwire commands */
+            s_evp_abort = false;
+            ensure_speaker_started(&spk_running, &mic_running);
             if (spk_running) {
                 s_audio.playing_tone = true;
                 do {
-                    if (cmd.is_sfx) {
+                    if (cmd.type == ACMD_GEIGER) {
+                        s_geiger_queued = false;
+                        play_geiger_click_pcm(cmd.level, geiger_pp++);
+                    } else if (cmd.type == ACMD_SPIRIT_SWEEP) {
+                        play_spirit_sweep_pcm();
+                    } else if (cmd.type == ACMD_MUSIC_BOX) {
+                        play_haunted_music_box_pcm();
+                    } else if (cmd.type == ACMD_TRIPWIRE_ALARM) {
+                        play_tripwire_alarm_pcm();
+                    } else if (cmd.type == ACMD_SFX) {
                         execute_sfx(cmd.sfx, &vis_phase);
-                    } else {
+                    } else if (cmd.type == ACMD_TONE) {
                         play_step_blocking(cmd.freq_hz, cmd.duration_ms, &vis_phase);
                     }
-                } while (xQueueReceive(s_audio_queue, &cmd, pdMS_TO_TICKS(20)) == pdTRUE);
 
-                while (M5.Speaker.isPlaying()) {
-                    vTaskDelay(pdMS_TO_TICKS(4));
-                }
-                hal_i2c_lock();
-                M5.Speaker.stop();
-                M5.Speaker.end();
-                hal_i2c_unlock();
-                spk_running = false;
-                s_audio.playing_tone        = false;
-                s_audio.current_tone_hz     = 0;
-                s_audio.speaker_amp_enabled = false;
-            }
+                    /* If another command (e.g. rapid Geiger ticks) arrives within 140 ms outside EVP screen,
+                     * keep ES8388 warm so consecutive Geiger clicks fire with zero I2C codec-switch latency! */
+                    uint32_t hold_ms = (cmd.type == ACMD_GEIGER && (int)ui_get_active_screen() != 1) ? 140u : 18u;
+                    if (s_evp_abort || xQueueReceive(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
+                        break;
+                    }
+                    if (cmd.type == ACMD_EVP_RECORD || cmd.type == ACMD_EVP_PLAY || cmd.type == ACMD_EVP_STOP) {
+                        /* Re-queue high-priority EVP state change to top of loop */
+                        xQueueSendToFront(s_audio_queue, &cmd, 0);
+                        break;
+                    }
+                } while (true);
 
-            /* Resume ES7210 Dual-Mic stereo capture on I2S_NUM_0 */
-            if (!mic_running) {
-                hal_i2c_lock();
-                bool resumed = M5.Mic.begin();
-                hal_i2c_unlock();
-                if (resumed) {
-                    mic_running = true;
-                    s_audio.mic_available = true;
-                }
+                ensure_speaker_stopped(&spk_running);
             }
+            s_geiger_queued = false;
+            ensure_mic_started(&mic_running, &spk_running);
         }
 
+        /* Continuous live ES7210 Dual-Mic capture -> 32-band FFT waterfall & L/R Origin Compass */
         if (mic_running) {
-            if (M5.Mic.record(s_dma_rec_buf, TAB5_AUDIO_WAVEFORM_SAMPLES * 2, 16000, true)) {
+            const int idle_frames = 256; /* 16 ms stereo window @ 16 kHz -> ~40 Hz live FFT rows! */
+            if (M5.Mic.record(s_rec_pp[0], idle_frames * 2, EVP_SAMPLE_RATE, true)) {
                 uint32_t wait_t0 = millis();
-                while (M5.Mic.isRecording() && (millis() - wait_t0) < 40u) {
+                while (M5.Mic.isRecording() && (millis() - wait_t0) < 36u) {
                     if (uxQueueMessagesWaiting(s_audio_queue) > 0) {
                         break;
                     }
                     vTaskDelay(pdMS_TO_TICKS(2));
                 }
                 if (!M5.Mic.isRecording()) {
-                    for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
-                        int16_t l = s_dma_rec_buf[i * 2 + 0];
-                        int16_t r = s_dma_rec_buf[i * 2 + 1];
-                        s_audio.waveform_left[i]  = l;
-                        s_audio.waveform_right[i] = r;
-                        s_audio.waveform_mono[i]  = (int16_t)(((int32_t)l + (int32_t)r) / 2);
-                    }
-                    compute_spectrum_and_levels(s_audio.waveform_mono);
+                    ingest_stereo_mic_frames(s_rec_pp[0], idle_frames);
                 }
             } else {
-                vTaskDelay(pdMS_TO_TICKS(15));
+                vTaskDelay(pdMS_TO_TICKS(10));
             }
         } else {
-            /* Gentle ambient floor if mic bus is unavailable */
-            for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
-                s_audio.waveform_left[i]  = 0;
-                s_audio.waveform_right[i] = 0;
-                s_audio.waveform_mono[i]  = 0;
-            }
-            compute_spectrum_and_levels(s_audio.waveform_mono);
-            vTaskDelay(pdMS_TO_TICKS(25));
+            vTaskDelay(pdMS_TO_TICKS(20));
         }
 
-        vTaskDelay(pdMS_TO_TICKS(24));
+        vTaskDelay(pdMS_TO_TICKS(8));
     }
 }
 
 void hal_audio_init(void) {
     memset(&s_audio, 0, sizeof(s_audio));
+    memset(&s_evp,   0, sizeof(s_evp));
+
     for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
         s_hann_win[i] = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (float)i / (float)(TAB5_AUDIO_WAVEFORM_SAMPLES - 1)));
     }
 
+    s_evp_pcm = (int16_t*)heap_caps_malloc(EVP_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_evp_pcm) {
+        memset(s_evp_pcm, 0, EVP_MAX_SAMPLES * sizeof(int16_t));
+    }
+
     s_audio.volume            = s_target_volume;
     s_audio.speaker_available = true;
-    s_audio.mic_db            = 30.0f;
+    s_audio.mic_db            = 32.0f;
+
+    s_evp.mode            = TAB5_EVP_IDLE;
+    s_evp.has_clip        = false;
+    s_evp.live_hp_monitor = false;
+    strncpy(s_evp.last_wav_name, "Ready (5s 16kHz EVP)", sizeof(s_evp.last_wav_name) - 1);
 
     /* Check PI4IOE1 P7 (HP_DET: 1 = 3.5mm headphones inserted) */
     s_audio.headphones_inserted = M5.getIOExpander(0).digitalRead(7);
 
-    s_audio_queue = xQueueCreate(8, sizeof(audio_cmd_t));
+    s_audio_queue = xQueueCreate(12, sizeof(audio_cmd_t));
     xTaskCreatePinnedToCore(audio_worker_task, "tab5_audio", 8192, nullptr, 2, nullptr, 0);
 
-    Serial.printf("[TAB5-AUDIO] ES7210 Dual-Mic + ES8388/NS4150B Audio Engine started (3.5mm HP=%s)\n",
+    Serial.printf("[TAB5-AUDIO] ES7210 Dual-Mic EVP + ES8388 Ghost Synth started (3.5mm HP=%s)\n",
                   s_audio.headphones_inserted ? "INSERTED" : "SPEAKER");
 }
 
@@ -376,9 +888,10 @@ extern "C" const tab5_audio_state_t* tab5_audio_get_state(void) {
 
 extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
     if (!s_audio_queue || freq_hz == 0 || duration_ms == 0) return;
+    if (s_evp.mode == TAB5_EVP_RECORDING) return;
     if (duration_ms > 2500) duration_ms = 2500;
     audio_cmd_t cmd = {};
-    cmd.is_sfx      = false;
+    cmd.type        = ACMD_TONE;
     cmd.freq_hz     = freq_hz;
     cmd.duration_ms = duration_ms;
     xQueueSend(s_audio_queue, &cmd, 0);
@@ -386,9 +899,10 @@ extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
 
 extern "C" void tab5_audio_play_sfx(tab5_sfx_t sfx) {
     if (!s_audio_queue) return;
+    if (s_evp.mode == TAB5_EVP_RECORDING) return;
     audio_cmd_t cmd = {};
-    cmd.is_sfx = true;
-    cmd.sfx    = sfx;
+    cmd.type = ACMD_SFX;
+    cmd.sfx  = sfx;
     xQueueSend(s_audio_queue, &cmd, 0);
 }
 
@@ -405,4 +919,87 @@ extern "C" uint8_t tab5_audio_get_volume(void) {
 extern "C" void tab5_audio_reset_claps(void) {
     s_audio.clap_count    = 0;
     s_audio.clap_detected = false;
+}
+
+/* ==========================================================================
+ * EVP Recorder, Dual-Mic Compass & Reverse / Half-Speed Playback C APIs
+ * ========================================================================== */
+
+extern "C" const tab5_evp_state_t* tab5_evp_get_state(void) {
+    return &s_evp;
+}
+
+extern "C" void tab5_evp_start_record(uint16_t duration_sec) {
+    if (!s_audio_queue || !s_evp_pcm) return;
+    if (duration_sec < 1) duration_sec = 5;
+    if (duration_sec > EVP_MAX_SEC) duration_sec = EVP_MAX_SEC;
+    s_evp_abort = true;
+    audio_cmd_t cmd = {};
+    cmd.type        = ACMD_EVP_RECORD;
+    cmd.duration_ms = duration_sec;
+    xQueueSend(s_audio_queue, &cmd, 0);
+}
+
+extern "C" void tab5_evp_play(tab5_evp_mode_t play_mode) {
+    if (!s_audio_queue || !s_evp.has_clip) return;
+    if (play_mode != TAB5_EVP_PLAY_NORMAL &&
+        play_mode != TAB5_EVP_PLAY_HALF_SPEED &&
+        play_mode != TAB5_EVP_PLAY_REVERSE) {
+        play_mode = TAB5_EVP_PLAY_NORMAL;
+    }
+    s_evp_abort = true;
+    audio_cmd_t cmd = {};
+    cmd.type     = ACMD_EVP_PLAY;
+    cmd.evp_mode = play_mode;
+    xQueueSend(s_audio_queue, &cmd, 0);
+}
+
+extern "C" void tab5_evp_stop(void) {
+    if (!s_audio_queue) return;
+    s_evp_abort = true;
+    audio_cmd_t cmd = {};
+    cmd.type = ACMD_EVP_STOP;
+    xQueueSend(s_audio_queue, &cmd, 0);
+}
+
+extern "C" void tab5_evp_set_hp_monitor(bool enabled) {
+    s_evp.live_hp_monitor = enabled;
+    s_volume_dirty = true;
+}
+
+/* ==========================================================================
+ * Non-Blocking Core-0 Ghost Audio Synth C APIs
+ * ========================================================================== */
+
+extern "C" void tab5_ghost_play_geiger_click(uint8_t level_1_5) {
+    if (!s_audio_queue) return;
+    if (s_evp.mode != TAB5_EVP_IDLE || s_geiger_queued) return;
+    s_geiger_queued = true;
+    audio_cmd_t cmd = {};
+    cmd.type  = ACMD_GEIGER;
+    cmd.level = (level_1_5 < 1) ? 1 : ((level_1_5 > 5) ? 5 : level_1_5);
+    if (xQueueSend(s_audio_queue, &cmd, 0) != pdTRUE) {
+        s_geiger_queued = false;
+    }
+}
+
+extern "C" void tab5_ghost_play_music_box(void) {
+    if (!s_audio_queue || s_evp.mode != TAB5_EVP_IDLE) return;
+    audio_cmd_t cmd = {};
+    cmd.type = ACMD_MUSIC_BOX;
+    xQueueSend(s_audio_queue, &cmd, 0);
+}
+
+extern "C" void tab5_ghost_play_spirit_sweep_burst(void) {
+    if (!s_audio_queue || s_evp.mode != TAB5_EVP_IDLE) return;
+    audio_cmd_t cmd = {};
+    cmd.type = ACMD_SPIRIT_SWEEP;
+    xQueueSend(s_audio_queue, &cmd, 0);
+}
+
+extern "C" void tab5_ghost_play_tripwire_alarm(void) {
+    if (!s_audio_queue || s_evp.mode == TAB5_EVP_RECORDING) return;
+    audio_cmd_t cmd = {};
+    cmd.type = ACMD_TRIPWIRE_ALARM;
+    xQueueSend(s_audio_queue, &cmd, 0);
 }

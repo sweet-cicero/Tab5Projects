@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Trap Cam · Donnie's Ghost-Hunting Field Rig</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318ff6d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='14' font-weight='bold' text-anchor='middle' fill='%23041208'%3EPKE%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .cam-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    .cam-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 340px;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .viewfinder-panel {
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .viewfinder-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: #020704;
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .viewfinder-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .cam-hud {
+      position: absolute;
+      inset: 10px 14px auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      font-size: var(--text-sm);
+      font-weight: 700;
+      color: #ebfff2;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.9);
+    }
+
+    .flash-layer {
+      position: absolute;
+      inset: 0;
+      background: #d8ffe4;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+
+    .flash-layer.active {
+      opacity: 0.85;
+      transition: none;
+    }
+
+    .cam-sidebar {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .trap-btn-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .thumb-grid-4 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .thumb-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 6px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-tint);
+      overflow: hidden;
+    }
+
+    .thumb-slot img {
+      width: 100%;
+      flex: 1;
+      min-height: 0;
+      object-fit: cover;
+      border-radius: 6px;
+      display: block;
+      background: #030905;
+    }
+
+    .thumb-meta {
+      display: flex;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: var(--text-sm);
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 959px), (orientation: portrait) {
+      .cam-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1.35fr) minmax(0, 0.85fr);
+        gap: 10px;
+      }
+      .viewfinder-stage {
+        min-height: 220px;
+      }
+      .seg-control {
+        flex-wrap: wrap;
+      }
+      .seg-control label {
+        padding: 5px 10px;
+        min-height: 36px;
+      }
+      .thumb-grid-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-rows: minmax(0, 1fr);
+      }
+    }
+
+    @media (max-width: 639px) {
+      .thumb-grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to PKE Hub">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Ghost-hunting field tools">
+        <a href="evp-lab.html" class="nav-link">EVP Lab</a>
+        <a href="seismo-box.html" class="nav-link">Music Box</a>
+        <a href="trap-camera.html" class="nav-link">Trap Cam</a>
+        <a href="rf-drain.html" class="nav-link">RF &amp; Drain</a>
+        <a href="grove-upgrades.html" class="nav-link">Port A</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <button type="button" class="theme-toggle-btn" data-theme-toggle aria-pressed="false">
+          Mode: Phosphor Green
+        </button>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace cam-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>63x Low-Light Motion Trap &amp; Anomaly Camera</h1>
+          <p class="lab-subtitle">SC2356 night-boost stream: stationary background stays dim while moving silhouettes blaze bright neon</p>
+        </div>
+
+        <button type="button" class="chip-switch" id="webcamBtn" style="min-height:44px;">
+          Test With PC Webcam
+        </button>
+      </div>
+
+      <div class="cam-grid">
+        <!-- Left: 640x360 Night-Vision Motion-Trap Viewfinder + 5 Vision Modes -->
+        <section class="panel viewfinder-panel">
+          <div class="viewfinder-stage">
+            <canvas id="trapCanvas" width="640" height="360" aria-label="Low-light motion trap camera feed"></canvas>
+            <div class="cam-hud num">
+              <span id="hudMode">SC2356 63x GAIN · Phosphor + Motion Glow</span>
+              <span id="hudMotion" style="color:var(--accent-amber);">Motion Delta: 18%</span>
+            </div>
+            <div class="flash-layer" id="flashLayer"></div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="seg-control" role="radiogroup" aria-label="Paranormal camera vision modes">
+              <label><input type="radio" name="visionMode" value="phosphor" checked>Phosphor + Motion</label>
+              <label><input type="radio" name="visionMode" value="xray">Motion X-Ray</label>
+              <label><input type="radio" name="visionMode" value="red">Red Night Watch</label>
+              <label><input type="radio" name="visionMode" value="cold">Cold-Spot IR</label>
+              <label><input type="radio" name="visionMode" value="raw">Raw 63x Boost</label>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: ARM MOTION TRAP + SNAP EVIDENCE + 4-Slot BMP Evidence Strip -->
+        <section class="panel cam-sidebar">
+          <div>
+            <div class="trap-btn-row">
+              <button type="button" class="btn-primary amber" id="armTrapBtn">
+                ARM TRAP
+              </button>
+              <button type="button" class="btn-primary alert" id="snapBtn">
+                SNAP EVIDENCE
+              </button>
+            </div>
+            <div style="margin-top:8px;">
+              <div style="display:flex;justify-content:space-between;font-size:var(--text-sm);color:var(--text-muted);margin-bottom:4px;">
+                <span id="trapStateNote">Manual Watch · Tap Arm for auto-snap</span>
+                <strong class="num" id="motionBarPct">18%</strong>
+              </div>
+              <div class="gauge-track">
+                <div class="gauge-fill" id="motionGauge" style="width:18%;background:var(--accent-amber);"></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;min-height:0;flex:1;">
+            <div class="panel-head" style="margin-bottom:6px;">
+              <h2>4-Slot Evidence Strip</h2>
+              <span class="panel-note num"><span data-evidence-count>4</span> saved (.BMP)</span>
+            </div>
+            <div class="thumb-grid-4" id="thumbGrid" aria-label="4-slot captured paranormal evidence thumbnails"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <video id="hiddenVideo" playsinline muted style="display:none;"></video>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const trapCanvas = document.getElementById('trapCanvas');
+      const ctx = trapCanvas.getContext('2d', { willReadFrequently: true });
+
+      const SW = 320;
+      const SH = 180;
+      const offscreen = document.createElement('canvas');
+      offscreen.width = SW;
+      offscreen.height = SH;
+      const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+      const prevLuma = new Float32Array(SW * SH);
+
+      const hudMode = document.getElementById('hudMode');
+      const hudMotion = document.getElementById('hudMotion');
+      const motionBarPct = document.getElementById('motionBarPct');
+      const motionGauge = document.getElementById('motionGauge');
+      const flashLayer = document.getElementById('flashLayer');
+      const armTrapBtn = document.getElementById('armTrapBtn');
+      const snapBtn = document.getElementById('snapBtn');
+      const trapStateNote = document.getElementById('trapStateNote');
+      const thumbGrid = document.getElementById('thumbGrid');
+      const webcamBtn = document.getElementById('webcamBtn');
+      const hiddenVideo = document.getElementById('hiddenVideo');
+
+      let visionMode = 'phosphor';
+      let trapArmed = false;
+      let autoCooldown = 0;
+      let usingWebcam = false;
+      let webcamStream = null;
+      let snapSeq = 1;
+
+      const MODE_LABELS = {
+        phosphor: 'Phosphor + Motion Glow',
+        xray: 'Motion Delta X-Ray',
+        red: 'Red Night Watch',
+        cold: 'Cold-Spot IR Overlay',
+        raw: 'Raw 63x Night Boost'
+      };
+
+      document.querySelectorAll('input[name="visionMode"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (!r.checked) return;
+          visionMode = r.value;
+          hudMode.textContent = 'SC2356 63x GAIN · ' + MODE_LABELS[visionMode];
+          if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(2);
+        });
+      });
+
+      armTrapBtn.addEventListener('click', function () {
+        trapArmed = !trapArmed;
+        armTrapBtn.textContent = trapArmed ? 'TRAP ARMED!' : 'ARM TRAP';
+        trapStateNote.textContent = trapArmed
+          ? 'ARMED · Auto-snapping on motion > 26%'
+          : 'Manual Watch · Tap Arm for auto-snap';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(trapArmed ? 5 : 2);
+      });
+
+      webcamBtn.addEventListener('click', function () {
+        if (usingWebcam) {
+          if (webcamStream) webcamStream.getTracks().forEach(function (t) { t.stop(); });
+          usingWebcam = false;
+          webcamBtn.textContent = 'Test With PC Webcam';
+          return;
+        }
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          trapStateNote.textContent = 'PC webcam unavailable · Running Night Hallway Sim';
+          return;
+        }
+        navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 360 } })
+          .then(function (stream) {
+            webcamStream = stream;
+            hiddenVideo.srcObject = stream;
+            hiddenVideo.play();
+            usingWebcam = true;
+            webcamBtn.textContent = 'Return to Hallway Sim';
+          })
+          .catch(function () {
+            trapStateNote.textContent = 'Webcam denied · Running Night Hallway Sim';
+          });
+      });
+
+      function drawDarkHallwayScene(t) {
+        // Low-light hallway walls & perspective lines
+        offCtx.fillStyle = '#101815';
+        offCtx.fillRect(0, 0, SW, SH);
+
+        // Floor trapezoid
+        offCtx.fillStyle = '#182420';
+        offCtx.beginPath();
+        offCtx.moveTo(0, SH);
+        offCtx.lineTo(95, 118);
+        offCtx.lineTo(225, 118);
+        offCtx.lineTo(SW, SH);
+        offCtx.closePath();
+        offCtx.fill();
+
+        // Far doorway arch
+        offCtx.fillStyle = '#070b0a';
+        offCtx.fillRect(128, 48, 64, 70);
+        offCtx.strokeStyle = '#2d4039';
+        offCtx.lineWidth = 3;
+        offCtx.strokeRect(128, 48, 64, 70);
+
+        // Wall sconces & picture frames
+        offCtx.strokeStyle = '#2b3b35';
+        offCtx.lineWidth = 2;
+        offCtx.strokeRect(32, 44, 38, 48);
+        offCtx.strokeRect(250, 44, 38, 48);
+
+        // Perspective lines
+        offCtx.strokeStyle = '#22332c';
+        offCtx.beginPath();
+        offCtx.moveTo(0, 0); offCtx.lineTo(95, 36);
+        offCtx.moveTo(SW, 0); offCtx.lineTo(225, 36);
+        offCtx.moveTo(95, 36); offCtx.lineTo(225, 36);
+        offCtx.moveTo(95, 36); offCtx.lineTo(95, 118);
+        offCtx.moveTo(225, 36); offCtx.lineTo(225, 118);
+        offCtx.stroke();
+
+        // Moving spectral wisp / drifting hallway figure so frame-diff motion blazes!
+        const ax = 160 + Math.sin(t * 1.85) * 68;
+        const ay = 86 + Math.cos(t * 2.7) * 14;
+        const g = offCtx.createRadialGradient(ax, ay, 3, ax, ay, 30);
+        g.addColorStop(0, 'rgba(210, 245, 230, 0.85)');
+        g.addColorStop(0.5, 'rgba(120, 185, 160, 0.42)');
+        g.addColorStop(1, 'rgba(20, 40, 30, 0)');
+        offCtx.fillStyle = g;
+        offCtx.beginPath();
+        offCtx.ellipse(ax, ay, 22, 34, 0, 0, Math.PI * 2);
+        offCtx.fill();
+      }
+
+      function processFrame(t) {
+        if (usingWebcam && hiddenVideo.readyState >= 2) {
+          offCtx.drawImage(hiddenVideo, 0, 0, SW, SH);
+        } else {
+          drawDarkHallwayScene(t);
+        }
+
+        const img = offCtx.getImageData(0, 0, SW, SH);
+        const d = img.data;
+        let motionPixels = 0;
+
+        // Cold-spot center for MLX90640 32x24 IR overlay
+        const coldX = 160 + Math.sin(t * 1.85) * 68;
+        const coldY = 88;
+
+        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+          const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+          const diff = Math.abs(lum - prevLuma[p]);
+          prevLuma[p] = prevLuma[p] * 0.55 + lum * 0.45;
+
+          if (diff > 11) motionPixels += 1;
+          const sensorGrain = (Math.random() - 0.5) * 14;
+
+          if (visionMode === 'phosphor') {
+            const baseG = Math.max(0, Math.min(255, lum * 0.85 + sensorGrain));
+            const glow = diff > 9 ? Math.min(255, diff * 5.5) : 0;
+            d[i] = Math.min(255, glow * 0.55);
+            d[i + 1] = Math.min(255, baseG + glow);
+            d[i + 2] = Math.min(255, baseG * 0.28 + glow * 0.45);
+          } else if (visionMode === 'xray') {
+            const glow = diff > 7 ? Math.min(255, diff * 6.5) : 0;
+            d[i] = Math.min(255, glow * 0.25);
+            d[i + 1] = glow;
+            d[i + 2] = Math.min(255, glow * 0.7);
+          } else if (visionMode === 'red') {
+            const rVal = Math.max(0, Math.min(255, lum * 1.3 + diff * 3.5 + sensorGrain));
+            d[i] = rVal;
+            d[i + 1] = Math.min(255, diff * 0.9);
+            d[i + 2] = Math.min(255, rVal * 0.14);
+          } else if (visionMode === 'cold') {
+            const px = p % SW;
+            const py = Math.floor(p / SW);
+            // Quantize to 32x24 MLX90640 thermal blocks
+            const qx = Math.floor(px / 10) * 10 + 5;
+            const qy = Math.floor(py / 7.5) * 7.5 + 3.5;
+            const dist = Math.hypot(qx - coldX, qy - coldY);
+            if (dist < 44) {
+              const coldStrength = 1 - dist / 44;
+              d[i] = Math.round(lum * 0.25);
+              d[i + 1] = Math.min(255, Math.round(lum * 0.6 + coldStrength * 195));
+              d[i + 2] = Math.min(255, Math.round(80 + coldStrength * 255));
+            } else {
+              d[i] = Math.min(255, Math.round(lum * 1.15 + 35));
+              d[i + 1] = Math.round(lum * 0.65);
+              d[i + 2] = Math.round(lum * 0.35);
+            }
+          } else {
+            // Raw 63x night boost
+            d[i] = Math.max(0, Math.min(255, d[i] * 1.85 + sensorGrain));
+            d[i + 1] = Math.max(0, Math.min(255, d[i + 1] * 1.95 + sensorGrain));
+            d[i + 2] = Math.max(0, Math.min(255, d[i + 2] * 1.8 + sensorGrain));
+          }
+        }
+
+        offCtx.putImageData(img, 0, 0);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(offscreen, 0, 0, trapCanvas.width, trapCanvas.height);
+
+        // Tactical night reticle
+        ctx.strokeStyle = visionMode === 'red' ? 'rgba(255, 64, 84, 0.55)' : 'rgba(24, 255, 109, 0.5)';
+        ctx.lineWidth = 2;
+        const cw = trapCanvas.width;
+        const ch = trapCanvas.height;
+        ctx.strokeRect(20, 20, cw - 40, ch - 40);
+
+        const score = Math.min(99, Math.max(6, Math.round((motionPixels / (SW * SH)) * 420)));
+        return score;
+      }
+
+      function saveEvidenceThumb(tag, silent) {
+        const url = trapCanvas.toDataURL('image/jpeg', 0.82);
+        const label = tag + '_0' + snapSeq + '.BMP';
+        snapSeq += 1;
+
+        const slot = document.createElement('div');
+        slot.className = 'thumb-slot';
+        const ts = window.Tab5Ghost ? window.Tab5Ghost.formatTimestamp().slice(0, 5) : '13:15';
+        slot.innerHTML =
+          '<img src="' + url + '" alt="Evidence capture ' + label + '">' +
+          '<div class="thumb-meta"><span>' + label + '</span><span>' + ts + '</span></div>';
+
+        thumbGrid.prepend(slot);
+        while (thumbGrid.children.length > 4) {
+          thumbGrid.removeChild(thumbGrid.lastChild);
+        }
+
+        if (!silent) {
+          flashLayer.classList.add('active');
+          setTimeout(function () { flashLayer.classList.remove('active'); }, 90);
+          if (window.Tab5Ghost) {
+            window.Tab5Ghost.playShutter();
+            window.Tab5Ghost.incrementEvidenceCount();
+          }
+        }
+      }
+
+      snapBtn.addEventListener('click', function () {
+        saveEvidenceThumb('TRAP', false);
+      });
+
+      // Seed 4 initial evidence slots across modes so 4-slot strip looks rich immediately
+      processFrame(0.2);
+      processFrame(0.5);
+      saveEvidenceThumb('GLOW', true);
+      visionMode = 'cold';
+      processFrame(1.1);
+      saveEvidenceThumb('COLD', true);
+      visionMode = 'xray';
+      processFrame(1.7);
+      saveEvidenceThumb('XRAY', true);
+      visionMode = 'red';
+      processFrame(2.3);
+      saveEvidenceThumb('RED', true);
+      visionMode = 'phosphor';
+
+      function loop(now) {
+        if (autoCooldown > 0) autoCooldown -= 1;
+        const motionScore = processFrame(now / 1000);
+        hudMotion.textContent = 'Motion Delta: ' + motionScore + '%';
+        motionBarPct.textContent = motionScore + '%';
+        motionGauge.style.width = motionScore + '%';
+
+        if (trapArmed && motionScore >= 26 && autoCooldown <= 0) {
+          autoCooldown = 110;
+          trapStateNote.textContent = 'MOTION SPIKE! Auto-captured .BMP!';
+          saveEvidenceThumb('AUTO', false);
+        }
+
+        requestAnimationFrame(loop);
+      }
+
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>

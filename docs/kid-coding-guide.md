@@ -1,107 +1,105 @@
-# Tab5 Explorer Lab: No-Code Game & Gadget Ideas Guide!
+# Donnie's PKE Meter & EVP Evidence Tablet — Ghost-Hunter Field Manual!
 
-Welcome, **Tab5 Explorer**!
+Welcome to **Ghost Squad HQ, Agent Donnie**!
 
-Your **M5Stack Tab5** is an open invention tablet packed with real sensors, cameras, microphones, speakers, and wireless radar. Best of all: **you never have to read or write any computer code!**
+Your **M5Stack Tab5** has been transformed into a high-speed **Paranormal Field Rig — the PKE Meter & EVP Evidence Tablet**! It uses real scientific sensors—two sensitive front microphones, a night-boosted motion-trap camera, a floor-vibration balance chip, invisible radio wave radar, a battery energy gauge, and a backup-powered evidence clock—to help you investigate mysteries around your house!
 
-This demo is your **Idea Playground**—you get to touch, tilt, shake, clap, and explore everything your Tab5 can do, dream up awesome games or gadgets, and simply **ask AI in plain English** to build them for you!
-
----
-
-## 1. What Superpowers Does Your Tab5 Have?
-
-Every tile on your **Explorer Mission Control** home screen unlocks a real superpower built inside your Tab5:
-
-| Lab on Your Tab5 | What Your Tab5 Can Feel, See, Hear & Do |
-| :--- | :--- |
-| **Motion & Physics Lab** | **Feels tilting, spinning, gravity, and shaking**—just like the balance sensor inside your own inner ear! Tilt the tablet to roll marbles, steer spaceships, or shake it to trigger power-ups. |
-| **Wireless Signal Radar** | **Senses invisible radio waves in the air!** Sweeps the room to spot nearby Wi-Fi networks and Bluetooth gadgets (like headphones, watches, speakers, and phones) and measures how strong or close their signals are. |
-| **Camera Filter Studio** | **Sees the world through a front camera eye** and transforms colors live on screen into **Thermal Heat Vision**, **Cyber Glow**, **8-Bit Pixel Blocks**, or **Night Vision**—plus snaps photos! |
-| **Sound & Synth Lab** | **Listens with two front microphones** to turn your voice, claps, and whistles into dancing rainbow sound waves—and **makes music & arcade sound effects** on its built-in speaker or headphones! |
-| **Hardware & Expansion Deck** | **Tracks up to 5 fingers touching the glass at the exact same time** for neon finger-painting, shows live **battery fuel & charging power**, keeps **real-time clock & stopwatch** timing, reads **MicroSD memory cards**, and powers **USB & plug-in lights or sensors**! |
+Best of all: **there is zero computer code to read or type.** Just grab your tablet, hold it any direction you like, pick Phosphor-Green or Red Night-Watch vision, and start investigating!
 
 ---
 
-## 2. How to Invent Things With AI (Zero Code Needed!)
+## 1. Hold It Any Way You Want: 4-Way Auto-Rotation & Orientation Lock!
 
-Building brand-new apps for your Tab5 is as easy as describing an idea out loud:
+Your tablet senses gravity to rearrange every screen—and keep the live camera right-side-up—no matter which way you hold it:
 
-1. **Play & Discover:** Try all 6 screens on your Tab5 (or preview them in a browser at `http://127.0.0.1:8765`) to see how the tilt sensor, radar, camera, microphones, speaker, and multi-touch screen feel.
-2. **Dream Up an Idea:** Think: *"Wouldn't it be cool if tilting the tablet steered a rocket?"* or *"What if clapping twice set off a secret spy alarm?"*
-3. **Just Ask AI in Plain Words:** Tell AI what you want your game or gadget to look like, sound like, and do when you touch, tilt, shake, or talk to it.
-4. **Beam It & Try It Out:** With the USB-C cable plugged in, AI builds the whole app and sends it onto your Tab5 so you can play it right away—and ask for fun upgrades anytime!
-
----
-
-## 3. 12 Awesome Games & Gadgets You Can Ask AI to Build!
-
-Here are fun project ideas inspired by each superpower of your Tab5. You can ask AI for any of these as-is, or mix two ideas together into your own invention!
-
-### Tilt, Roll & Shake Games
-
-1. **Space Asteroid Tilt-Dodger**
-   - **Idea:** Tilt your Tab5 left, right, forward, and back to fly a glowing spaceship through an asteroid storm, and give the tablet a quick shake to activate an emergency warp shield!
-   - **What to Tell AI:** *"Build me a spaceship game on my Tab5 where tilting the tablet steers my ship around falling glowing asteroids, shaking the tablet triggers a temporary shield with a power-up sound, and my high score stays at the top!"*
-
-2. **Lava Maze Marble Adventure**
-   - **Idea:** Guide a glowing ball around bouncy bumpers and fiery lava pits into a swirling portal across multiple levels—with a button to switch between Earth Gravity and floaty Moon Gravity!
-   - **What to Tell AI:** *"Make a 5-level tilt marble maze game for my Tab5 with bouncy neon walls, lava traps that reset the ball with a funny buzz sound, a glowing goal portal, and a Moon Gravity button!"*
-
-3. **Shake-to-Hatch Virtual Cyber-Pet**
-   - **Idea:** A friendly robot dragon lives on your Tab5! Shake gently to hatch its egg, tilt to roll snacks to it, tap to pet it, and talk or clap so it dances to your voice.
-   - **What to Tell AI:** *"Create a cute cyber-pet game on my Tab5 where I shake an egg to hatch a baby robot dragon, feed it by tilting treats toward it, and make it dance whenever the microphones hear music or clapping!"*
+- **Vertical Handheld PKE Tricorder (Portrait Mode):** Turn the tablet tall in your hands and the whole layout stacks vertically like a movie PKE Tricorder, moving all **6 tool buttons into a giant bottom thumb dock** so you can switch gear one-handed while walking down dark hallways!
+- **Wide Field Console & Table Trap (Landscape Mode):** Turn the tablet sideways to spread out wide side-by-side radar scopes, camera traps, and evidence controls—perfect for propping on stairs, shelves, or tables!
+- **Cable-Friendly Flip (Upside-Down Portrait or Landscape):** Wearing wired headphones or plugging a sensor cable into the side? Flip the tablet 180° so the cords point cleanly out of your way—every screen flips right-side-up automatically!
+- **One-Tap `[AUTO / LOCK]` Padlock Button:** Spot the big **`AUTO / LOCK`** button in the top bar! Tap it once to **lock** your current screen direction with a padlock icon so leaning over railings, crawling under tables, or setting up a **`MUSIC BOX`** floor stakeout never shifts your view until you tap to unlock! *(Bonus: when you lay the tablet completely flat on a floor or table, it automatically holds its last screen direction steady!)*
 
 ---
 
-### Spy Gear & Room Explorers
+## 2. Your 6 Ghost-Hunting Field Tools
 
-4. **Hot-or-Cold Bluetooth Treasure Hunt**
-   - **Idea:** Have a parent hide a Bluetooth speaker, smartwatch, or phone somewhere in the house, lock onto it on your Tab5 radar, and walk around following a giant **"FREEZING -> WARM -> HOT -> FOUND IT!"** signal meter!
-   - **What to Tell AI:** *"Turn my Tab5 wireless radar into a Hot-or-Cold Treasure Finder! Let me tap any nearby Bluetooth device on screen, then show a giant glowing meter and faster radar beeps as its signal gets stronger!"*
+Tap any of the big tabs along the top bar—or hit the giant **`[House + HOME]`** button in the top-left corner anytime—to switch instantly between all 6 tools:
 
-5. **Clap-Guard Secret Door Alarm**
-   - **Idea:** Prop your Tab5 up in your room in Stealth Watch mode—if the microphones hear a loud sound or someone picks up and tilts the tablet, flash red-and-blue lights and blast a space siren!
-   - **What to Tell AI:** *"Build a Secret Agent Room Guard app for my Tab5 with a big 5-second countdown button to arm it. Once armed, if the tablet feels motion or hears a loud noise, flash red and blue emergency lights and play a siren!"*
+### 1. `PKE HUB` — K-II 5-LED Meter & Spirit-Box Radio
+- **5-Segment K-II Spike Meter:** Watch the 5 big glowing meter bars climb from **1 GREEN (Safe)** -> **2 LIME** -> **3 YELLOW** -> **4 ORANGE** -> **5 RED (SPIKE!)** whenever vibrations, radio shadows, or magnetic sensors spike!
+- **Geiger Clicks Switch:** Turn on **Geiger Clicks** so the speaker ticks faster and faster as energy rises—letting you sweep dark corners without even looking down at the screen!
+- **Spirit-Box Word Sweep:** Turn on the **Spirit-Box** radio sweep to hear rapid frequency scans and catch mysterious kid-safe clue words (*"HELLO"*, *"UPSTAIRS"*, *"COLD SPOT"*, *"FOOTSTEPS"*, *"ATTIC"*, *"LISTEN"*, *"FRIENDLY GHOST"*, *"CREAK"*, *"FLASHLIGHT"*) popping into your **Word Log** during spikes!
+- **Phosphor-Green vs. Tactical Night-Red Switch:** Tap **Red Night-Watch** before walking into a dark room—it switches the whole screen to deep night-vision red and gently dims the screen glow so your eyes stay adjusted to the dark!
 
-6. **Comic-Book & Lava-Vision Spy Camera**
-   - **Idea:** Use the front camera to see your room in Volcanic Lava Vision, Green Alien Vision, or Giant Pixel-Art Vision, and save your favorite snapshots to a photo album!
-   - **What to Tell AI:** *"Make a fun Spy Camera app on my Tab5 with huge buttons for Lava Vision, Alien Green Vision, Mirror Funhouse, and Giant Pixel Blocks, plus a big shutter button with a camera click sound!"*
+### 2. `EVP LAB` — Electronic Voice Waterfall & Reverse Audio Recorder
+- **Scrolling Sound Waterfall:** Watch every whisper, creak, hum, and knock paint glowing trails downward across the live frequency waterfall!
+- **Left vs. Right Sound Compass:** Two front microphones compare left and right sound waves to point **`<<< LEFT`** or **`RIGHT >>>`** toward where a mystery noise came from!
+- **Headphone Secret-Agent Monitor:** Plug any standard wired headphones into the side jack for boosted live listening.
+- **5-Second EVP Recorder & Spooky Playback:** Tap **`REC EVP (5s)`** to record a 5-second investigation clip, then tap:
+  - **`PLAY 1x`** to hear exactly what was captured,
+  - **`HALF-SPEED 0.5x`** to stretch fast whispers into eerie slow-motion, or
+  - **`REVERSE EVP`** to play your recording completely **backwards**!
+  *(If a MicroSD card is inserted, every clip is automatically stamped with the exact date and time and saved forever!)*
 
----
+### 3. `MUSIC BOX` — Haunted Music Box & Footstep Seismograph
+- **Micro-Vibration Seismograph:** Set your tablet flat on a hallway floor, staircase, or table. Its ultra-sensitive motion sensor graphs tiny floor creaks and tiptoes in real time!
+- **3-Second Armed Stakeout:** Pick **`HAIR`**, **`MED`**, or **`HEAVY`** sensitivity, tap **`ARM MUSIC BOX`**, and step back during the **3-second countdown**.
+- **Haunted Chime + Automatic Evidence Photo:** The moment anything vibrates the floor or bumps the table, the speaker plays an eerie **Haunted Music-Box melody** and **automatically snaps a timestamped camera photo**!
 
-### Music, Voice & Sound Machines
+### 4. `TRAP CAM` — Low-Light Motion-Trap & Anomaly Camera
+- **Night-Boosted Live Camera:** Boosts the front camera sensor up to maximum low-light sensitivity so you can spot movement in dim rooms!
+- **5 Paranormal Vision Modes:**
+  - **`PHOSPHOR + MOTION GLOW`:** Classic green night-vision where still furniture stays dim, while **anything that moves glows bright neon**!
+  - **`MOTION DELTA X-RAY`:** Hides the background completely so **only moving silhouettes** light up!
+  - **`RED NIGHT WATCH`:** Stealth red vision that protects your night eyesight.
+  - **`COLD-SPOT IR OVERLAY`:** Overlays a live cold-spot thermal heat map right on top of the camera view!
+  - **`RAW NIGHT BOOST`:** Bright, full-color boosted night view.
+- **Motion Trap & Evidence Strip:** Tap **`ARM MOTION TRAP`** to point your tablet down a hallway and automatically photograph any sudden movement, or tap **`SNAP EVIDENCE`** anytime to fill your 4-photo Evidence Strip!
 
-7. **Multi-Touch DJ Drum & Laser Soundboard**
-   - **Idea:** Fill the screen with big glowing pads—lasers, robot voices, bass drums, space sirens, and power-up chimes—plus a colorful keyboard where sliding your finger plays fast synth sweeps!
-   - **What to Tell AI:** *"Build a colorful DJ Soundboard and Synth Pad for my Tab5 with 12 big glowing sound effect buttons, a rainbow piano bar at the bottom, and dancing light bars that bounce with every beat!"*
+### 5. `RF & DRAIN` — Invisible Radio Shadow Radar & Battery Drain Tracker
+- **Room Radio Baseline Lock:** Stand still in a room and tap **`LOCK ROOM RF BASELINE`**. Your tablet memorizes the exact strength of every invisible Wi-Fi and Bluetooth wave bouncing around the room—then flashes an alert if something suddenly casts a radio shadow or spikes the field!
+- **Internal 3D vs. External Antenna Switch:** Toggle between the built-in 3D antenna and an external snap-on antenna.
+- **"Paranormal Battery Drain" & Temp Drop Graphs:** Real ghost-hunter shows always watch for sudden battery drain and sudden cold chills! Two live scrolling graphs track real milliwatt power surges and sensor temperature changes.
 
-8. **Voice-Powered Rocket Jumper**
-   - **Idea:** Control a cartoon jumper without even touching the screen! Hum softly to hover low, or clap and shout to launch high over obstacles.
-   - **What to Tell AI:** *"Make a side-scrolling rocket game for my Tab5 controlled by my voice through the microphones—quiet sounds make the rocket glide low and loud claps boost it high over obstacles!"*
-
----
-
-### Neon Art, Racing Timers & Desk Gadgets
-
-9. **5-Finger Rainbow Fireworks & Kaleidoscope Studio**
-   - **Idea:** Paint with all 5 fingers at once where every finger leaves a different glowing neon color, mirrors symmetrically like a spinning kaleidoscope, and bursts into fireworks!
-   - **What to Tell AI:** *"Create a 5-finger Neon Kaleidoscope Paint app on my Tab5 where every finger draws glowing rainbow trails mirrored in 6 directions, plus a Fireworks button that explodes sparkles wherever I tap!"*
-
-10. **Toy-Car & Obstacle-Course Race Stopwatch**
-    - **Idea:** Time hallway sprints, paper-airplane flights, or toy-car races with a giant stadium countdown (`3... 2... 1... GO!`), arcade horn sounds, and a leaderboard for fastest laps!
-    - **What to Tell AI:** *"Build a Race Day Stopwatch for my Tab5 with a giant '3-2-1-GO!' arcade countdown sound, a huge glowing timer, a Lap button, and a Top 5 Fastest Times trophy board!"*
-
-11. **Spaceship Bedside Command Clock**
-    - **Idea:** Turn your Tab5 into a cool desk dashboard showing a giant futuristic clock, battery fuel gauge, a daily adventure checklist you can tap off, and gentle night-dimming mode.
-    - **What to Tell AI:** *"Make a Spaceship Desk Clock for my Tab5 with a giant glowing clock using the built-in real-time clock, battery fuel meter, 4 tap-to-complete daily mission badges, and a one-tap Night Dim button!"*
-
-12. **2-Player Reaction-Speed Battle**
-    - **Idea:** Put the Tab5 flat on a table between two players—each side of the 5-inch touchscreen has a big player zone! Wait for the center reactor to flash green (or play the secret target sound), and first player to tap wins a point!
-    - **What to Tell AI:** *"Build a 2-Player Table Battle game on my Tab5 with Player 1 on the left side and Player 2 on the right side! Count points to 7 as we race to tap first when the reactor turns neon green—and trick us with fake-out colors!"*
+### 6. `PORT A` — Snap-In Gadget Upgrade Bay & Bench Simulator
+- **Instant Bench Simulator (`BENCH SIM / TEST SPIKE`):** Even with nothing plugged into the side port yet, you can test all 3 pro ghost-hunting add-ons and fire test spikes with one tap!
+- **1-Second Live Auto-Detect:** The moment you plug a real M5Stack sensor unit into the **4-pin Grove Port A** socket on the side of your Tab5, the tablet automatically switches from Bench Sim to **Live Hardware**!
 
 ---
 
-## 4. Quick Note for Parents
+## 3. Five Awesome Ghost-Hunting Missions to Try!
 
-- **Completely Safe to Experiment:** You and your child don't need to touch a single line of code. Just describe any new game, tweak, color theme, or sound idea to your AI assistant, and run `./firmware/flash.sh` (or ask AI to flash it) while the Tab5 is connected via USB-C.
-- **Browser Preview Anytime:** Want to preview the 6 Explorer Lab screens on a laptop or desktop screen too? Run `python3 mockups/serve.py` and open `http://127.0.0.1:8765`!
+1. **Mission 1: The Staircase Music-Box Stakeout**
+   - Turn your Tab5 into wide **Landscape Mode**, tap the **`AUTO / LOCK`** padlock button in the top bar to lock the screen direction, then set it flat on the bottom step! Switch **`MUSIC BOX`** to **`HAIR`** trigger, tap **`ARM MUSIC BOX`**, and hide in the living room—can anyone sneak past without setting off the haunted chime and getting caught on the evidence camera?
+2. **Mission 2: The Backwards Secret Message (`EVP LAB`)**
+   - Try saying a spooky backwards-sounding word while recording a 5-second **`REC EVP`** clip, then tap **`REVERSE EVP`** and **`HALF-SPEED 0.5x`** to hear how wild your voice sounds reversed!
+3. **Mission 3: Motion-X-Ray Invisible Tag (`TRAP CAM`)**
+   - Dim the room lights, switch **`TRAP CAM`** to **`MOTION DELTA X-RAY`**, and hold totally still like a statue! Notice how you vanish when completely frozen—and burst into glowing neon outlines the instant you wave a finger!
+4. **Mission 4: The Radio Shadow Walk (`RF & DRAIN`)**
+   - Lock the room radio baseline in **`RF & DRAIN`**, set the tablet on a table, and walk between the tablet and your home Wi-Fi router—watch how your body bends invisible radio waves on the 360° scope!
+5. **Mission 5: One-Handed Portrait Tricorder Night Patrol (`PKE HUB`)**
+   - Hold your Tab5 upright in **Portrait Tricorder Mode** (feel how all 6 tools jump down within easy thumb reach!), switch on **Night-Red Theme** + **Geiger Clicks** + **Spirit-Box**, plug in headphones, and sweep every room to log which spot in your house has the highest PKE reading (hint: check near the fridge, microwave, or game console!).
+
+---
+
+## 4. Parent & Kid Shopping Guide: Snap-In Grove `PORT A` Upgrades!
+
+Want to level up Donnie's tablet with **real external magnetic, thermal-camera, and invisible laser sensors**?
+
+Every M5Stack Unit below uses a standard **4-pin white Grove cable (`HY2.0-4P`)** that clicks straight into **`PORT A`** on the side of the Tab5—**zero soldering, zero tools, zero wiring mistakes, and zero setup** (the firmware automatically recognizes each plugged-in sensor within 1 second!):
+
+| Upgrade Kit | Exact M5Stack Part to Buy | What It Adds to Donnie's Tablet |
+| :--- | :--- | :--- |
+| **1. True K-II 3D Magnetic EMF Sensor** | **M5Stack Unit-Compass (`MMC5603`)** *or* **M5Stack Mini Magnetometer (`BMM150`)** *(~$6–$10)* | Turns the tablet into a genuine 3-axis Milligauss magnetic field detector! Includes a **Zero / Tare Earth Field** button so waving near magnets, hidden wall wires, speakers, or motors lights up all 5 K-II LED bars! |
+| **2. Real Cold-Spot Thermal Imager** | **M5Stack Unit Thermal / Thermal2 (`MLX90640` 32×24 IR Camera)** *(~$45–$55)* | Streams a real `32×24` infrared heat-and-cold camera image! Spots cold drafts, icy handprints on walls, and hidden warm spots—and overlays live cold spots straight onto **`TRAP CAM`**! |
+| **3. Spot Chill & Draft Detector** *(Budget Thermal Option)* | **M5Stack Unit NCIR (`MLX90614`)** *(~$12)* and/or **M5Stack Unit ENV-IV (`SHT40`)** *(~$7)* | Aim-and-point contactless temperature beam + room humidity/temperature drop alarm for instant **Cold-Spot Alerts**! |
+| **4. 4-Meter Invisible Hallway Laser Tripwire** | **M5Stack Unit ToF4M (`VL53L1X`)** *or* **M5Stack Unit ToF (`VL53L0X`)** *(~$9–$15)* | Projects a 100% eye-safe, completely invisible infrared distance beam up to **13 feet (4 meters)** across a doorway! Tap **`ARM DOORWAY TRIPWIRE`**—if anything crosses the invisible beam, the breach alarm fires and **`TRAP CAM`** snaps an instant photo! |
+| **5. Multi-Sensor Splitter** *(Optional)* | **M5Stack Unit Hub (Passive Grove 1-to-3 Splitter)** *(~$3)* | Lets you plug the **EMF Sensor**, **Thermal Sensor**, and **Invisible Laser Tripwire** into **`PORT A`** all at the exact same time! |
+| **6. Permanent Evidence Vault** *(Recommended)* | **32 GB MicroSD Card (FAT32)** + **3.5mm Wired Headphones** | Automatically saves every recorded EVP audio file (`.WAV`) and every Motion-Trap / Music-Box photo (`.BMP`) with real date & time stamps, plus enables private boosted headphone listening! |
+
+---
+
+## 5. Dreaming Up New Ghost Gear? Just Ask AI!
+
+Whenever Donnie dreams up a brand-new ghost-hunting feature—like a *House Floor-Plan Ghost Map*, *Ghost Trap Containment Mini-Game*, *Custom Haunted Sound Effects*, or *Morse-Code Knock Decoder*—nobody ever needs to touch code:
+1. Describe the idea to your AI assistant in plain everyday words.
+2. Plug the Tab5 into USB-C and run `./firmware/flash.sh` (or ask AI to flash it).
+3. Unplug and head right back out on patrol!

@@ -40,7 +40,7 @@
 
 ## 2. Official M5Stack Tab5 Hardware Architecture & Capabilities
 
-The **M5Stack Tab5** (`SKU: K145` / `C145`) is a 5-inch portable smart IoT tablet terminal powered by a dual-SoC architecture (**ESP32-P4** + **ESP32-C6**). Every subsystem below should be represented in both the 6 interactive web mockups and the on-device firmware.
+The **M5Stack Tab5** (`SKU: K145` / `C145`) is a 5-inch portable smart IoT tablet terminal powered by a dual-SoC architecture (**ESP32-P4** + **ESP32-C6**). In **Donnie's PKE Meter & EVP Evidence Tablet**, every onboard subsystem—plus hot-pluggable **Grove Port A (`GPIO 53/54`)** paranormal sensor upgrades—is driven at **50–60 FPS** across the 6 interactive web mockups and the bare-metal on-device firmware.
 
 ### 2.1 Compute & Memory
 - **Main Application MCU:** **Espressif ESP32-P4**
@@ -53,8 +53,8 @@ The **M5Stack Tab5** (`SKU: K145` / `C145`) is a 5-inch portable smart IoT table
   - **Bluetooth 5 (BLE)** + **802.15.4 (Thread / Zigbee)**
   - Software-switchable antenna path via IO Expander (`PI4IOE1 P0`): internal 3D antenna or external MMCX antenna connector.
 
-### 2.2 5-Inch HD Display & Multi-Touch
-- **Display Panel:** **5.0-inch IPS LCD**, **1280 × 720** native HD resolution (16:9 landscape in UI; Note: native panel scan orientation is portrait `720 × 1280` rotated 90° to `1280 × 720` landscape via `M5GFX` `setRotation(1)` / PPA rotation in LVGL).
+### 2.2 5-Inch HD Display & Multi-Touch (4-Way Rotatable `1280×720` <-> `720×1280`)
+- **Display Panel:** **5.0-inch IPS LCD**, native portrait **`720 × 1280`** MIPI-DSI scanout supporting zero-reallocation **4-way dynamic orientation** (`rot=0` Portrait `720×1280`, `rot=1` Landscape `1280×720` boot default, `rot=2` Inverted Portrait `720×1280`, `rot=3` Inverted Landscape `1280×720`) with a single shared `1,843,200`-byte RGB565 working backbuffer and `40×40` `32×32` SRAM dirty-tile bitmap.
 - **Display Interface:** 2-lane **MIPI-DSI** powered by ESP32-P4 internal LDO (`VO3` / 2.5V MIPI PHY).
 - **Display & Touch Controller Revisions (Auto-Detected by `M5GFX` / `M5Unified` & `esp-bsp`):**
   1. **Batch 1 (Early units):** **ILI9881C** MIPI-DSI LCD driver + **GT911** capacitive 5-point multi-touch controller (`I2C0` addr `0x14` or `0x5D`).
@@ -67,7 +67,7 @@ The **M5Stack Tab5** (`SKU: K145` / `C145`) is a 5-inch portable smart IoT table
 ### 2.3 Motion Sensor (6-Axis IMU)
 - **Chip:** **Bosch BMI270** 6-axis Inertial Measurement Unit on System `I2C0` (`0x68` / `0x69`).
 - **Capabilities:**
-  - 3-Axis Accelerometer ($\pm 2g / \pm 4g / \pm 8g / \pm 16g$) — tilt, gravity vector, pitch/roll, G-force, shake detection.
+  - 3-Axis Accelerometer ($\pm 2g / \pm 4g / \pm 8g / \pm 16g$) — drives both the high-pass `±2g` (`0.001g`) Footstep Seismograph and **4-way gravity auto-rotation** (`350 ms` hysteresis, flat-surface deadzone `|az| > 0.78g` so laying the tablet flat preserves orientation, and user-controllable one-tap Orientation Lock).
   - 3-Axis Gyroscope ($\pm 125^\circ/\text{s}$ to $\pm 2000^\circ/\text{s}$) — angular velocity, 3D attitude rotation.
   - Configurable motion interrupt wake-up.
 
@@ -160,6 +160,20 @@ The **M5Stack Tab5** (`SKU: K145` / `C145`) is a 5-inch portable smart IoT table
   - `P5` (Out): `CHG_QC_EN` — Quick-Charge Enable (`0` = Enabled, `1` = Disabled)
   - `P6` (In): `USBC_DET` — USB-C Cable / Power Detect
   - `P7` (Out): `CHG_EN` — IP2326 Battery Charging Enable (`1` = Charging Enabled)
+
+### 3.4 External Grove `Port A` (`HY2.0-4P`, `SDA = GPIO 53 / SCL = GPIO 54`, `+5V` via `PI4IOE1 P2`) Ghost-Hunting Upgrade I2C Map
+External Grove `Port A` runs on an independent I2C controller (`Wire1` / external I2C master on **GPIO 53 = SDA, GPIO 54 = SCL**, with `+5V` enabled via `PI4IOE1 P2` `EXT5V_EN`). Because it is electrically separate from internal System `I2C0` (`GPIO 31/32`), addresses such as `0x44` (`SHT40`) never collide with internal `PI4IOE2` (`0x44`).
+
+Core 0 probes these 7-bit I2C addresses at **1 Hz** for live hot-plug auto-detection (defaulting to Bench Sim mode when no physical Grove unit is attached):
+
+| 7-Bit I2C Addr | Sensor Chip | Official M5Stack Grove Unit | Ghost-Hunting Field Role (`TAB5_SCREEN_GROVE` / `PORT A`) |
+| :--- | :--- | :--- | :--- |
+| `0x13` | **Bosch `BMM150`** | M5Stack Mini Magnetometer / ENV+BMM150 | **True K-II 3-Axis EMF Meter** (`Bx/By/Bz` in `µT` & `mG`, Earth-field Tare, drives 5-LED K-II bar) |
+| `0x30` | **MEMSIC `MMC5603NJ`** | M5Stack Unit-Compass (`MMC5603`) | **True K-II 3-Axis EMF Meter** (high-sensitivity 3D Milligauss magnetic anomaly detector) |
+| `0x33` | **Melexis `MLX90640`** | M5Stack Unit Thermal / Thermal2 (`32×24` IR) | **Cold-Spot Thermal Imager** (`32×24` temperature matrix `thermal_grid_c[24*32]`, `-Δ°F` chill alarm, live `TRAP CAM` IR overlay) |
+| `0x5A` | **Melexis `MLX90614`** | M5Stack Unit NCIR | **Non-Contact Spot IR Thermometer** (spot surface cold-anomaly beam & `-Δ°F` drop alert) |
+| `0x44` | **Sensirion `SHT40`** | M5Stack Unit ENV-IV | **Ambient Cold-Draft & Humidity Monitor** (precision room temperature & relative humidity baseline) |
+| `0x29` | **ST `VL53L1X` / `VL53L0X`** | M5Stack Unit ToF4M / Unit ToF | **4-Meter Invisible Hallway Laser Tripwire** (`0..4000 mm` Class-1 940 nm IR beam, breach alarm + auto `TRAP CAM` snapshot) |
 
 ---
 

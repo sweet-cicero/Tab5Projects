@@ -28,6 +28,7 @@ typedef struct {
     uint16_t distinct_colors;
     uint16_t exposure_lines;
     uint16_t gain_x100;
+    float    motion_pct;
 } hal_camera_diag_t;
 
 void hal_camera_get_diag(hal_camera_diag_t* out_diag);
@@ -38,3 +39,7 @@ void hal_audio_update(void);
 void hal_power_storage_init(void);
 void hal_power_storage_update(uint32_t now_ms);
 void hal_storage_notify_snapshot(void);
+void hal_power_set_grove_i2c_active(bool active);
+
+void hal_ghost_init(void);
+void hal_ghost_fast_imu_hook(void);

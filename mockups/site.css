@@ -1,25 +1,25 @@
-/* DonniesTab5 Mockup Showcase Website & Interactive Hardware Bezel Studio */
+/* Donnie's PKE Meter & EVP Evidence Tablet - Showcase Studio & Rotatable Hardware Bezel */
 
 :root {
-  /* Studio workbench palette: crisp architectural drafting stone + M5 cobalt + signal orange */
-  --bg-workbench: #eef2f7;
-  --bg-workbench-grid: rgba(15, 29, 53, 0.055);
-  --surface-panel: #ffffff;
-  --surface-subtle: #f5f7fb;
-  --surface-inset: #e4eaf3;
+  /* Tactical Ghost-Hunting Field Case Palette: Obsidian Bunker + Phosphor Green + K-II Red */
+  --bg-workbench: #070c0a;
+  --bg-workbench-grid: rgba(46, 232, 138, 0.075);
+  --surface-panel: #0d1612;
+  --surface-subtle: #12201a;
+  --surface-inset: #09100d;
 
-  --text-primary: #0d1526;
-  --text-secondary: #435168;
-  --text-on-accent: #ffffff;
+  --text-primary: #e9fbf0;
+  --text-secondary: #98b8a6;
+  --text-on-accent: #04120a;
 
-  --accent-cobalt: #0057ff;
-  --accent-cobalt-hover: #0045cc;
-  --accent-cobalt-soft: rgba(0, 87, 255, 0.09);
-  --accent-signal: #e04812;
-  --accent-signal-soft: rgba(224, 72, 18, 0.11);
+  --accent-phosphor: #28e882;
+  --accent-phosphor-hover: #4bf299;
+  --accent-phosphor-soft: rgba(40, 232, 130, 0.13);
+  --accent-amber: #f59e0b;
+  --accent-amber-soft: rgba(245, 158, 11, 0.16);
 
-  --border-subtle: #d6dfec;
-  --border-strong: #b8c6db;
+  --border-subtle: #1c3127;
+  --border-strong: #2d4f3f;
 
   /* Strict 2-font pairing */
   --font-display: "Space Grotesk", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -62,18 +62,19 @@ body {
   display: flex;
   flex-direction: column;
   min-height: 100dvh;
-  background-image: radial-gradient(var(--bg-workbench-grid) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-image:
+    radial-gradient(circle at 38% 48%, rgba(40, 232, 130, 0.06) 0%, transparent 58%),
+    radial-gradient(var(--bg-workbench-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 22px 22px;
 }
 
-/* Accessible focus rings */
 :focus-visible {
-  outline: 2px solid var(--accent-cobalt);
+  outline: 2px solid var(--accent-phosphor);
   outline-offset: 2px;
 }
 
 /* ==========================================================================
-   1. Single-Line Studio Masthead
+   1. Single-Line Field Rig Masthead
    ========================================================================== */
 .masthead {
   position: sticky;
@@ -85,7 +86,7 @@ body {
   gap: 16px;
   min-height: 58px;
   padding: 8px 20px;
-  background-color: rgba(255, 255, 255, 0.94);
+  background-color: rgba(10, 18, 15, 0.94);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-subtle);
 }
@@ -124,7 +125,7 @@ body {
   white-space: nowrap;
 }
 
-@media (max-width: 1640px) {
+@media (max-width: 1680px) {
   .brand-subtitle {
     display: none;
   }
@@ -137,7 +138,7 @@ body {
   flex-wrap: nowrap;
 }
 
-/* Connected Segmented Control (non-button mode/scale selector) */
+/* Connected Segmented Control */
 .segmented-control {
   display: inline-flex;
   align-items: center;
@@ -172,9 +173,9 @@ body {
 
 .segmented-option[aria-selected="true"],
 .segmented-option[aria-checked="true"] {
-  background-color: var(--surface-panel);
-  color: var(--text-primary);
-  box-shadow: 0 1px 2px rgba(13, 21, 38, 0.08);
+  background-color: var(--surface-subtle);
+  color: var(--accent-phosphor);
+  box-shadow: inset 0 0 0 1px rgba(40, 232, 130, 0.3);
 }
 
 /* Toggle Switch for Bezel Hardware Callout Pins */
@@ -208,7 +209,7 @@ body {
   width: 28px;
   height: 16px;
   border-radius: 999px;
-  background-color: var(--border-strong);
+  background-color: #1f3329;
   transition: background-color 160ms var(--ease-out);
 }
 
@@ -219,16 +220,17 @@ body {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background-color: #ffffff;
-  transition: transform 160ms var(--ease-out);
+  background-color: #d7f5e4;
+  transition: transform 160ms var(--ease-out), background-color 160ms var(--ease-out);
 }
 
 .pin-switch[aria-checked="true"] .pin-switch-track {
-  background-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
 }
 
 .pin-switch[aria-checked="true"] .pin-switch-thumb {
   transform: translateX(12px);
+  background-color: #04120a;
 }
 
 /* Standalone External Link */
@@ -238,11 +240,11 @@ body {
   gap: 6px;
   padding: 7px 12px;
   border-radius: 9px;
-  background-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
   color: var(--text-on-accent);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
   line-height: 1.2;
   text-decoration: none;
   white-space: nowrap;
@@ -250,7 +252,7 @@ body {
 }
 
 .standalone-link:hover {
-  background-color: var(--accent-cobalt-hover);
+  background-color: var(--accent-phosphor-hover);
 }
 
 .standalone-link:active {
@@ -258,7 +260,7 @@ body {
 }
 
 /* ==========================================================================
-   2. Screen Tour & Switcher Bar
+   2. Field Tool Tour & Switcher Bar
    ========================================================================== */
 .tour-bar {
   display: flex;
@@ -273,7 +275,7 @@ body {
 .screen-tabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   overflow-x: auto;
   scrollbar-width: thin;
   padding-bottom: 1px;
@@ -288,7 +290,7 @@ body {
   font-size: var(--text-sm);
   font-weight: 600;
   line-height: 1.25;
-  padding: 7px 12px;
+  padding: 7px 13px;
   border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
@@ -304,9 +306,9 @@ body {
 }
 
 .screen-tab[aria-selected="true"] {
-  background-color: var(--accent-cobalt-soft);
-  border-color: rgba(0, 87, 255, 0.25);
-  color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor-soft);
+  border-color: rgba(40, 232, 130, 0.42);
+  color: var(--accent-phosphor);
 }
 
 .tour-stepper {
@@ -346,12 +348,12 @@ body {
 }
 
 .step-btn:hover {
-  background-color: var(--surface-inset);
   border-color: var(--border-strong);
+  background-color: #182a22;
 }
 
 /* ==========================================================================
-   3. Interactive Device View: Bezel Stage + Inspector Panel
+   3. Interactive Device View: Orientation Bar + Rotatable Bezel Stage
    ========================================================================== */
 .device-workspace {
   flex: 1;
@@ -370,7 +372,7 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 16px 24px;
+  padding: 12px 24px;
   min-width: 0;
   overflow: hidden;
 }
@@ -388,25 +390,80 @@ body {
   align-items: center;
 }
 
-/* Reserve vertical rails for top & bottom hardware callout pins when active */
+/* 4-Way Physical Orientation & Lock Control Toolbar */
+.orientation-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  flex-wrap: wrap;
+}
+
+.orient-lock-switch {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  color: var(--accent-phosphor);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color 160ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+.orient-lock-switch:hover {
+  border-color: var(--accent-phosphor);
+}
+
+.orient-lock-switch[aria-checked="true"] {
+  background-color: var(--accent-amber-soft);
+  border-color: var(--accent-amber);
+  color: #fbbf24;
+}
+
+.lock-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+/* Reserve rails for hardware callout pins around Landscape vs Portrait bezel */
 .bezel-pin-frame {
   position: relative;
-  padding: 44px 0;
-  transition: padding 180ms var(--ease-out);
+  padding: 42px 0;
+  transition: padding 200ms var(--ease-out);
+}
+
+.bezel-pin-frame[data-physical-orient="portrait"] {
+  padding: 8px 186px;
 }
 
 .bezel-pin-frame[data-pins-visible="false"] {
-  padding: 6px 0;
+  padding: 6px 0 !important;
 }
 
-/* Exact scaled footprint matching 1352 x 784 physical chassis */
+/* Exact scaled footprint matching 1352x784 (Landscape) or 784x1352 (Portrait) */
 .tab5-scale-shell {
   position: relative;
   width: 1000px;
   height: 580px;
+  transition:
+    width 220ms var(--ease-out),
+    height 220ms var(--ease-out);
 }
 
-/* Native 1352 x 784 M5Stack Tab5 Hardware Enclosure */
+/* Native 1352 x 784 Tactical Field-Rig M5Stack Tab5 Physical Enclosure */
 .tab5-chassis {
   position: absolute;
   top: 0;
@@ -416,29 +473,27 @@ body {
   transform-origin: 0 0;
   border-radius: 30px;
   padding: 8px;
-  /* Industrial M5Stack warm-silver / light polycarbonate shell */
-  background: linear-gradient(145deg, #f8fafd 0%, #dce3ee 52%, #c7d1e0 100%);
+  background: linear-gradient(145deg, #56665f 0%, #37433e 50%, #26302c 100%);
   box-shadow:
-    0 24px 52px rgba(13, 21, 38, 0.2),
-    0 4px 12px rgba(13, 21, 38, 0.1),
-    inset 0 2px 1px rgba(255, 255, 255, 0.9),
-    inset 0 -2px 3px rgba(74, 90, 115, 0.35);
+    0 26px 56px rgba(0, 0, 0, 0.72),
+    0 0 38px rgba(40, 232, 130, 0.1),
+    inset 0 2px 1px rgba(226, 252, 237, 0.38),
+    inset 0 -2px 3px rgba(7, 12, 10, 0.7);
+  transition: transform 220ms var(--ease-out);
 }
 
-/* Tactile physical side buttons & port contours on the outer shell */
 .chassis-hw-detail {
   position: absolute;
   pointer-events: none;
 }
 
-/* Top-right Power & Reset tactile buttons */
 .chassis-btn-power {
   top: -4px;
   right: 112px;
   width: 44px;
   height: 5px;
   border-radius: 3px 3px 0 0;
-  background: linear-gradient(90deg, #d84315, #ff6d3a);
+  background: linear-gradient(90deg, #dc2626, #ff5b4d);
 }
 
 .chassis-btn-reset {
@@ -447,17 +502,16 @@ body {
   width: 24px;
   height: 4px;
   border-radius: 2px 2px 0 0;
-  background: #6f7e95;
+  background: #7c8f86;
 }
 
-/* Left-edge port recesses: USB-C OTG, USB-A Host, HY2.0-4P Grove */
 .chassis-port-usbc {
   left: -3px;
   top: 196px;
   width: 4px;
   height: 36px;
   border-radius: 2px 0 0 2px;
-  background: #475569;
+  background: #94a3b8;
 }
 
 .chassis-port-usba {
@@ -466,7 +520,7 @@ body {
   width: 4px;
   height: 58px;
   border-radius: 2px 0 0 2px;
-  background: #0057ff;
+  background: #38bdf8;
 }
 
 .chassis-port-grove {
@@ -475,17 +529,16 @@ body {
   width: 4px;
   height: 48px;
   border-radius: 2px 0 0 2px;
-  background: #eab308;
+  background: #28e882;
 }
 
-/* Bottom-edge MicroSD slot, tripod boss, and speaker acoustic grille */
 .chassis-port-sd {
   bottom: -3px;
   left: 348px;
   width: 64px;
   height: 4px;
   border-radius: 0 0 2px 2px;
-  background: #475569;
+  background: #94a3b8;
 }
 
 .chassis-port-tripod {
@@ -494,7 +547,7 @@ body {
   width: 36px;
   height: 4px;
   border-radius: 0 0 3px 3px;
-  background: #94a3b8;
+  background: #cbd5e1;
 }
 
 .chassis-port-speaker {
@@ -505,27 +558,26 @@ body {
   border-radius: 0 0 2px 2px;
   background: repeating-linear-gradient(
     90deg,
-    #334155 0px,
-    #334155 8px,
+    #94a3b8 0px,
+    #94a3b8 8px,
     transparent 8px,
     transparent 13px
   );
 }
 
-/* Deep obsidian front glass bezel framing the 1280x720 IPS screen */
+/* Deep obsidian front glass bezel framing the 1280x720 physical panel cutout */
 .tab5-glass-bezel {
   position: relative;
   width: 1336px;
   height: 768px;
   padding: 24px 28px;
   border-radius: 23px;
-  background: linear-gradient(180deg, #161d2b 0%, #0d121c 100%);
+  background: linear-gradient(180deg, #0b110e 0%, #050807 100%);
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.14),
-    inset 0 0 0 1px rgba(0, 0, 0, 0.85);
+    inset 0 0 0 1px rgba(0, 0, 0, 0.92);
 }
 
-/* Front top-bezel optics: SC2356 2MP MIPI-CSI camera lens & Dual ES7210 mic apertures */
 .bezel-top-optics {
   position: absolute;
   top: 0;
@@ -543,8 +595,8 @@ body {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background-color: #05070c;
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.22);
+  background-color: #020403;
+  box-shadow: inset 0 1px 1px rgba(152, 184, 166, 0.35);
 }
 
 .camera-lens {
@@ -552,43 +604,55 @@ body {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: radial-gradient(circle at 35% 35%, #3b82f6 0%, #0f172a 48%, #020617 100%);
+  background: radial-gradient(circle at 35% 35%, #28e882 0%, #062817 50%, #020805 100%);
   box-shadow:
-    0 0 0 2px #1e293b,
-    inset 0 1px 2px rgba(147, 197, 253, 0.45);
+    0 0 0 2px #1a2e24,
+    inset 0 1px 2px rgba(134, 239, 172, 0.55);
 }
 
-/* Exact 1280 x 720 (16:9) MIPI-DSI IPS Display Viewport */
+/* Physical 1280 x 720 MIPI-DSI IPS Display Cutout inside Chassis */
 .tab5-display-viewport {
   position: relative;
   width: 1280px;
   height: 720px;
   border-radius: 6px;
   overflow: hidden;
-  background-color: #070b14;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background-color: #040806;
+  box-shadow: 0 0 0 1px rgba(40, 232, 130, 0.16);
 }
 
+/* Iframe dynamically switches between 1280x720 (Landscape) and 720x1280 (Portrait) */
 .tab5-display-viewport iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
   display: block;
   width: 1280px;
   height: 720px;
   border: 0;
-  background-color: #070b14;
+  transform-origin: 0 0;
+  background-color: #040806;
 }
 
 /* ==========================================================================
-   4. Unscaled Crisp Hardware Callout Pins Layer Around the Bezel
+   4. Unscaled Crisp Hardware Callout Pins Layer (Adapts Landscape <-> Portrait)
    ========================================================================== */
 .hardware-pins-layer {
   position: absolute;
-  top: 44px;
-  bottom: 44px;
+  top: 42px;
+  bottom: 42px;
   left: 0;
   right: 0;
   pointer-events: none;
   opacity: 1;
   transition: opacity 160ms var(--ease-out);
+}
+
+.bezel-pin-frame[data-physical-orient="portrait"] .hardware-pins-layer {
+  top: 8px;
+  bottom: 8px;
+  left: 186px;
+  right: 186px;
 }
 
 .bezel-pin-frame[data-pins-visible="false"] .hardware-pins-layer {
@@ -614,31 +678,31 @@ body {
   line-height: 1.15;
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(13, 21, 38, 0.08);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.42);
   transition:
     background-color 160ms var(--ease-out),
     border-color 160ms var(--ease-out),
-    color 160ms var(--ease-out),
-    transform 160ms var(--ease-out);
+    color 160ms var(--ease-out);
 }
 
 .hw-pin::after {
   content: "";
   position: absolute;
-  left: 50%;
-  width: 1px;
-  height: 12px;
   background-color: var(--border-strong);
-  transform: translateX(-50%);
 }
 
+/* Landscape Top & Bottom Rail Pins */
 .hw-pin--top {
   top: -12px;
   transform: translate(-50%, -100%);
 }
 
 .hw-pin--top::after {
+  left: 50%;
   bottom: -13px;
+  width: 1px;
+  height: 12px;
+  transform: translateX(-50%);
 }
 
 .hw-pin--bottom {
@@ -647,43 +711,72 @@ body {
 }
 
 .hw-pin--bottom::after {
+  left: 50%;
   top: -13px;
+  width: 1px;
+  height: 12px;
+  transform: translateX(-50%);
+}
+
+/* Portrait Left & Right Rail Pins */
+.hw-pin--left {
+  left: -14px;
+  transform: translate(-100%, -50%);
+}
+
+.hw-pin--left::after {
+  top: 50%;
+  right: -15px;
+  width: 14px;
+  height: 1px;
+  transform: translateY(-50%);
+}
+
+.hw-pin--right {
+  right: -14px;
+  transform: translate(100%, -50%);
+}
+
+.hw-pin--right::after {
+  top: 50%;
+  left: -15px;
+  width: 14px;
+  height: 1px;
+  transform: translateY(-50%);
 }
 
 .hw-pin-marker {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background-color: var(--border-strong);
+  background-color: #4b6b5b;
   flex-shrink: 0;
   transition: background-color 160ms var(--ease-out);
 }
 
 .hw-pin:hover {
-  border-color: var(--accent-cobalt);
-  color: var(--accent-cobalt);
+  border-color: var(--accent-phosphor);
+  color: var(--accent-phosphor);
 }
 
-/* Pins exercised by the currently loaded Tab5 screen */
 .hw-pin[data-screen-match="true"] {
-  border-color: rgba(0, 87, 255, 0.55);
-  background-color: #f4f8ff;
+  border-color: rgba(40, 232, 130, 0.65);
+  background-color: #11241b;
 }
 
 .hw-pin[data-screen-match="true"] .hw-pin-marker {
-  background-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
 }
 
-/* Currently clicked/selected pin for inspection */
 .hw-pin[aria-pressed="true"],
 .hw-pin[aria-pressed="true"]:hover {
-  background-color: var(--accent-cobalt);
-  border-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
+  border-color: var(--accent-phosphor);
   color: var(--text-on-accent);
 }
 
 .hw-pin[aria-pressed="true"] .hw-pin-marker {
-  background-color: #ffffff;
+  background-color: #04120a;
 }
 
 /* Stage footer metadata line */
@@ -694,13 +787,13 @@ body {
   gap: 16px;
   width: 100%;
   max-width: 1020px;
-  margin-top: 8px;
+  margin-top: 6px;
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
 
 /* ==========================================================================
-   5. Right-Hand Capability & Young Explorer Inspector Panel
+   5. Right-Hand Field Gear & Paranormal Mission Inspector Panel
    ========================================================================== */
 .inspector-panel {
   display: flex;
@@ -709,6 +802,12 @@ body {
   border-left: 1px solid var(--border-subtle);
   padding: 16px 20px;
   overflow-y: auto;
+}
+
+@media (min-width: 1181px) {
+  .device-workspace[data-scale-mode="fit"] .inspector-panel {
+    max-height: calc(100dvh - 108px);
+  }
 }
 
 .device-workspace[data-scale-mode="native"] .inspector-panel {
@@ -745,12 +844,12 @@ body {
 }
 
 .inspector-subheading {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   font-family: var(--font-display);
   font-size: var(--text-body);
   font-weight: 700;
   letter-spacing: -0.01em;
-  color: var(--text-primary);
+  color: var(--accent-phosphor);
 }
 
 .inspector-copy {
@@ -761,7 +860,6 @@ body {
   color: var(--text-secondary);
 }
 
-/* Plain typographic hardware capability rows (zero decorative pills/badges) */
 .chip-spec-list {
   list-style: none;
   margin: 0;
@@ -792,7 +890,6 @@ body {
   color: var(--text-secondary);
 }
 
-/* Active Bezel Pin Detail Drawer (plain surface tint, no nested bordered card) */
 .pin-spotlight {
   margin-top: 12px;
   padding: 12px 14px;
@@ -821,21 +918,21 @@ body {
   padding: 7px 12px;
   border: 0;
   border-radius: 8px;
-  background-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
   color: var(--text-on-accent);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   transition: background-color 160ms var(--ease-out);
 }
 
 .pin-jump-btn:hover {
-  background-color: var(--accent-cobalt-hover);
+  background-color: var(--accent-phosphor-hover);
 }
 
 /* ==========================================================================
-   6. All 6 Mockups Gallery Grid View
+   6. All 6 Ghost-Hunter Tools Gallery Grid View
    ========================================================================== */
 .gallery-workspace {
   flex: 1;
@@ -891,15 +988,14 @@ body {
 
 .mockup-card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 12px 28px rgba(13, 21, 38, 0.08);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
   transform: translateY(-2px);
 }
 
 .mockup-card[data-current="true"] {
-  border-color: var(--accent-cobalt);
+  border-color: var(--accent-phosphor);
 }
 
-/* Scaled 16:9 Live 1280x720 Preview Stage */
 .mockup-preview-btn {
   appearance: none;
   display: block;
@@ -909,7 +1005,7 @@ body {
   padding: 0;
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
-  background-color: #070b14;
+  background-color: #040806;
   overflow: hidden;
   cursor: pointer;
   text-align: left;
@@ -925,7 +1021,7 @@ body {
   transform-origin: 0 0;
   transform: scale(var(--thumb-scale, 0.32));
   pointer-events: none;
-  background-color: #070b14;
+  background-color: #040806;
 }
 
 .mockup-card-body {
@@ -976,23 +1072,23 @@ body {
   padding: 8px 14px;
   border: 0;
   border-radius: 8px;
-  background-color: var(--accent-cobalt);
+  background-color: var(--accent-phosphor);
   color: var(--text-on-accent);
   font-family: var(--font-sans);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
   cursor: pointer;
   transition: background-color 160ms var(--ease-out);
 }
 
 .load-bezel-btn:hover {
-  background-color: var(--accent-cobalt-hover);
+  background-color: var(--accent-phosphor-hover);
 }
 
 .card-standalone-link {
   font-size: var(--text-sm);
   font-weight: 600;
-  color: var(--accent-cobalt);
+  color: var(--accent-phosphor);
   text-decoration: none;
 }
 
@@ -1051,12 +1147,18 @@ body {
     padding: 12px;
   }
 
-  /* Stack hardware callout pins into a clean touchable strip below the bezel on narrow screens */
-  .bezel-pin-frame {
+  .orientation-toolbar .segmented-control {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .bezel-pin-frame,
+  .bezel-pin-frame[data-physical-orient="portrait"] {
     padding: 4px 0 !important;
   }
 
-  .hardware-pins-layer {
+  .hardware-pins-layer,
+  .bezel-pin-frame[data-physical-orient="portrait"] .hardware-pins-layer {
     position: static;
     display: flex;
     flex-wrap: wrap;
@@ -1070,8 +1172,14 @@ body {
 
   .hw-pin,
   .hw-pin--top,
-  .hw-pin--bottom {
+  .hw-pin--bottom,
+  .hw-pin--left,
+  .hw-pin--right {
     position: static;
+    top: auto !important;
+    bottom: auto !important;
+    left: auto !important;
+    right: auto !important;
     transform: none;
   }
 

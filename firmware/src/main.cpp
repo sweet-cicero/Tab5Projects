@@ -23,11 +23,17 @@ static uint64_t s_win_hal_us        = 0;
 static uint64_t s_win_ui_us         = 0;
 static uint64_t s_win_pres_us       = 0;
 
-/* Non-blocking single-byte serial test commands for automated 6-screen QA verification:
- *   '0'..'5' : navigate to Home, Motion, Radar, Camera, Sound, Deck
- *   'F'      : cycle active camera superpower vision filter (0..4)
- *   'S'      : trigger live camera snapshot
- *   'P'      : play synth piano note + trigger Wi-Fi radar scan */
+/* Non-blocking single-byte serial test commands for automated 6-screen & 4-orientation Ghost-Hunter QA:
+ *   '0'..'5' : navigate to PKE HUB, EVP LAB, MUSIC BOX, TRAP CAM, RF & DRAIN, PORT A
+ *   'R'      : cycle display orientation 0 (Portrait 720x1280) -> 1 (Landscape 1280x720) -> 2 (Inv Portrait) -> 3 (Inv Landscape)
+ *   'L'      : toggle 1-tap orientation lock (AUTO <-> LOCKED)
+ *   'F'      : cycle Trap Cam vision mode (0=Phosphor+Motion, 1=Motion X-Ray, 2=Red Night, 3=Cold-Spot IR, 4=63x Raw)
+ *   'S'      : trigger timestamped Trap Cam evidence snapshot (160x90 PSRAM thumb + SD BMP)
+ *   'T'      : trigger Paranormal Test Spike (EMF + Cold Spot + Laser Breach) + Spirit-Box FM sweep burst
+ *   'M'      : play Haunted Music-Box chime melody
+ *   'E'      : record 2-second live 16 kHz EVP clip
+ *   'V' / 'H': play back EVP clip in Reverse ('V') or 0.5x Half-Speed ('H')
+ *   'P'      : fire Geiger click + trigger ESP32-C6 Wi-Fi RF scan */
 static void poll_serial_diag_commands(void) {
     while (Serial.available() > 0) {
         int ch = Serial.read();
@@ -35,19 +41,62 @@ static void poll_serial_diag_commands(void) {
             Tab5ScreenId target = (Tab5ScreenId)(ch - '0');
             ui_navigate(target, true);
             Serial.printf("[TAB5-DIAG] Navigated to screen=%d\n", (int)ui_get_active_screen());
+        } else if (ch == 'R' || ch == 'r') {
+            tab5_orientation_t next_o = (tab5_orientation_t)(((int)tab5_display_get_orientation() + 1) & 3);
+            tab5_display_set_orientation(next_o);
+            ui_request_full_redraw();
+            Serial.printf("[TAB5-DIAG] Rotated orientation=%d (%ux%u, portrait=%d, locked=%d)\n",
+                          (int)tab5_display_get_orientation(),
+                          (unsigned)tab5_display_width(),
+                          (unsigned)tab5_display_height(),
+                          (int)tab5_display_is_portrait(),
+                          (int)tab5_display_is_orientation_locked());
+        } else if (ch == 'L' || ch == 'l') {
+            bool new_lock = !tab5_display_is_orientation_locked();
+            tab5_display_set_orientation_lock(new_lock);
+            Serial.printf("[TAB5-DIAG] Orientation lock=%d (%s at orient=%d %ux%u)\n",
+                          (int)new_lock,
+                          new_lock ? "LOCKED" : "AUTO",
+                          (int)tab5_display_get_orientation(),
+                          (unsigned)tab5_display_width(),
+                          (unsigned)tab5_display_height());
         } else if (ch == 'F' || ch == 'f') {
             int next_f = ((int)tab5_camera_get_filter() + 1) % (int)TAB5_CAM_FILTER_COUNT;
             tab5_camera_set_filter((tab5_cam_filter_t)next_f);
-            Serial.printf("[TAB5-DIAG] Camera filter=%d (%s)\n",
+            Serial.printf("[TAB5-DIAG] Trap Cam mode=%d (%s)\n",
                           next_f, tab5_camera_filter_name((tab5_cam_filter_t)next_f));
         } else if (ch == 'S' || ch == 's') {
-            bool ok = tab5_camera_take_snapshot();
-            Serial.printf("[TAB5-DIAG] Camera snapshot ok=%d path=%s\n",
-                          (int)ok, tab5_camera_get_state()->last_snapshot_path);
+            uint32_t id = tab5_camera_trigger_evidence_snap("EVID");
+            Serial.printf("[TAB5-DIAG] Evidence snap #%u thumbs=%u path=%s\n",
+                          (unsigned)id,
+                          (unsigned)tab5_camera_get_evidence_count(),
+                          tab5_camera_get_state()->last_snapshot_path);
+        } else if (ch == 'T' || ch == 't') {
+            tab5_grove_ghost_trigger_sim_spike();
+            tab5_ghost_play_spirit_sweep_burst();
+            Serial.println("[TAB5-DIAG] Triggered Paranormal Test Spike + Spirit-Box FM Sweep");
+        } else if (ch == 'M' || ch == 'm') {
+            tab5_ghost_play_music_box();
+            Serial.println("[TAB5-DIAG] Playing Haunted Music-Box chime");
+        } else if (ch == 'E' || ch == 'e') {
+            tab5_evp_start_record(2);
+            Serial.println("[TAB5-DIAG] Started 2s 16kHz EVP recording");
+        } else if (ch == 'V' || ch == 'v') {
+            tab5_evp_play(TAB5_EVP_PLAY_REVERSE);
+            Serial.println("[TAB5-DIAG] Playing Reversed EVP clip");
+        } else if (ch == 'H' || ch == 'h') {
+            tab5_evp_play(TAB5_EVP_PLAY_HALF_SPEED);
+            Serial.println("[TAB5-DIAG] Playing Half-Speed 0.5x EVP clip");
         } else if (ch == 'P' || ch == 'p') {
-            tab5_audio_play_tone(523, 160);
+            tab5_ghost_play_geiger_click(4);
             tab5_wireless_trigger_wifi_scan();
-            Serial.println("[TAB5-DIAG] Triggered synth tone 523Hz + Wi-Fi scan");
+            Serial.println("[TAB5-DIAG] Triggered Geiger click + C6 RF scan");
+        } else if (ch == 'G' || ch == 'g') {
+            const tab5_grove_ghost_state_t* grv = tab5_grove_ghost_get_state();
+            bool next_sim = !(grv && grv->sim_enabled);
+            tab5_grove_module_t mod = grv ? grv->active_module : TAB5_GROVE_MODULE_EMF;
+            tab5_grove_ghost_set_sim(next_sim, mod);
+            Serial.printf("[TAB5-DIAG] Toggled Grove Bench-Sim=%d\n", (int)next_sim);
         }
     }
 }
@@ -62,8 +111,8 @@ void setup() {
 
     Serial.println();
     Serial.println("============================================================");
-    Serial.println("  DonniesTab5 — M5Stack Tab5 Explorer Lab (Bare-Metal 60Hz) ");
-    Serial.println("  5\" 1280x720 250Hz Touch | BMI270 | WiFi6/BLE | CSI | Synth");
+    Serial.println("  Donnie's PKE Meter & EVP Evidence Tablet (Bare-Metal 60Hz)");
+    Serial.println("  K-II EMF | 60FPS EVP Waterfall | MusicBox | 63x Trap Cam  ");
     Serial.println("============================================================");
 
     tab5_hal_init();
@@ -118,37 +167,53 @@ void loop() {
         s_win_ui_us   = 0;
         s_win_pres_us = 0;
 
-        const tab5_imu_state_t*      imu = tab5_imu_get_state();
-        const tab5_power_state_t*    pwr = tab5_power_get_state();
-        const tab5_wireless_state_t* wls = tab5_wireless_get_state();
-        const tab5_camera_state_t*   cam = tab5_camera_get_state();
-        hal_camera_diag_t            cdiag = {};
+        const tab5_imu_state_t*         imu = tab5_imu_get_state();
+        const tab5_power_state_t*       pwr = tab5_power_get_state();
+        const tab5_wireless_state_t*    wls = tab5_wireless_get_state();
+        const tab5_camera_state_t*      cam = tab5_camera_get_state();
+        const tab5_ghost_sensors_t*     ghs = tab5_ghost_get_sensors();
+        const tab5_grove_ghost_state_t* grv = tab5_grove_ghost_get_state();
+        const tab5_evp_state_t*         evp = tab5_evp_get_state();
+        hal_camera_diag_t               cdiag = {};
         hal_camera_get_diag(&cdiag);
 
-        Serial.printf("[TAB5-LIVE] up=%lus rst=%d scr=%d | FPS=%.1f (hal=%uus ui=%.2fms pres=%.2fms) | Touch=%u | IMU=(%.2f,%.2f,%.2fg | P=%.1f,R=%.1f) | Cam=%s(csi=%u,ui=%u,raw=%u..%u,lum=%u,cols=%u) | C6=%s(%u APs,g=%u) | Batt=%.2fV (%d%%) | PSRAM=%uKB SRAM=%uKB\n",
+        Serial.printf("[TAB5-LIVE] up=%lus rst=%d scr=%d rot=%d(%ux%u,%s) | FPS=%.1f (hal=%uus ui=%.2fms pres=%.2fms) | PKE=%.1f(K%u,vib=%.1fmg,rf=%.1fdB) | EVP=m%d(clip=%d,bal=%.2f) | Cam=%s(csi=%u,ui=%u,mot=%.0f%%,gain=%.1fx,evid=%u,cols=%u) | Grove=%s(m=0x%X,emf=%.0fmG,cold=-%.1fC,tof=%umm) | C6=%s(%u APs) | Batt=%.2fV(%d%%) | PSRAM=%uKB SRAM=%uKB\n",
                       (unsigned long)(now / 1000u),
                       (int)esp_reset_reason(),
                       (int)ui_get_active_screen(),
+                      (int)tab5_display_get_orientation(),
+                      (unsigned)tab5_display_width(),
+                      (unsigned)tab5_display_height(),
+                      tab5_display_is_orientation_locked() ? "LOCK" : "AUTO",
                       win_fps,
                       (unsigned)avg_hal_us,
                       avg_ui_ms,
                       avg_pres_ms,
-                      (unsigned)tab5_touch_get_state()->count,
-                      imu->accel_x, imu->accel_y, imu->accel_z,
-                      imu->pitch_deg, imu->roll_deg,
+                      ghs ? ghs->pke_index_0_100 : 0.0f,
+                      (unsigned)(ghs ? ghs->kii_level_0_5 : 0u),
+                      ghs ? ghs->vibration_mg : 0.0f,
+                      ghs ? ghs->rf_disturbance_db : 0.0f,
+                      (int)(evp ? evp->mode : TAB5_EVP_IDLE),
+                      (int)(evp && evp->has_clip ? 1 : 0),
+                      evp ? evp->lr_balance : 0.0f,
                       cdiag.hw_streaming ? "LIVE" : "STBY",
                       (unsigned)cdiag.csi_isr_frames,
                       (unsigned)(cam ? cam->frame_count : 0u),
-                      (unsigned)cdiag.raw_min,
-                      (unsigned)cdiag.raw_max,
-                      (unsigned)cdiag.raw_mean,
+                      cdiag.motion_pct,
+                      (float)cdiag.gain_x100 * 0.01f,
+                      (unsigned)tab5_camera_get_evidence_count(),
                       (unsigned)cdiag.distinct_colors,
+                      (grv && grv->live_hw_connected && !grv->sim_enabled) ? "LIVE" : ((grv && grv->sim_enabled) ? "SIM" : "OFF"),
+                      (unsigned)(grv ? grv->detected_i2c_mask : 0u),
+                      grv ? grv->emf_delta_mg : 0.0f,
+                      grv ? grv->cold_drop_c : 0.0f,
+                      (unsigned)(grv ? grv->tof_distance_mm : 0u),
                       wls->c6_link_ready ? "LIVE" : "SIM",
                       (unsigned)wls->wifi_count,
-                      (unsigned)wls->scan_generation,
                       pwr->battery_voltage_v, (int)pwr->battery_percent,
                       (unsigned)tab5_hal_free_psram_kb(),
                       (unsigned)tab5_hal_free_sram_kb());
+        (void)imu;
     }
 
     /* Smooth 60 Hz (16,667 us) frame pacing with guaranteed >= 1 tick yield for WDT & Panel_DSI */

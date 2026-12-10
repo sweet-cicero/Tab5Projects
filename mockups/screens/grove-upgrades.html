@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Port A Upgrades · Donnie's Ghost-Hunting Field Rig</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318ff6d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='14' font-weight='bold' text-anchor='middle' fill='%23041208'%3EPKE%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .grove-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    .grove-3col {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .grove-panel {
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .grove-panel.focused {
+      border-color: var(--accent-amber);
+      box-shadow: 0 0 22px rgba(255, 184, 0, 0.14);
+    }
+
+    .thermal-stage,
+    .laser-stage {
+      flex: 1;
+      min-height: 155px;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .thermal-stage canvas,
+    .laser-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .axis-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .axis-row {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .axis-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: var(--text-sm);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kii-mini {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 6px;
+    }
+
+    .kii-mini i {
+      display: block;
+      height: 18px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.08);
+      opacity: 0.3;
+    }
+
+    .kii-mini i.lit {
+      opacity: 1;
+    }
+
+    @media (max-width: 959px), (orientation: portrait) {
+      .grove-3col {
+        grid-template-columns: 1fr;
+        grid-template-rows: repeat(3, minmax(0, 1fr));
+        gap: 9px;
+      }
+      .grove-panel {
+        padding: 10px 14px;
+        gap: 6px;
+      }
+      .grove-panel .panel-head {
+        margin-bottom: 4px;
+      }
+      .thermal-stage,
+      .laser-stage {
+        min-height: 76px;
+      }
+      .axis-stack {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+      }
+      .grove-panel .btn-primary,
+      .grove-panel .chip-switch {
+        min-height: 40px !important;
+        padding: 6px 14px;
+      }
+      .metric-row {
+        padding: 4px 0;
+      }
+    }
+
+    @media (max-width: 639px) {
+      .grove-3col {
+        grid-template-rows: auto;
+      }
+      .axis-stack {
+        grid-template-columns: 1fr;
+      }
+      .thermal-stage,
+      .laser-stage {
+        min-height: 150px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to PKE Hub">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Ghost-hunting field tools">
+        <a href="evp-lab.html" class="nav-link">EVP Lab</a>
+        <a href="seismo-box.html" class="nav-link">Music Box</a>
+        <a href="trap-camera.html" class="nav-link">Trap Cam</a>
+        <a href="rf-drain.html" class="nav-link">RF &amp; Drain</a>
+        <a href="grove-upgrades.html" class="nav-link">Port A</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <button type="button" class="theme-toggle-btn" data-theme-toggle aria-pressed="false">
+          Mode: Phosphor Green
+        </button>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace grove-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>Snap-In Grove Port A Ghost-Sensor Upgrade Suite</h1>
+          <p class="lab-subtitle">1 Hz auto-detect on Port A (5V HY2.0-4P) with Bench Sim for all 3 snap-in pods</p>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div class="seg-control amber" role="radiogroup" aria-label="Active Grove sensor bench sim">
+            <label><input type="radio" name="groveFocus" value="all" checked>Bench Sim: All 3</label>
+            <label><input type="radio" name="groveFocus" value="emf">EMF Pod</label>
+            <label><input type="radio" name="groveFocus" value="thermal">Thermal Pod</label>
+            <label><input type="radio" name="groveFocus" value="tof">Laser Pod</label>
+          </div>
+          <button type="button" class="btn-primary alert" id="testSpikeBtn">
+            TEST SPIKE!
+          </button>
+        </div>
+      </div>
+
+      <div class="grove-3col">
+        <!-- Module 1: True K-II EMF Milligauss Magnetometer (BMM150 / MMC5603) -->
+        <section class="panel grove-panel" id="panelEmf">
+          <div class="panel-head">
+            <h2>True K-II EMF Meter</h2>
+            <span class="panel-note">BMM150 · MMC5603</span>
+          </div>
+
+          <div class="kii-mini" id="emfMiniBar" aria-label="EMF 5-LED bar">
+            <i class="lit" style="background:var(--kii-1);"></i>
+            <i class="lit" style="background:var(--kii-2);"></i>
+            <i style="background:var(--kii-3);"></i>
+            <i style="background:var(--kii-4);"></i>
+            <i style="background:var(--kii-5);"></i>
+          </div>
+
+          <div class="axis-stack">
+            <div class="axis-row">
+              <div class="axis-top"><span>Bx Magnetic Axis</span><strong id="bxVal">+18.4 µT</strong></div>
+              <div class="gauge-track"><div class="gauge-fill" id="bxBar" style="width:44%;"></div></div>
+            </div>
+            <div class="axis-row">
+              <div class="axis-top"><span>By Magnetic Axis</span><strong id="byVal">-9.2 µT</strong></div>
+              <div class="gauge-track"><div class="gauge-fill" id="byBar" style="width:32%;"></div></div>
+            </div>
+            <div class="axis-row">
+              <div class="axis-top"><span>Bz Magnetic Axis</span><strong id="bzVal">+41.0 µT</strong></div>
+              <div class="gauge-track"><div class="gauge-fill" id="bzBar" style="width:62%;"></div></div>
+            </div>
+          </div>
+
+          <ul class="metric-list">
+            <li class="metric-row">
+              <span class="metric-label">Earth-Tared EMF Spike</span>
+              <span class="metric-val" id="emfMgVal" style="color:var(--accent-amber);">3.2 mG</span>
+            </li>
+          </ul>
+
+          <button type="button" class="btn-primary" id="tareEmfBtn" style="width:100%;">
+            Tare Earth Field (0.0 mG)
+          </button>
+        </section>
+
+        <!-- Module 2: Cold-Spot Thermal IR Array & ENV-IV (MLX90640 32x24 + SHT40) -->
+        <section class="panel grove-panel" id="panelThermal">
+          <div class="panel-head">
+            <h2>32×24 Cold-Spot Thermal</h2>
+            <span class="panel-note">MLX90640 + ENV-IV</span>
+          </div>
+
+          <div class="thermal-stage">
+            <canvas id="thermalCanvas" width="320" height="190" aria-label="32 by 24 cold-spot infrared heatmap"></canvas>
+          </div>
+
+          <ul class="metric-list">
+            <li class="metric-row">
+              <span class="metric-label">Room vs Cold-Spot Temp</span>
+              <span class="metric-val" id="coldReadout" style="color:var(--accent-cold);">68.8°F → 58.2°F (-10.6°F!)</span>
+            </li>
+            <li class="metric-row">
+              <span class="metric-label">SHT40 Relative Humidity</span>
+              <span class="metric-val" id="humReadout">47% RH</span>
+            </li>
+          </ul>
+
+          <button type="button" class="chip-switch" id="camOverlayBtn" aria-pressed="true" style="width:100%;min-height:48px;">
+            Overlay on Trap Cam: ON
+          </button>
+        </section>
+
+        <!-- Module 3: 4m Invisible Hallway Laser Tripwire (VL53L1X / VL53L0X ToF) -->
+        <section class="panel grove-panel" id="panelTof">
+          <div class="panel-head">
+            <h2>4m Hallway Laser Tripwire</h2>
+            <span class="panel-note">VL53L1X ToF Beam</span>
+          </div>
+
+          <div class="laser-stage" id="laserStage" title="Tap beam to test doorway breach">
+            <canvas id="laserCanvas" width="320" height="190" aria-label="4 meter hallway laser tripwire range bar"></canvas>
+          </div>
+
+          <ul class="metric-list">
+            <li class="metric-row">
+              <span class="metric-label">Beam Distance / Baseline</span>
+              <span class="metric-val" id="tofDistVal">3,420 mm / 3,420 mm</span>
+            </li>
+            <li class="metric-row">
+              <span class="metric-label">Doorway Breaches Snapped</span>
+              <span class="metric-val" id="breachCountVal" style="color:var(--accent-alert);">1 breach</span>
+            </li>
+          </ul>
+
+          <button type="button" class="btn-primary amber" id="armLaserBtn" style="width:100%;">
+            ARM DOORWAY TRIPWIRE
+          </button>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const thermalCanvas = document.getElementById('thermalCanvas');
+      const laserCanvas = document.getElementById('laserCanvas');
+      const thCtx = thermalCanvas.getContext('2d');
+      const lsCtx = laserCanvas.getContext('2d');
+
+      const testSpikeBtn = document.getElementById('testSpikeBtn');
+      const tareEmfBtn = document.getElementById('tareEmfBtn');
+      const camOverlayBtn = document.getElementById('camOverlayBtn');
+      const armLaserBtn = document.getElementById('armLaserBtn');
+      const laserStage = document.getElementById('laserStage');
+
+      const bxVal = document.getElementById('bxVal');
+      const byVal = document.getElementById('byVal');
+      const bzVal = document.getElementById('bzVal');
+      const bxBar = document.getElementById('bxBar');
+      const byBar = document.getElementById('byBar');
+      const bzBar = document.getElementById('bzBar');
+      const emfMgVal = document.getElementById('emfMgVal');
+      const emfLeds = Array.from(document.querySelectorAll('#emfMiniBar i'));
+
+      const coldReadout = document.getElementById('coldReadout');
+      const tofDistVal = document.getElementById('tofDistVal');
+      const breachCountVal = document.getElementById('breachCountVal');
+
+      const panelEmf = document.getElementById('panelEmf');
+      const panelThermal = document.getElementById('panelThermal');
+      const panelTof = document.getElementById('panelTof');
+
+      let spike = 0;
+      let tareOffset = 0;
+      let overlayOn = true;
+      let tripwireArmed = false;
+      let breaches = 1;
+      let breachCooldown = 0;
+
+      document.querySelectorAll('input[name="groveFocus"]').forEach(function (r) {
+        r.addEventListener('change', function () {
+          if (!r.checked) return;
+          const v = r.value;
+          panelEmf.classList.toggle('focused', v === 'emf');
+          panelThermal.classList.toggle('focused', v === 'thermal');
+          panelTof.classList.toggle('focused', v === 'tof');
+          if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(2);
+        });
+      });
+
+      function triggerBreachAndSpike() {
+        spike = 1.0;
+        if (tripwireArmed && breachCooldown <= 0) {
+          breachCooldown = 80;
+          breaches += 1;
+          breachCountVal.textContent = breaches + ' breaches (SNAP!)';
+          if (window.Tab5Ghost) {
+            window.Tab5Ghost.playTripwireAlarm();
+            window.Tab5Ghost.incrementEvidenceCount();
+          }
+        } else if (window.Tab5Ghost) {
+          window.Tab5Ghost.playTripwireAlarm();
+        }
+      }
+
+      testSpikeBtn.addEventListener('click', triggerBreachAndSpike);
+      laserStage.addEventListener('pointerdown', triggerBreachAndSpike);
+
+      tareEmfBtn.addEventListener('click', function () {
+        tareOffset = 2.8;
+        spike = 0;
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(3);
+      });
+
+      camOverlayBtn.addEventListener('click', function () {
+        overlayOn = !overlayOn;
+        camOverlayBtn.setAttribute('aria-pressed', overlayOn ? 'true' : 'false');
+        camOverlayBtn.textContent = overlayOn ? 'Overlay on Trap Cam: ON' : 'Overlay on Trap Cam: OFF';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(2);
+      });
+
+      armLaserBtn.addEventListener('click', function () {
+        tripwireArmed = !tripwireArmed;
+        armLaserBtn.textContent = tripwireArmed ? 'TRIPWIRE ARMED!' : 'ARM DOORWAY TRIPWIRE';
+        armLaserBtn.classList.toggle('alert', tripwireArmed);
+        armLaserBtn.classList.toggle('amber', !tripwireArmed);
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(tripwireArmed ? 5 : 2);
+      });
+
+      function resizeCanvases() {
+        [thermalCanvas, laserCanvas].forEach(function (c) {
+          const rect = c.parentElement.getBoundingClientRect();
+          if (rect.width > 20 && rect.height > 20) {
+            c.width = Math.round(rect.width);
+            c.height = Math.round(rect.height);
+          }
+        });
+      }
+      window.addEventListener('resize', resizeCanvases);
+      resizeCanvases();
+
+      function drawThermalGrid(t) {
+        const w = thermalCanvas.width;
+        const h = thermalCanvas.height;
+        const cols = 32;
+        const rows = 24;
+        const cw = w / cols;
+        const ch = h / rows;
+
+        const coldCx = 16 + Math.sin(t * 1.4) * 7;
+        const coldCy = 12 + Math.cos(t * 1.1) * 4;
+        const radius = 5.5 + spike * 4.5;
+
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const dist = Math.hypot(c - coldCx, r - coldCy);
+            if (dist < radius) {
+              const f = 1 - dist / radius;
+              const red = Math.round(15 * (1 - f));
+              const grn = Math.round(90 + f * 145);
+              const blu = Math.round(165 + f * 90);
+              thCtx.fillStyle = 'rgb(' + red + ',' + grn + ',' + blu + ')';
+            } else {
+              const warm = Math.sin(c * 0.3 + r * 0.25 + t) * 14;
+              thCtx.fillStyle = 'rgb(' + Math.round(95 + warm) + ',' + Math.round(38 + warm * 0.4) + ',32)';
+            }
+            thCtx.fillRect(Math.floor(c * cw), Math.floor(r * ch), Math.ceil(cw), Math.ceil(ch));
+          }
+        }
+
+        // Crosshair on cold spot core
+        const px = (coldCx / cols) * w;
+        const py = (coldCy / rows) * h;
+        thCtx.strokeStyle = '#ffffff';
+        thCtx.lineWidth = 1.6;
+        thCtx.beginPath();
+        thCtx.arc(px, py, 10, 0, Math.PI * 2);
+        thCtx.stroke();
+      }
+
+      function drawLaserTripwire(distMm) {
+        const w = laserCanvas.width;
+        const h = laserCanvas.height;
+        const cy = h / 2;
+        lsCtx.clearRect(0, 0, w, h);
+
+        // Hallway walls top & bottom
+        lsCtx.fillStyle = 'rgba(255, 255, 255, 0.05)';
+        lsCtx.fillRect(0, 12, w, 16);
+        lsCtx.fillRect(0, h - 28, w, 16);
+
+        // Emitter pod on left
+        lsCtx.fillStyle = '#ffb800';
+        lsCtx.fillRect(10, cy - 18, 18, 36);
+
+        // Laser beam length (0..4000mm)
+        const beamFrac = Math.min(1, distMm / 3420);
+        const endX = 28 + beamFrac * (w - 46);
+        const breached = distMm < 2600;
+
+        lsCtx.strokeStyle = breached ? '#ff384c' : '#18ff6d';
+        lsCtx.lineWidth = breached ? 5 : 3.5;
+        lsCtx.beginPath();
+        lsCtx.moveTo(28, cy);
+        lsCtx.lineTo(endX, cy);
+        lsCtx.stroke();
+
+        // Hit dot / intruder silhouette when broken
+        lsCtx.fillStyle = breached ? '#ff384c' : '#18ff6d';
+        lsCtx.beginPath();
+        lsCtx.arc(endX, cy, breached ? 14 : 6, 0, Math.PI * 2);
+        lsCtx.fill();
+
+        lsCtx.font = '700 13px "Space Grotesk", sans-serif';
+        lsCtx.fillStyle = '#ebfff2';
+        lsCtx.fillText(breached ? 'BEAM BROKEN! ' + distMm + ' mm' : 'CLEAR BEAM · ' + distMm + ' mm', 34, cy - 18);
+      }
+
+      function tick(now) {
+        const t = now / 1000;
+        if (breachCooldown > 0) breachCooldown -= 1;
+        spike *= 0.972;
+
+        // 1. EMF values
+        const bx = 18.4 + Math.sin(t * 2.1) * 1.6 + spike * 46;
+        const by = -9.2 + Math.cos(t * 1.7) * 1.4 - spike * 32;
+        const bz = 41.0 + Math.sin(t * 1.3) * 1.8 + spike * 58;
+        const mg = Math.max(0, 3.1 + Math.sin(t * 2) * 0.6 + spike * 56 - tareOffset);
+
+        bxVal.textContent = (bx >= 0 ? '+' : '') + bx.toFixed(1) + ' µT';
+        byVal.textContent = (by >= 0 ? '+' : '') + by.toFixed(1) + ' µT';
+        bzVal.textContent = (bz >= 0 ? '+' : '') + bz.toFixed(1) + ' µT';
+        bxBar.style.width = Math.min(100, Math.abs(bx)).toFixed(0) + '%';
+        byBar.style.width = Math.min(100, Math.abs(by) * 1.4).toFixed(0) + '%';
+        bzBar.style.width = Math.min(100, Math.abs(bz) * 0.9).toFixed(0) + '%';
+        emfMgVal.textContent = mg.toFixed(1) + ' mG';
+
+        const kLevel = mg > 45 ? 5 : mg > 22 ? 4 : mg > 10 ? 3 : mg > 2.2 ? 2 : 1;
+        emfLeds.forEach(function (el, idx) { el.classList.toggle('lit', idx < kLevel); });
+
+        // 2. Thermal cold spot
+        const spotF = (60.2 - spike * 9.8 + Math.sin(t * 1.5) * 0.6);
+        const drop = (spotF - 68.8).toFixed(1);
+        coldReadout.textContent = '68.8°F → ' + spotF.toFixed(1) + '°F (' + drop + '°F!)';
+        drawThermalGrid(t);
+
+        // 3. Laser Tripwire
+        const distMm = spike > 0.25 ? Math.round(3420 - spike * 2350) : Math.round(3418 + Math.sin(t * 3) * 6);
+        tofDistVal.textContent = distMm.toLocaleString() + ' mm / 3,420 mm';
+        drawLaserTripwire(distMm);
+
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

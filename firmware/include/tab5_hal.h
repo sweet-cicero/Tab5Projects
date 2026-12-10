@@ -35,6 +35,18 @@ extern "C" {
 #define TAB5_SCREEN_W               1280
 #define TAB5_SCREEN_H               720
 #define TAB5_MAX_TOUCH_POINTS       5
+#define TAB5_ORIENTATION_API        1
+
+#ifndef TAB5_ORIENT_CONTRACT_DEFINED
+#define TAB5_ORIENT_CONTRACT_DEFINED 1
+/* Matches M5.Display.setRotation(0..3) on Tab5 Panel_ST7123 (native 720x1280): */
+typedef enum {
+    TAB5_ORIENT_PORTRAIT      = 0, /* 720 x 1280 */
+    TAB5_ORIENT_LANDSCAPE     = 1, /* 1280 x 720 (boot default when lying flat) */
+    TAB5_ORIENT_PORTRAIT_INV  = 2, /* 720 x 1280 (180 deg inverted) */
+    TAB5_ORIENT_LANDSCAPE_INV = 3  /* 1280 x 720 (180 deg inverted) */
+} tab5_orientation_t;
+#endif
 
 typedef struct {
     uint8_t  id;            /* Finger tracking ID (0..4) */
@@ -124,14 +136,28 @@ typedef struct {
 
 #define TAB5_CAM_PREVIEW_W          640
 #define TAB5_CAM_PREVIEW_H          360
+#define TAB5_CAM_THUMB_W            160
+#define TAB5_CAM_THUMB_H            90
+#define TAB5_CAM_EVIDENCE_SLOTS     4
+#define TAB5_GHOST_HAL_CONTRACT     1
 
+/* Camera filter modes (keep enum name tab5_cam_filter_t):
+ *  0 = NIGHT_MOTION (63x Green Phosphor + glowing frame-diff motion overlay)
+ *  1 = MOTION_XRAY  (pure glowing motion delta silhouette X-ray)
+ *  2 = RED_NIGHT    (blood-red low-glare night watch)
+ *  3 = THERMAL      (Grove 32x24 Cold-Spot IR overlay on live camera)
+ *  4 = NORMAL       (63x full-color raw night boost) */
 typedef enum {
-    TAB5_CAM_FILTER_NORMAL = 0,
-    TAB5_CAM_FILTER_THERMAL,
-    TAB5_CAM_FILTER_CYBER_EDGE,
-    TAB5_CAM_FILTER_PIXEL_BOT,
-    TAB5_CAM_FILTER_NIGHT_VISION,
-    TAB5_CAM_FILTER_COUNT
+    TAB5_CAM_FILTER_NIGHT_MOTION = 0,
+    TAB5_CAM_FILTER_MOTION_XRAY  = 1,
+    TAB5_CAM_FILTER_RED_NIGHT    = 2,
+    TAB5_CAM_FILTER_THERMAL      = 3,
+    TAB5_CAM_FILTER_NORMAL       = 4,
+    TAB5_CAM_FILTER_COUNT        = 5,
+    /* Legacy enumerator aliases */
+    TAB5_CAM_FILTER_NIGHT_VISION = TAB5_CAM_FILTER_NIGHT_MOTION,
+    TAB5_CAM_FILTER_CYBER_EDGE   = TAB5_CAM_FILTER_MOTION_XRAY,
+    TAB5_CAM_FILTER_PIXEL_BOT    = TAB5_CAM_FILTER_RED_NIGHT
 } tab5_cam_filter_t;
 
 typedef struct {
@@ -255,10 +281,17 @@ float    tab5_hal_fps(void);
 uint32_t tab5_hal_free_psram_kb(void);
 uint32_t tab5_hal_free_sram_kb(void);
 
-/* Display, Bare-Metal Native Little-Endian RGB565 Framebuffer & 250Hz 5-Point Touch */
+/* Display, 4-Way Auto-Rotation / Lock, Bare-Metal RGB565 Framebuffer & 250Hz 5-Point Touch */
 void                      tab5_display_set_brightness(uint8_t brightness_0_255);
 uint8_t                   tab5_display_get_brightness(void);
 void                      tab5_display_present(void);
+uint16_t                  tab5_display_width(void);          /* 1280 in Landscape, 720 in Portrait */
+uint16_t                  tab5_display_height(void);         /* 720 in Landscape, 1280 in Portrait */
+tab5_orientation_t        tab5_display_get_orientation(void);
+bool                      tab5_display_is_portrait(void);    /* true for PORTRAIT & PORTRAIT_INV */
+bool                      tab5_display_is_orientation_locked(void);
+void                      tab5_display_set_orientation_lock(bool locked);
+void                      tab5_display_set_orientation(tab5_orientation_t orient);
 uint16_t*                 tab5_fb_get_backbuffer(void);
 void                      tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h);
 void                      tab5_fb_mark_all_dirty(void);
@@ -278,12 +311,16 @@ void                         tab5_wireless_trigger_ble_scan(void);
 void                         tab5_wireless_trigger_full_scan(void);
 void                         tab5_wireless_set_external_antenna(bool use_external_mmcx);
 
-/* MIPI-CSI Camera & Kid Filter Studio */
+/* MIPI-CSI Low-Light Motion-Trap Camera & Evidence Locker */
 const tab5_camera_state_t* tab5_camera_get_state(void);
 void                       tab5_camera_set_filter(tab5_cam_filter_t filter);
 tab5_cam_filter_t          tab5_camera_get_filter(void);
 const char*                tab5_camera_filter_name(tab5_cam_filter_t filter);
 bool                       tab5_camera_take_snapshot(void);
+float                      tab5_camera_get_motion_score(void); /* 0..100 motion % */
+uint32_t                   tab5_camera_trigger_evidence_snap(const char* tag); /* saves 160x90 PSRAM thumb + SD BMP */
+const uint16_t*            tab5_camera_get_evidence_thumb(uint8_t slot_0_3, char out_label[24]);
+uint8_t                    tab5_camera_get_evidence_count(void);
 
 /* Dual-Mic Spectrum & Speaker Synth */
 const tab5_audio_state_t* tab5_audio_get_state(void);
@@ -308,6 +345,87 @@ void                          tab5_grove_write_pin(uint8_t gpio_53_or_54, bool h
 bool                          tab5_grove_toggle_pin(uint8_t gpio_53_or_54);
 bool                          tab5_grove_read_pin(uint8_t gpio_53_or_54);
 void                          tab5_rs485_send_ping(const char* message);
+
+/* ==========================================================================
+ * 7B. GHOSTBUSTER PKE METER, EVP RECORDER, SYNTH & GROVE PORT A SUITE
+ * ========================================================================== */
+
+/* EVP Recorder, Dual-Mic L/R Balance & Reverse/Half-Speed Playback */
+typedef enum {
+    TAB5_EVP_IDLE = 0,
+    TAB5_EVP_RECORDING,
+    TAB5_EVP_PLAY_NORMAL,
+    TAB5_EVP_PLAY_HALF_SPEED,
+    TAB5_EVP_PLAY_REVERSE
+} tab5_evp_mode_t;
+
+typedef struct {
+    tab5_evp_mode_t mode;
+    bool     has_clip;
+    bool     live_hp_monitor;
+    float    progress_0_1;
+    float    lr_balance;        /* -1.0 Left .. +1.0 Right from ES7210 stereo channels */
+    float    anomaly_db_delta;
+    uint32_t saved_wav_count;
+    char     last_wav_name[40];
+} tab5_evp_state_t;
+
+const tab5_evp_state_t* tab5_evp_get_state(void);
+void tab5_evp_start_record(uint16_t duration_sec);
+void tab5_evp_play(tab5_evp_mode_t play_mode);
+void tab5_evp_stop(void);
+void tab5_evp_set_hp_monitor(bool enabled);
+
+/* Non-blocking Core-0 Ghost Audio Synth */
+void tab5_ghost_play_geiger_click(uint8_t level_1_5);
+void tab5_ghost_play_music_box(void);
+void tab5_ghost_play_spirit_sweep_burst(void);
+void tab5_ghost_play_tripwire_alarm(void);
+
+/* Combined Paranormal Telemetry & Baselines */
+typedef struct {
+    float   vibration_mg;         /* High-pass ±2g micro-vibration (0..2000 mg) */
+    float   peak_vibration_mg;
+    float   imu_temp_c;           /* BMI270 die temp °C */
+    float   imu_temp_delta_c;
+    bool    rf_baseline_locked;
+    float   rf_disturbance_db;    /* |RSSI - baseline| multipath delta dB */
+    float   batt_drain_spike_mw;  /* Positive mW surge above baseline */
+    uint8_t kii_level_0_5;        /* 0..5 K-II LED segments active */
+    float   pke_index_0_100;      /* Combined 0..100 paranormal activity score */
+} tab5_ghost_sensors_t;
+
+const tab5_ghost_sensors_t* tab5_ghost_get_sensors(void);
+void tab5_ghost_lock_baselines(void);
+
+/* Snap-In Grove Port A (GPIO 53=SDA, 54=SCL, +5V) Auto-Detect + Bench Sim */
+typedef enum {
+    TAB5_GROVE_MODULE_EMF = 0,
+    TAB5_GROVE_MODULE_THERMAL,
+    TAB5_GROVE_MODULE_TRIPWIRE
+} tab5_grove_module_t;
+
+typedef struct {
+    bool     live_hw_connected;
+    bool     sim_enabled;
+    uint8_t  detected_i2c_mask;   /* bit0=EMF(0x13/0x30), bit1=Thermal/ENV(0x33/0x5A/0x44), bit2=ToF(0x29) */
+    tab5_grove_module_t active_module;
+    float    emf_bx_ut, emf_by_ut, emf_bz_ut, emf_mag_ut, emf_delta_mg;
+    float    ambient_temp_c, humidity_pct, spot_temp_c, cold_drop_c;
+    bool     cold_spot_alert;
+    bool     overlay_on_camera;
+    float    thermal_grid_c[24 * 32];
+    uint16_t tof_distance_mm, tof_baseline_mm;
+    bool     tripwire_armed, tripwire_breached;
+    uint32_t tripwire_breach_count;
+} tab5_grove_ghost_state_t;
+
+const tab5_grove_ghost_state_t* tab5_grove_ghost_get_state(void);
+void tab5_grove_ghost_set_sim(bool sim_on, tab5_grove_module_t focus);
+void tab5_grove_ghost_trigger_sim_spike(void);
+void tab5_grove_ghost_tare_emf(void);
+void tab5_grove_ghost_set_cam_overlay(bool enabled);
+void tab5_grove_ghost_arm_tripwire(bool armed);
 
 /* Helper: pack 8-bit R, G, B into native RGB565 uint16_t */
 static inline uint16_t tab5_rgb565(uint8_t r, uint8_t g, uint8_t b) {

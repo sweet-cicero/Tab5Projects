@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RF &amp; Drain Radar · Donnie's Ghost-Hunting Field Rig</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318ff6d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='14' font-weight='bold' text-anchor='middle' fill='%23041208'%3EPKE%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .rf-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    .rf-grid {
+      display: grid;
+      grid-template-columns: 460px minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .radar-box {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .radar-box canvas,
+    .trend-box canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .drain-stack {
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .trend-box {
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    @media (max-width: 959px), (orientation: portrait) {
+      .rf-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1.05fr) minmax(0, 1fr);
+        gap: 10px;
+      }
+      .drain-stack {
+        gap: 10px;
+      }
+      .radar-box {
+        min-height: 210px;
+      }
+      .trend-box {
+        min-height: 95px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to PKE Hub">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Ghost-hunting field tools">
+        <a href="evp-lab.html" class="nav-link">EVP Lab</a>
+        <a href="seismo-box.html" class="nav-link">Music Box</a>
+        <a href="trap-camera.html" class="nav-link">Trap Cam</a>
+        <a href="rf-drain.html" class="nav-link">RF &amp; Drain</a>
+        <a href="grove-upgrades.html" class="nav-link">Port A</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <button type="button" class="theme-toggle-btn" data-theme-toggle aria-pressed="false">
+          Mode: Phosphor Green
+        </button>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace rf-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>2.4 GHz RF Shadow Radar &amp; Paranormal Battery Drain</h1>
+          <p class="lab-subtitle">ESP32-C6 baseline multipath disturbance scope paired with INA226 energy-drain &amp; BMI270 cold-drop wipers</p>
+        </div>
+
+        <div style="display:flex;align-items:center;gap:10px;">
+          <button type="button" class="chip-switch" id="antBtn" aria-pressed="false" style="min-height:46px;">
+            Antenna: Internal 3D
+          </button>
+          <button type="button" class="btn-primary amber" id="lockBaselineBtn">
+            LOCK ROOM RF BASELINE
+          </button>
+          <button type="button" class="btn-primary alert" id="shadowTestBtn">
+            Test Anomaly!
+          </button>
+        </div>
+      </div>
+
+      <div class="rf-grid">
+        <!-- Left: 60 FPS Polar RF Field Disturbance Radar -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>2.4 GHz RF Field Shadow Scope</h2>
+            <span class="panel-note num" id="rfDeltaText" style="color:var(--accent-main);font-weight:700;">Delta: 1.4 dB · Baseline Locked</span>
+          </div>
+          <div class="radar-box">
+            <canvas id="rfRadarCanvas" width="428" height="390" aria-label="2.4 GHz RF baseline disturbance polar radar"></canvas>
+          </div>
+          <div style="display:flex;justify-content:space-between;margin-top:9px;font-size:var(--text-sm);color:var(--text-muted);">
+            <span>Dashed ring = Locked baseline</span>
+            <strong class="num" id="beaconSummary" style="color:var(--text-primary);">8 Wi-Fi + 5 BLE tracked</strong>
+          </div>
+        </section>
+
+        <!-- Right: Paranormal Battery Drain (INA226) + Cold-Drop Temperature (BMI270) -->
+        <div class="drain-stack">
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Paranormal Energy Drain Monitor (INA226)</h2>
+              <span class="panel-note num" id="drainReadout" style="color:var(--accent-amber);font-weight:700;">2,440 mW · 8.06 V (Steady)</span>
+            </div>
+            <div class="trend-box">
+              <canvas id="drainCanvas" width="740" height="170" aria-label="60 FPS battery milliwatt drain wiper curve"></canvas>
+            </div>
+          </section>
+
+          <section class="panel">
+            <div class="panel-head">
+              <h2>Ambient Cold-Spot Drop Tracker (BMI270 Temp)</h2>
+              <span class="panel-note num" id="tempReadout" style="color:var(--accent-cold);font-weight:700;">68.6°F (20.3°C) · Delta -0.2°F</span>
+            </div>
+            <div class="trend-box">
+              <canvas id="tempCanvas" width="740" height="170" aria-label="60 FPS temperature cold-spot drop wiper curve"></canvas>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const rfCanvas = document.getElementById('rfRadarCanvas');
+      const drainCanvas = document.getElementById('drainCanvas');
+      const tempCanvas = document.getElementById('tempCanvas');
+      const rfCtx = rfCanvas.getContext('2d');
+      const dCtx = drainCanvas.getContext('2d');
+      const tCtx = tempCanvas.getContext('2d');
+
+      const antBtn = document.getElementById('antBtn');
+      const lockBaselineBtn = document.getElementById('lockBaselineBtn');
+      const shadowTestBtn = document.getElementById('shadowTestBtn');
+      const rfDeltaText = document.getElementById('rfDeltaText');
+      const drainReadout = document.getElementById('drainReadout');
+      const tempReadout = document.getElementById('tempReadout');
+
+      let mmcx = false;
+      let sweepAngle = 0;
+      let anomalyBoost = 0;
+      let anomalySector = 1.1;
+
+      const N = 180;
+      const drainHist = new Array(N).fill(2440);
+      const tempHist = new Array(N).fill(68.6);
+      // Pre-seed a realistic historical dip/surge so charts look compelling on frame 1
+      for (let i = 60; i < 95; i++) {
+        const bell = Math.sin(((i - 60) / 35) * Math.PI);
+        drainHist[i] = 2440 + bell * 860;
+        tempHist[i] = 68.6 - bell * 5.4;
+      }
+      let wiper = 125;
+
+      const beacons = [
+        { a: 0.4, r: 0.58 }, { a: 1.15, r: 0.66 }, { a: 1.9, r: 0.52 },
+        { a: 2.6, r: 0.72 }, { a: 3.3, r: 0.60 }, { a: 4.1, r: 0.68 },
+        { a: 4.9, r: 0.55 }, { a: 5.6, r: 0.63 }
+      ];
+
+      antBtn.addEventListener('click', function () {
+        mmcx = !mmcx;
+        antBtn.setAttribute('aria-pressed', mmcx ? 'true' : 'false');
+        antBtn.textContent = mmcx ? 'Antenna: External MMCX' : 'Antenna: Internal 3D';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(3);
+      });
+
+      lockBaselineBtn.addEventListener('click', function () {
+        anomalyBoost = 0;
+        rfDeltaText.textContent = 'Delta: 0.4 dB · Fresh Baseline Locked!';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(4);
+      });
+
+      shadowTestBtn.addEventListener('click', function () {
+        anomalyBoost = 1.0;
+        anomalySector = Math.random() * Math.PI * 2;
+        if (window.Tab5Ghost) window.Tab5Ghost.playSpiritSweepBurst();
+      });
+
+      function resizeAll() {
+        [rfCanvas, drainCanvas, tempCanvas].forEach(function (c) {
+          const rect = c.parentElement.getBoundingClientRect();
+          if (rect.width > 20 && rect.height > 20) {
+            c.width = Math.round(rect.width);
+            c.height = Math.round(rect.height);
+          }
+        });
+      }
+      window.addEventListener('resize', resizeAll);
+      resizeAll();
+
+      function drawRfRadar(t) {
+        const w = rfCanvas.width;
+        const h = rfCanvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const maxR = Math.min(cx, cy) - 18;
+        const isRed = window.Tab5Ghost && window.Tab5Ghost.isRedTheme();
+        const mainCol = isRed ? '#ff384c' : '#18ff6d';
+
+        rfCtx.clearRect(0, 0, w, h);
+
+        // Concentric dB grids
+        [0.33, 0.62, 0.92].forEach(function (f) {
+          rfCtx.strokeStyle = isRed ? 'rgba(255, 82, 102, 0.16)' : 'rgba(68, 228, 134, 0.16)';
+          rfCtx.lineWidth = 1;
+          rfCtx.beginPath();
+          rfCtx.arc(cx, cy, maxR * f, 0, Math.PI * 2);
+          rfCtx.stroke();
+        });
+
+        // Locked room baseline dashed ring
+        rfCtx.strokeStyle = 'rgba(255, 184, 0, 0.55)';
+        rfCtx.lineWidth = 1.8;
+        rfCtx.setLineDash([6, 5]);
+        rfCtx.beginPath();
+        beacons.forEach(function (b, idx) {
+          const bx = cx + Math.cos(b.a) * maxR * b.r;
+          const by = cy + Math.sin(b.a) * maxR * b.r;
+          if (idx === 0) rfCtx.moveTo(bx, by);
+          else rfCtx.lineTo(bx, by);
+        });
+        rfCtx.closePath();
+        rfCtx.stroke();
+        rfCtx.setLineDash([]);
+
+        // Live distorted RF multipath envelope
+        rfCtx.fillStyle = anomalyBoost > 0.25 ? 'rgba(255, 56, 76, 0.18)' : 'rgba(24, 255, 109, 0.12)';
+        rfCtx.strokeStyle = anomalyBoost > 0.25 ? '#ff384c' : mainCol;
+        rfCtx.lineWidth = 2.4;
+        rfCtx.beginPath();
+        beacons.forEach(function (b, idx) {
+          const angDist = Math.abs(Math.atan2(Math.sin(b.a - anomalySector), Math.cos(b.a - anomalySector)));
+          const shadowDip = angDist < 1.1 ? anomalyBoost * (1 - angDist / 1.1) * 0.34 : 0;
+          const liveR = b.r - shadowDip + Math.sin(t * 2.5 + idx) * 0.02 + (mmcx ? 0.05 : 0);
+          const lx = cx + Math.cos(b.a) * maxR * liveR;
+          const ly = cy + Math.sin(b.a) * maxR * liveR;
+          if (idx === 0) rfCtx.moveTo(lx, ly);
+          else rfCtx.lineTo(lx, ly);
+        });
+        rfCtx.closePath();
+        rfCtx.fill();
+        rfCtx.stroke();
+
+        // Sweep line
+        rfCtx.strokeStyle = mainCol;
+        rfCtx.lineWidth = 2.2;
+        rfCtx.beginPath();
+        rfCtx.moveTo(cx, cy);
+        rfCtx.lineTo(cx + Math.cos(sweepAngle) * maxR, cy + Math.sin(sweepAngle) * maxR);
+        rfCtx.stroke();
+
+        // Beacon nodes
+        beacons.forEach(function (b) {
+          const bx = cx + Math.cos(b.a) * maxR * b.r;
+          const by = cy + Math.sin(b.a) * maxR * b.r;
+          rfCtx.fillStyle = '#00e5ff';
+          rfCtx.beginPath();
+          rfCtx.arc(bx, by, 4.5, 0, Math.PI * 2);
+          rfCtx.fill();
+        });
+      }
+
+      function drawWiperTrend(canvas, ctx2d, arr, minV, maxV, strokeCol, baseVal) {
+        const w = canvas.width;
+        const h = canvas.height;
+        ctx2d.clearRect(0, 0, w, h);
+
+        // Baseline horizontal reference
+        const baseY = h - ((baseVal - minV) / (maxV - minV)) * (h - 24) - 12;
+        ctx2d.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+        ctx2d.setLineDash([5, 5]);
+        ctx2d.beginPath();
+        ctx2d.moveTo(0, baseY);
+        ctx2d.lineTo(w, baseY);
+        ctx2d.stroke();
+        ctx2d.setLineDash([]);
+
+        ctx2d.strokeStyle = strokeCol;
+        ctx2d.lineWidth = 2.4;
+        ctx2d.beginPath();
+        for (let i = 0; i < N; i++) {
+          const distAhead = (i - wiper + N) % N;
+          if (distAhead > 0 && distAhead < 6) continue;
+          const x = (i / (N - 1)) * w;
+          const norm = Math.max(0, Math.min(1, (arr[i] - minV) / (maxV - minV)));
+          const y = h - norm * (h - 24) - 12;
+          if (i === 0 || distAhead === 6) ctx2d.moveTo(x, y);
+          else ctx2d.lineTo(x, y);
+        }
+        ctx2d.stroke();
+
+        // Wiper vertical bar
+        const wx = (wiper / (N - 1)) * w;
+        ctx2d.strokeStyle = '#ffb800';
+        ctx2d.lineWidth = 2.2;
+        ctx2d.beginPath();
+        ctx2d.moveTo(wx, 0);
+        ctx2d.lineTo(wx, h);
+        ctx2d.stroke();
+      }
+
+      function tick(now) {
+        const t = now / 1000;
+        anomalyBoost *= 0.985;
+        sweepAngle = (sweepAngle + 0.045) % (Math.PI * 2);
+
+        const rfDb = (1.1 + anomalyBoost * 13.8 + Math.abs(Math.sin(t * 2)) * 0.5).toFixed(1);
+        rfDeltaText.textContent = anomalyBoost > 0.25
+          ? 'RF SHADOW SPIKE: ' + rfDb + ' dB!'
+          : 'Delta: ' + rfDb + ' dB · Baseline Locked';
+
+        const mw = Math.round(2435 + Math.sin(t * 2.2) * 35 + anomalyBoost * 940);
+        const volt = (8.06 - anomalyBoost * 0.24).toFixed(2);
+        const tempF = (68.6 + Math.cos(t * 1.4) * 0.15 - anomalyBoost * 6.4);
+        const tempC = ((tempF - 32) * 5 / 9).toFixed(1);
+        const dropF = (tempF - 68.6).toFixed(1);
+
+        drainReadout.textContent = mw.toLocaleString() + ' mW · ' + volt + ' V ' + (anomalyBoost > 0.25 ? '(DRAIN SURGE!)' : '(Steady)');
+        tempReadout.textContent = tempF.toFixed(1) + '°F (' + tempC + '°C) · Delta ' + dropF + '°F';
+
+        if (!window.Tab5Ghost || !window.Tab5Ghost.prefersReducedMotion()) {
+          drainHist[wiper] = mw;
+          tempHist[wiper] = tempF;
+          wiper = (wiper + 1) % N;
+        }
+
+        drawRfRadar(t);
+        drawWiperTrend(drainCanvas, dCtx, drainHist, 2100, 3550, '#ffb800', 2440);
+        drawWiperTrend(tempCanvas, tCtx, tempHist, 60.5, 71.0, '#00e5ff', 68.6);
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

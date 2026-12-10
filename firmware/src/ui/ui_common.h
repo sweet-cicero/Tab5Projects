@@ -1,7 +1,7 @@
 /**
  * @file ui_common.h
- * @brief Shared 1280x720 Bare-Metal "Tab5 Explorer Lab" Native RGB565 Theme,
- *        78px Giant Navigation Constants, Forgiving Touch Helpers & 6-Screen Contracts.
+ * @brief Bare-Metal 60 FPS "Donnie's PKE Meter & EVP Evidence Tablet" Theme,
+ *        Phosphor-Green / Night-Red Switcher, 78px Giant Navigation & Ghost HAL Contracts.
  */
 
 #pragma once
@@ -14,41 +14,55 @@
 #include <stdio.h>
 #include <string.h>
 
-/* Pre-packed Native Little-Endian RGB565 Theme Constants (zero runtime conversion!) */
-static constexpr uint16_t UI_BG_INK        = BM_RGB565(0x07, 0x11, 0x1F);
-static constexpr uint16_t UI_BG_TOPBAR     = BM_RGB565(0x09, 0x16, 0x28);
-static constexpr uint16_t UI_BG_PANEL      = BM_RGB565(0x0D, 0x1C, 0x31);
-static constexpr uint16_t UI_BG_ELEVATED   = BM_RGB565(0x16, 0x2D, 0x4C);
-static constexpr uint16_t UI_BG_INSET      = BM_RGB565(0x05, 0x0D, 0x19);
-static constexpr uint16_t UI_BG_TRACK      = BM_RGB565(0x15, 0x28, 0x42);
+/* ==========================================================================
+ * TACTICAL NIGHT-VISION DYNAMIC PALETTE (Phosphor-Green vs Red Night-Watch)
+ * ========================================================================== */
 
-static constexpr uint16_t UI_LINE          = BM_RGB565(0x22, 0x3C, 0x5E);
-static constexpr uint16_t UI_LINE_STRONG   = BM_RGB565(0x00, 0xA8, 0xC6);
+struct UiGhostPalette {
+    uint16_t bg_ink;
+    uint16_t bg_topbar;
+    uint16_t bg_panel;
+    uint16_t bg_elevated;
+    uint16_t bg_inset;
+    uint16_t bg_track;
+    uint16_t line;
+    uint16_t text_primary;
+    uint16_t text_muted;
+    uint16_t text_dark;
+    uint16_t primary;    /* Electric Phosphor Green or Night-Watch Red */
+    uint16_t secondary;  /* Ectoplasm Mint-Cyan or Infrared Orange */
+    uint16_t amber;      /* Hazard Gold / Amber */
+    uint16_t alert;      /* K-II Spike Crimson Red */
+    uint16_t home_btn;   /* Unmistakable High-Contrast HOME Pill */
+};
 
-static constexpr uint16_t UI_TEXT_PRIMARY  = BM_RGB565(0xF3, 0xF8, 0xFF);
-static constexpr uint16_t UI_TEXT_MUTED    = BM_RGB565(0x99, 0xB4, 0xD6);
-static constexpr uint16_t UI_TEXT_DARK     = BM_RGB565(0x04, 0x13, 0x20);
+extern UiGhostPalette g_pal;
+
+/* Fixed K-II 5-LED Bar Colors (1=Safe Green, 2=Lime, 3=Yellow, 4=Orange, 5=Red Spike!) */
+static constexpr uint16_t KII_LED_1_GREEN  = BM_RGB565(0x14, 0xF5, 0x58);
+static constexpr uint16_t KII_LED_2_LIME   = BM_RGB565(0xA6, 0xFF, 0x28);
+static constexpr uint16_t KII_LED_3_YELLOW = BM_RGB565(0xFF, 0xE2, 0x18);
+static constexpr uint16_t KII_LED_4_ORANGE = BM_RGB565(0xFF, 0x7A, 0x12);
+static constexpr uint16_t KII_LED_5_RED    = BM_RGB565(0xFF, 0x1E, 0x38);
 static constexpr uint16_t UI_WHITE         = 0xFFFFu;
 
-static constexpr uint16_t UI_ACCENT_CYAN   = BM_RGB565(0x00, 0xE5, 0xFF);
-static constexpr uint16_t UI_ACCENT_MINT   = BM_RGB565(0x18, 0xF2, 0x95);
-static constexpr uint16_t UI_ACCENT_AMBER  = BM_RGB565(0xFF, 0xB3, 0x00);
-static constexpr uint16_t UI_ACCENT_CORAL  = BM_RGB565(0xFF, 0x54, 0x70);
-static constexpr uint16_t UI_ACCENT_SKY    = BM_RGB565(0x3B, 0x82, 0xF6);
-static constexpr uint16_t UI_ACCENT_LIME   = BM_RGB565(0xA8, 0xFF, 0x35);
-static constexpr uint16_t UI_ACCENT_VIOLET = BM_RGB565(0xA8, 0x55, 0xF7);
+/* Giant 78px Ergonomic Top Navigation Bar & 86px Portrait Bottom Thumb Dock */
+static constexpr int16_t UI_TOPBAR_H        = 78;
+static constexpr int16_t UI_PORTRAIT_DOCK_H = 86;
 
-/* Giant 78px Ergonomic Top Navigation Bar */
-static constexpr int16_t UI_TOPBAR_H = 78;
+static inline bool ui_is_portrait(void) {
+    return (g_fb_h > g_fb_w);
+}
 
+/* 6 Ghost-Hunting Screen Indices (TAB5_SCREEN_CAMERA stays index 3 for HAL CSI gating!) */
 typedef enum {
-    TAB5_SCREEN_HOME     = 0,
-    TAB5_SCREEN_IMU      = 1,
-    TAB5_SCREEN_WIRELESS = 2,
-    TAB5_SCREEN_CAMERA   = 3,
-    TAB5_SCREEN_AUDIO    = 4,
-    TAB5_SCREEN_HARDWARE = 5,
-    TAB5_SCREEN_COUNT    = 6
+    TAB5_SCREEN_HOME   = 0, /* PKE HUB */
+    TAB5_SCREEN_EVP    = 1, /* EVP LAB */
+    TAB5_SCREEN_SEISMO = 2, /* MUSIC BOX */
+    TAB5_SCREEN_CAMERA = 3, /* TRAP CAM (kept at index 3!) */
+    TAB5_SCREEN_RF     = 4, /* RF & DRAIN */
+    TAB5_SCREEN_GROVE  = 5, /* PORT A */
+    TAB5_SCREEN_COUNT  = 6
 } Tab5ScreenId;
 
 struct UiRect {
@@ -79,21 +93,23 @@ static inline int16_t ui_clampi(int16_t v, int16_t lo, int16_t hi) {
     return v;
 }
 
-/* Navigation & Active Screen State (used by hal_camera.cpp too) */
-Tab5ScreenId ui_get_active_screen(void);
-void         ui_navigate(Tab5ScreenId screen, bool play_click = true);
-void         ui_request_full_redraw(void);
-
-/* Forgiving Padded Touch Hit-Testing Helpers (instant response on finger-down!) */
-bool ui_rect_tapped(const UiRect& r, const tab5_touch_state_t* touch, int16_t pad = 6);
-bool ui_rect_held(const UiRect& r, const tab5_touch_state_t* touch, int16_t* out_x = nullptr, int16_t* out_y = nullptr, int16_t pad = 4);
-
-/* Mark UiRect dirty helper */
 static inline void ui_mark_rect_dirty(const UiRect& r) {
     tab5_fb_mark_dirty(r.x, r.y, r.w, r.h);
 }
 
-/* Fast Bare-Metal Widget Helpers */
+/* Global Navigation & Night-Red / Phosphor-Green Theme Controls */
+Tab5ScreenId ui_get_active_screen(void);
+void         ui_navigate(Tab5ScreenId screen, bool play_click = true);
+void         ui_request_full_redraw(void);
+bool         ui_is_night_red(void);
+void         ui_set_night_red(bool night_red);
+void         ui_toggle_night_red(void);
+
+/* Forgiving Padded Touch Hit-Testing Helpers */
+bool ui_rect_tapped(const UiRect& r, const tab5_touch_state_t* touch, int16_t pad = 6);
+bool ui_rect_held(const UiRect& r, const tab5_touch_state_t* touch, int16_t* out_x = nullptr, int16_t* out_y = nullptr, int16_t pad = 4);
+
+/* Shared Tactical Ghost-Rig Widget Primitives */
 void ui_draw_screen_bg(void);
 void ui_draw_panel(const UiRect& r, uint16_t top_accent = 0, bool highlighted = false, int16_t radius = 14);
 void ui_draw_inset(const UiRect& r, int16_t radius = 10);
@@ -111,26 +127,26 @@ void ui_draw_pill(const UiRect& r,
                   BmFontId font = BM_FONT_18,
                   int16_t radius = 11);
 void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h,
-                       float norm_0_1, uint16_t fill_col, uint16_t track_col = UI_BG_TRACK);
+                       float norm_0_1, uint16_t fill_col, uint16_t track_col = 0);
 void ui_draw_bipolar_bar(int16_t x, int16_t y, int16_t w, int16_t h,
                          float norm_neg1_to_1, uint16_t pos_col, uint16_t neg_col);
 void ui_draw_lab_header(const char* title, const char* subtitle, uint16_t accent_col);
 
-/* 6 Pure Hardware Capability Screens (Dirty-Rect 60 FPS Architecture) */
-void ui_home_init(void);
+/* 6 Ghost-Hunting Field Rig Screens */
+void ui_home_init(void);     /* 1. PKE HUB */
 void ui_home_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
 
-void ui_imu_init(void);
-void ui_imu_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
+void ui_evp_init(void);      /* 2. EVP LAB */
+void ui_evp_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
 
-void ui_wireless_init(void);
-void ui_wireless_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
+void ui_seismo_init(void);   /* 3. MUSIC BOX */
+void ui_seismo_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
 
-void ui_camera_init(void);
+void ui_camera_init(void);   /* 4. TRAP CAM */
 void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
 
-void ui_audio_init(void);
-void ui_audio_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
+void ui_rf_init(void);       /* 5. RF & DRAIN */
+void ui_rf_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
 
-void ui_hardware_init(void);
-void ui_hardware_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
+void ui_grove_init(void);    /* 6. PORT A */
+void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);

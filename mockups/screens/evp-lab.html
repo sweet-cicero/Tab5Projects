@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>EVP Lab · Donnie's Ghost-Hunting Field Rig</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2318ff6d'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='14' font-weight='bold' text-anchor='middle' fill='%23041208'%3EPKE%3C/text%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <style>
+    .evp-workspace {
+      grid-template-rows: auto minmax(0, 1fr);
+      gap: 10px;
+    }
+
+    .evp-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 14px;
+      min-height: 0;
+    }
+
+    .waterfall-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      border-radius: var(--radius-md);
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .waterfall-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .compass-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 10px;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+
+    .compass-labels {
+      display: flex;
+      justify-content: space-between;
+      font-size: var(--text-sm);
+      font-weight: 700;
+      color: var(--text-muted);
+    }
+
+    .compass-track {
+      position: relative;
+      height: 18px;
+      border-radius: 999px;
+      background: var(--bg-scope);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .compass-center {
+      position: absolute;
+      left: 50%;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: var(--line-strong);
+    }
+
+    .compass-puck {
+      position: absolute;
+      top: 2px;
+      bottom: 2px;
+      width: 44px;
+      margin-left: -22px;
+      left: 50%;
+      border-radius: 999px;
+      background: var(--accent-amber);
+      box-shadow: 0 0 12px rgba(255, 184, 0, 0.6);
+      transition: left 110ms linear;
+    }
+
+    .evp-controls {
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .evp-btn-stack {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    .evp-btn-rec {
+      grid-column: 1 / -1;
+      min-height: 56px;
+      font-size: var(--text-heading);
+    }
+
+    .evp-btn-play {
+      min-height: 52px;
+    }
+
+    .wav-log {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: var(--text-sm);
+    }
+
+    .wav-row {
+      display: flex;
+      justify-content: space-between;
+      padding: 6px 9px;
+      border-radius: 8px;
+      background: var(--bg-tint);
+      font-variant-numeric: tabular-nums;
+    }
+
+    @media (max-width: 959px), (orientation: portrait) {
+      .evp-grid {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(0, 1.25fr) auto;
+        gap: 10px;
+      }
+      .waterfall-stage {
+        min-height: 200px;
+      }
+      .evp-controls {
+        gap: 8px;
+      }
+      .evp-btn-rec,
+      .evp-btn-play {
+        min-height: 48px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="tab5-shell">
+    <header class="topbar">
+      <a href="home.html" class="home-back-btn" aria-label="Return to PKE Hub">
+        <svg class="home-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 10.5L12 3l9 7.5"/>
+          <path d="M5.5 9.5V20h13V9.5"/>
+          <path d="M10 20v-5.5h4V20"/>
+        </svg>
+        <span>Home</span>
+      </a>
+
+      <nav class="top-nav" aria-label="Ghost-hunting field tools">
+        <a href="evp-lab.html" class="nav-link">EVP Lab</a>
+        <a href="seismo-box.html" class="nav-link">Music Box</a>
+        <a href="trap-camera.html" class="nav-link">Trap Cam</a>
+        <a href="rf-drain.html" class="nav-link">RF &amp; Drain</a>
+        <a href="grove-upgrades.html" class="nav-link">Port A</a>
+      </nav>
+
+      <div class="status-cluster status-telemetry">
+        <button type="button" class="theme-toggle-btn" data-theme-toggle aria-pressed="false">
+          Mode: Phosphor Green
+        </button>
+        <span class="status-item"><strong data-rtc-clock>12:00:00</strong></span>
+        <span class="status-item"><strong>94% ⚡</strong></span>
+      </div>
+    </header>
+
+    <main class="workspace evp-workspace">
+      <div class="lab-header">
+        <div class="lab-title-group">
+          <h1>EVP Voice Waterfall &amp; Reverse Playback Lab</h1>
+          <p class="lab-subtitle">60 FPS dual-microphone frequency spectrogram, stereo whisper compass, and 0.5x / Reverse tape analyzer</p>
+        </div>
+
+        <button type="button" class="chip-switch" id="hpMonitorBtn" aria-pressed="true" style="min-height:44px;">
+          3.5mm Live Boost Monitor: ON
+        </button>
+      </div>
+
+      <div class="evp-grid">
+        <!-- Left: 60 FPS Scrolling Waterfall Spectrogram + Dual-Mic Sound Origin Compass -->
+        <section class="panel">
+          <div class="panel-head">
+            <h2>60 FPS Scrolling Frequency Waterfall (100 Hz to 6 kHz)</h2>
+            <button type="button" class="chip-switch" id="whisperSimBtn">Inject Eerie Whisper</button>
+          </div>
+          <div class="waterfall-stage">
+            <canvas id="waterfallCanvas" width="840" height="360" aria-label="Scrolling EVP frequency waterfall spectrogram"></canvas>
+          </div>
+
+          <div class="compass-bar">
+            <div class="compass-labels">
+              <span>&lt;&lt;&lt; LEFT MIC ORIGIN</span>
+              <span id="originReadout" style="color:var(--accent-amber);">SOUND ORIGIN: CENTER HALLWAY</span>
+              <span>RIGHT MIC ORIGIN &gt;&gt;&gt;</span>
+            </div>
+            <div class="compass-track">
+              <div class="compass-center"></div>
+              <div class="compass-puck" id="compassPuck"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Giant REC EVP (5s), PLAY 1x, HALF-SPEED 0.5x, REVERSE EVP -->
+        <section class="panel evp-controls">
+          <div>
+            <div class="panel-head">
+              <h2>EVP Tape Deck</h2>
+              <span class="panel-note num" id="evpModeNote">Ready · 16 kHz PCM</span>
+            </div>
+
+            <div class="evp-btn-stack">
+              <button type="button" class="btn-primary alert evp-btn-rec" id="recEvpBtn">
+                REC EVP (5s)
+              </button>
+              <button type="button" class="btn-primary evp-btn-play" id="play1xBtn">
+                PLAY 1x
+              </button>
+              <button type="button" class="btn-primary amber evp-btn-play" id="playHalfBtn">
+                HALF-SPEED 0.5x
+              </button>
+              <button type="button" class="btn-primary cold evp-btn-play" id="playRevBtn" style="grid-column: 1 / -1;">
+                REVERSE EVP
+              </button>
+            </div>
+
+            <div style="margin-top:12px;">
+              <div style="display:flex;justify-content:space-between;font-size:var(--text-sm);color:var(--text-muted);margin-bottom:4px;">
+                <span id="progressLabel">Clip buffer ready (2.4s whisper sample)</span>
+                <strong class="num" id="progressPct">100%</strong>
+              </div>
+              <div class="gauge-track" style="height:10px;">
+                <div class="gauge-fill" id="evpProgressFill" style="width:100%;"></div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="panel-head" style="margin-bottom:6px;">
+              <h3>Timestamped MicroSD EVP Clips</h3>
+              <span class="panel-note num" id="wavCountNote">3 WAV files</span>
+            </div>
+            <div class="wav-log" id="wavLog">
+              <div class="wav-row"><span>EVP_20261210_130412.WAV</span><span style="color:var(--accent-amber);">+14 dB whisper</span></div>
+              <div class="wav-row"><span>EVP_20261210_125840.WAV</span><span style="color:var(--text-muted);">Left knock</span></div>
+              <div class="wav-row"><span>EVP_20261210_124905.WAV</span><span style="color:var(--text-muted);">Quiet baseline</span></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="../shared/sim.js"></script>
+  <script>
+    (function () {
+      const wfCanvas = document.getElementById('waterfallCanvas');
+      const wfCtx = wfCanvas.getContext('2d');
+
+      const hpMonitorBtn = document.getElementById('hpMonitorBtn');
+      const whisperSimBtn = document.getElementById('whisperSimBtn');
+      const compassPuck = document.getElementById('compassPuck');
+      const originReadout = document.getElementById('originReadout');
+
+      const recEvpBtn = document.getElementById('recEvpBtn');
+      const play1xBtn = document.getElementById('play1xBtn');
+      const playHalfBtn = document.getElementById('playHalfBtn');
+      const playRevBtn = document.getElementById('playRevBtn');
+      const evpModeNote = document.getElementById('evpModeNote');
+      const progressLabel = document.getElementById('progressLabel');
+      const progressPct = document.getElementById('progressPct');
+      const evpProgressFill = document.getElementById('evpProgressFill');
+      const wavLog = document.getElementById('wavLog');
+      const wavCountNote = document.getElementById('wavCountNote');
+
+      let hpOn = true;
+      let whisperEnergy = 0.65; // Start with visible whisper trace on load
+      let lrTarget = 0.0;
+      let lrSmooth = 0.0;
+      let recording = false;
+      let recStartMs = 0;
+      let playAnimTimer = null;
+      let savedClips = 3;
+
+      hpMonitorBtn.addEventListener('click', function () {
+        hpOn = !hpOn;
+        hpMonitorBtn.setAttribute('aria-pressed', hpOn ? 'true' : 'false');
+        hpMonitorBtn.textContent = hpOn ? '3.5mm Live Boost Monitor: ON' : 'Output: 1W Field Speaker';
+        if (window.Tab5Ghost) window.Tab5Ghost.playGeigerClick(3);
+      });
+
+      whisperSimBtn.addEventListener('click', function () {
+        whisperEnergy = 1.25;
+        lrTarget = (Math.random() > 0.5 ? 1 : -1) * (0.45 + Math.random() * 0.45);
+        if (window.Tab5Ghost) window.Tab5Ghost.playSpiritSweepBurst();
+      });
+
+      function startProgressRun(label, durationSec) {
+        if (playAnimTimer) clearInterval(playAnimTimer);
+        const start = performance.now();
+        progressLabel.textContent = label;
+        playAnimTimer = setInterval(function () {
+          const frac = Math.min(1, (performance.now() - start) / (durationSec * 1000));
+          evpProgressFill.style.width = Math.round(frac * 100) + '%';
+          progressPct.textContent = Math.round(frac * 100) + '%';
+          whisperEnergy = Math.max(whisperEnergy, 0.85);
+          if (frac >= 1) {
+            clearInterval(playAnimTimer);
+            playAnimTimer = null;
+            evpModeNote.textContent = 'Ready · Clip Loaded';
+          }
+        }, 50);
+      }
+
+      recEvpBtn.addEventListener('click', function () {
+        if (recording) return;
+        if (window.Tab5Ghost) window.Tab5Ghost.stopEvpClip();
+        recording = true;
+        recStartMs = performance.now();
+        recEvpBtn.textContent = 'RECORDING 5s EVP...';
+        evpModeNote.textContent = 'Capturing 16 kHz Dual-Mic...';
+        whisperEnergy = 1.1;
+        lrTarget = -0.62;
+
+        startProgressRun('Recording 5s 16 kHz PCM into PSRAM...', 2.2);
+        setTimeout(function () {
+          recording = false;
+          recEvpBtn.textContent = 'REC EVP (5s)';
+          const stamp = window.Tab5Ghost ? window.Tab5Ghost.formatFileStamp() : '20261210_131500';
+          const fname = 'EVP_' + stamp + '.WAV';
+          evpModeNote.textContent = 'Saved ' + fname;
+          progressLabel.textContent = 'Saved ' + fname;
+          savedClips += 1;
+          wavCountNote.textContent = savedClips + ' WAV files';
+          if (window.Tab5Ghost) window.Tab5Ghost.incrementEvidenceCount();
+
+          const row = document.createElement('div');
+          row.className = 'wav-row';
+          row.innerHTML = '<span>' + fname + '</span><span style="color:var(--accent-amber);">+16 dB anomaly</span>';
+          wavLog.prepend(row);
+          while (wavLog.children.length > 3) wavLog.removeChild(wavLog.lastChild);
+        }, 2250);
+      });
+
+      function triggerPlayback(mode, label) {
+        if (recording) return;
+        evpModeNote.textContent = label;
+        lrTarget = mode === 'reverse' ? 0.58 : -0.48;
+        const dur = window.Tab5Ghost
+          ? window.Tab5Ghost.playEvpClip(null, mode, function () {
+              evpModeNote.textContent = 'Ready · Clip Loaded';
+            })
+          : 2.4;
+        startProgressRun(label, dur || 2.4);
+      }
+
+      play1xBtn.addEventListener('click', function () {
+        triggerPlayback('normal', 'Playing 1x Normal Speed...');
+      });
+
+      playHalfBtn.addEventListener('click', function () {
+        triggerPlayback('half', 'Playing 0.5x Eerie Half-Speed...');
+      });
+
+      playRevBtn.addEventListener('click', function () {
+        triggerPlayback('reverse', 'Playing Sample-Reversed EVP...');
+      });
+
+      // Pre-seed waterfall canvas with rich scrolling history so it looks alive on frame 1
+      function colorForIntensity(val, isRed) {
+        if (isRed) {
+          if (val > 0.78) return [255, 220, 110];
+          if (val > 0.48) return [255, 68, 88];
+          if (val > 0.22) return [120, 16, 30];
+          return [18, 4, 7];
+        }
+        if (val > 0.80) return [255, 232, 90];
+        if (val > 0.52) return [24, 255, 109];
+        if (val > 0.24) return [10, 98, 44];
+        return [4, 16, 9];
+      }
+
+      function drawWaterfallRow(t, energy) {
+        const w = wfCanvas.width;
+        const h = wfCanvas.height;
+        // Shift existing spectrogram down by 2px
+        wfCtx.drawImage(wfCanvas, 0, 0, w, h - 2, 0, 2, w, h - 2);
+
+        const isRed = window.Tab5Ghost && window.Tab5Ghost.isRedTheme();
+        const cols = 120;
+        const cellW = w / cols;
+
+        // Formant bands drifting across voice frequencies (300Hz..2800Hz)
+        const f1 = 22 + Math.sin(t * 2.4) * 7;
+        const f2 = 48 + Math.cos(t * 1.9) * 11;
+        const f3 = 76 + Math.sin(t * 3.1) * 9;
+
+        for (let c = 0; c < cols; c++) {
+          const noise = Math.random() * 0.24;
+          const p1 = Math.exp(-Math.pow((c - f1) / 5.5, 2)) * energy * 0.9;
+          const p2 = Math.exp(-Math.pow((c - f2) / 7.0, 2)) * energy * 0.78;
+          const p3 = Math.exp(-Math.pow((c - f3) / 4.5, 2)) * energy * 0.55;
+          const val = Math.min(1, noise + p1 + p2 + p3);
+          const rgb = colorForIntensity(val, isRed);
+          wfCtx.fillStyle = 'rgb(' + rgb[0] + ',' + rgb[1] + ',' + rgb[2] + ')';
+          wfCtx.fillRect(Math.floor(c * cellW), 0, Math.ceil(cellW), 2);
+        }
+      }
+
+      function seedInitialWaterfall() {
+        const totalRows = Math.max(180, Math.ceil(wfCanvas.height / 2));
+        for (let r = 0; r < totalRows; r++) {
+          const band = r % 120;
+          const e = (band > 25 && band < 68) || (band > 86 && band < 110) ? 0.85 : 0.12;
+          drawWaterfallRow(r * 0.06, e);
+        }
+      }
+
+      function resizeCanvas() {
+        const rect = wfCanvas.parentElement.getBoundingClientRect();
+        if (rect.width > 20 && rect.height > 20) {
+          wfCanvas.width = Math.round(rect.width);
+          wfCanvas.height = Math.round(rect.height);
+          seedInitialWaterfall();
+        }
+      }
+      window.addEventListener('resize', resizeCanvas);
+      window.addEventListener('tab5-theme-changed', seedInitialWaterfall);
+      resizeCanvas();
+
+      function tick(now) {
+        const t = now / 1000;
+        whisperEnergy *= 0.985;
+        lrTarget *= 0.992;
+        const liveDrift = Math.sin(t * 0.9) * 0.14;
+        lrSmooth = lrSmooth * 0.9 + (lrTarget + liveDrift) * 0.1;
+
+        const pct = Math.max(8, Math.min(92, 50 + lrSmooth * 42));
+        compassPuck.style.left = pct.toFixed(1) + '%';
+
+        if (lrSmooth < -0.22) {
+          originReadout.textContent = 'WHISPER ORIGIN: <<< LEFT (' + Math.round(Math.abs(lrSmooth) * 100) + '%)';
+        } else if (lrSmooth > 0.22) {
+          originReadout.textContent = 'WHISPER ORIGIN: RIGHT (' + Math.round(lrSmooth * 100) + '%) >>>';
+        } else {
+          originReadout.textContent = 'SOUND ORIGIN: CENTER HALLWAY';
+        }
+
+        if (!window.Tab5Ghost || !window.Tab5Ghost.prefersReducedMotion()) {
+          drawWaterfallRow(t, whisperEnergy);
+        }
+        requestAnimationFrame(tick);
+      }
+
+      requestAnimationFrame(tick);
+    })();
+  </script>
+</body>
+</html>

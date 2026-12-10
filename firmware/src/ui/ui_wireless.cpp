@@ -1,37 +1,87 @@
 /**
  * @file ui_wireless.cpp
- * @brief Screen 3 (`ui_wireless`): Bare-Metal 60 FPS Wi-Fi & Bluetooth Signal Radar
+ * @brief Screen 5 (`RF & DRAIN` / `TAB5_SCREEN_RF`): Bare-Metal 60 FPS Auto-Rotating
+ *        2.4 GHz RF Shadow Radar & "Paranormal Battery Drain" / Cold-Spot Temp Wiper Monitors
  *
- * Retained Wi-Fi/BLE lists & 2.4 GHz spectrum (0.00 ms on 99% of frames!) paired with
- * a 60 Hz integer fixed-point phosphor radar sweep (<0.55 ms/frame!).
+ * Features:
+ *  - Incremental dirty-rect polar RF radar erasing only the previous sweep ray (<0.25 ms/frame!)
+ *  - `LOCK RF BASELINE` + `INT 3D / EXT MMCX` antenna toggle + multipath RF shadow dB alarm
+ *  - Dual 60 FPS 1-column circular wiper graphs for INA226 Battery Drain (mW/V) & Die Temp (F/C)
+ *    in both `1280x720` Landscape and `720x1280` Handheld Portrait!
  */
 
 #include "ui_common.h"
 
-static int      s_sweep_deg         = 0;
-static int      s_view_tab          = 0; /* 0 = Both, 1 = Wi-Fi, 2 = BLE */
-static bool     s_lock_is_ble       = false;
-static int      s_locked_idx        = 0;
-static uint32_t s_rendered_scan_gen = 0xFFFFFFFFu;
-static bool     s_rendered_scanning = false;
-static bool     s_rendered_ext_ant  = false;
-static bool     s_lists_dirty       = true;
+static int     s_sweep_deg         = 0;
+static int     s_prev_sweep_deg    = -1;
+static int16_t s_pwr_wiper_x       = 0;
+static int16_t s_prev_pwr_y        = 0;
+static bool    s_pwr_primed        = false;
 
-/* Chunky 52px-tall Header Controls */
-static const UiRect kTabBtns[3] = {
-    { 564, 84, 116, 52 },
-    { 688, 84, 118, 52 },
-    { 814, 84, 114, 52 }
+static int16_t s_tmp_wiper_x       = 0;
+static int16_t s_prev_tmp_y        = 0;
+static bool    s_tmp_primed        = false;
+
+/* Cached telemetry dirty flags */
+static bool     s_drawn_locked     = false;
+static int      s_drawn_rf_db10    = -999;
+static bool     s_drawn_ext_ant    = false;
+static bool     s_drawn_scanning   = false;
+static uint32_t s_drawn_scan_gen   = 0xFFFFFFFFu;
+static int      s_drawn_mw_int     = -999;
+static int      s_drawn_temp_f10   = -999;
+
+struct RfLayout {
+    UiRect  lock_btn;
+    UiRect  ant_btn;
+    UiRect  rescan_btn;
+    UiRect  radar_panel;
+    UiRect  radar_well;
+    int16_t radar_max_r;
+    UiRect  rf_alert_box;
+    UiRect  pwr_panel; /* in Landscape, right_panel holds both pwr + tmp */
+    UiRect  tmp_panel; /* separate card in Portrait */
+    UiRect  pwr_hdr_box;
+    UiRect  pwr_well;
+    UiRect  tmp_hdr_box;
+    UiRect  tmp_well;
 };
-static const UiRect kAntBtn    = { 936,  84, 164, 52 };
-static const UiRect kScanBtn   = { 1108, 84, 154, 52 };
 
-static const UiRect kLeftPanel = { 18,  144, 424, 564 };
-static const UiRect kScopeWell = { 32,  190, 396, 356 };
-static const UiRect kLockBox   = { 32,  558, 396, 136 };
-
-static const UiRect kRightTop  = { 456, 144, 806, 408 };
-static const UiRect kSpecPanel = { 456, 564, 806, 144 };
+static RfLayout get_rf_layout(bool port) {
+    if (!port) {
+        return RfLayout{
+            { 674,  84,  256, 52  },
+            { 938,  84,  170, 52  },
+            { 1116, 84,  146, 52  },
+            { 18,   144, 444, 564 },
+            { 34,   192, 412, 344 },
+            152,
+            { 34,   548, 412, 144 },
+            { 476,  144, 786, 564 },
+            { 0,    0,   0,   0   },
+            { 494,  156, 750, 34  },
+            { 494,  194, 750, 214 },
+            { 494,  428, 750, 34  },
+            { 494,  466, 750, 224 }
+        };
+    }
+    /* Portrait 720x1280: Top Polar RF Radar + Controls -> Full-Width Drain Wiper -> Full-Width Cold Wiper */
+    return RfLayout{
+        { 384, 190, 304, 56  },
+        { 384, 256, 148, 52  },
+        { 540, 256, 148, 52  },
+        { 16,  144, 688, 404 },
+        { 32,  190, 336, 342 },
+        146,
+        { 384, 320, 304, 212 },
+        { 16,  558, 688, 304 },
+        { 16,  872, 688, 310 },
+        { 32,  570, 656, 34  },
+        { 32,  608, 656, 238 },
+        { 32,  884, 656, 34  },
+        { 32,  922, 656, 244 }
+    };
+}
 
 static int hash_angle_deg(const char* str, uint32_t salt) {
     uint32_t h = 2166136261u ^ salt;
@@ -44,356 +94,355 @@ static int hash_angle_deg(const char* str, uint32_t salt) {
     return (int)(h % 360u);
 }
 
-static int rssi_to_bars(int8_t rssi) {
-    if (rssi >= -55) return 4;
-    if (rssi >= -67) return 3;
-    if (rssi >= -78) return 2;
-    return 1;
+void ui_rf_init(void) {
+    s_sweep_deg      = 0;
+    s_prev_sweep_deg = -1;
+    s_pwr_wiper_x    = 0;
+    s_pwr_primed     = false;
+    s_tmp_wiper_x    = 0;
+    s_tmp_primed     = false;
+    s_drawn_rf_db10  = -999;
+    s_drawn_mw_int   = -999;
+    s_drawn_temp_f10 = -999;
+    s_drawn_scan_gen = 0xFFFFFFFFu;
 }
 
-static void draw_signal_bars(int16_t x, int16_t y, int8_t rssi, uint16_t on_col) {
-    int bars = rssi_to_bars(rssi);
-    for (int b = 0; b < 4; ++b) {
-        int16_t bh = (int16_t)(5 + b * 4);
-        bm_fill_rect(x + b * 5, y + 17 - bh, 3, bh, (b < bars) ? on_col : UI_BG_TRACK);
-    }
-}
+static void draw_radar_static_well(const RfLayout& L, const tab5_wireless_state_t* wl) {
+    ui_draw_inset(L.radar_well, 10);
+    int16_t rcx   = L.radar_well.x + L.radar_well.w / 2;
+    int16_t rcy   = L.radar_well.y + L.radar_well.h / 2;
+    int16_t max_r = L.radar_max_r;
 
-void ui_wireless_init(void) {
-    s_sweep_deg         = 0;
-    s_view_tab          = 0;
-    s_lock_is_ble       = false;
-    s_locked_idx        = 0;
-    s_rendered_scan_gen = 0xFFFFFFFFu;
-    s_lists_dirty       = true;
-}
-
-static void draw_header_controls(bool scanning, bool ext_ant) {
-    static const char* kTabNames[3] = { "Both", "Wi-Fi", "BLE" };
-    for (int t = 0; t < 3; ++t) {
-        ui_draw_pill(kTabBtns[t], kTabNames[t], UI_ACCENT_MINT, s_view_tab == t, BM_FONT_18, 12);
-    }
-    ui_draw_pill(kAntBtn, ext_ant ? "Ext Antenna" : "Int Antenna", UI_ACCENT_CYAN, ext_ant, BM_FONT_18, 12);
-    ui_draw_button(kScanBtn, scanning ? "SCANNING" : "SCAN NOW",
-                   UI_ACCENT_MINT, UI_TEXT_DARK, scanning, BM_FONT_18, 12);
-}
-
-static void draw_radar_scope(const tab5_wireless_state_t* wl, uint8_t wifi_n, uint8_t ble_n) {
-    bm_fill_round_rect(kScopeWell.x + 1, kScopeWell.y + 1, kScopeWell.w - 2, kScopeWell.h - 2, 10, UI_BG_INSET);
-
-    int16_t rcx = kScopeWell.x + kScopeWell.w / 2;
-    int16_t rcy = kScopeWell.y + kScopeWell.h / 2;
-    const int16_t max_r = 156;
-
-    /* Range rings & crosshairs */
+    uint16_t ring_col = bm_blend565(g_pal.primary, g_pal.bg_inset, 65);
     for (int ring = 1; ring <= 4; ++ring) {
-        int16_t rr = (max_r * ring) / 4;
-        bm_draw_circle(rcx, rcy, rr, bm_blend565(UI_ACCENT_MINT, UI_BG_INSET, (ring == 4) ? 115 : 55));
+        bm_draw_circle(rcx, rcy, (max_r * ring) / 4, ring_col);
     }
-    bm_hline(rcx - max_r, rcy, max_r * 2, bm_blend565(UI_ACCENT_MINT, UI_BG_INSET, 50));
-    bm_vline(rcx, rcy - max_r, max_r * 2, bm_blend565(UI_ACCENT_MINT, UI_BG_INSET, 50));
+    bm_hline(rcx - max_r, rcy, max_r * 2, ring_col);
+    bm_vline(rcx, rcy - max_r, max_r * 2, ring_col);
 
-    /* Fast Fixed-Point Phosphor Trailing Radar Rays */
-    for (int ray = 14; ray >= 1; --ray) {
-        int a = s_sweep_deg - ray * 3;
-        uint8_t alpha = (uint8_t)(165 - ray * 10);
-        uint16_t rcol = bm_blend565(UI_ACCENT_MINT, UI_BG_INSET, alpha);
-        int16_t ex = rcx + (int16_t)((bm_cos_q14(a) * max_r) >> 14);
-        int16_t ey = rcy + (int16_t)((bm_sin_q14(a) * max_r) >> 14);
-        bm_draw_line(rcx, rcy, ex, ey, rcol);
-    }
-    int16_t bx_tip = rcx + (int16_t)((bm_cos_q14(s_sweep_deg) * max_r) >> 14);
-    int16_t by_tip = rcy + (int16_t)((bm_sin_q14(s_sweep_deg) * max_r) >> 14);
-    bm_draw_thick_line(rcx, rcy, bx_tip, by_tip, 1, UI_ACCENT_MINT);
-    bm_fill_circle(rcx, rcy, 5, UI_ACCENT_MINT);
-
-    /* Plot Wi-Fi Blips */
-    if (s_view_tab != 2 && wl) {
-        for (uint8_t i = 0; i < wifi_n; ++i) {
+    if (wl) {
+        uint8_t wn = (wl->wifi_count < TAB5_MAX_WIFI_NETWORKS) ? wl->wifi_count : TAB5_MAX_WIFI_NETWORKS;
+        for (uint8_t i = 0; i < wn; ++i) {
             const tab5_wifi_ap_t& ap = wl->wifi_list[i];
             int ang = hash_angle_deg(ap.ssid, (uint32_t)ap.channel * 97u);
-            float nd = ui_clampf(((float)(-ap.rssi) - 32.0f) / 62.0f, 0.15f, 0.92f);
-            int16_t r_px = (int16_t)(nd * (float)max_r);
-            int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * r_px) >> 14);
-            int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * r_px) >> 14);
-            bool locked = (!s_lock_is_ble && s_locked_idx == (int)i);
-            bm_fill_circle(bx, by, locked ? 7 : 5, UI_ACCENT_CYAN);
-            if (locked) {
-                bm_draw_circle(bx, by, 12, UI_WHITE);
-                bm_draw_circle(bx, by, 15, UI_ACCENT_CYAN);
-            }
+            int16_t rp = (int16_t)(ui_clampf(((float)(-ap.rssi) - 32.0f) / 62.0f, 0.16f, 0.92f) * (float)max_r);
+            int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * rp) >> 14);
+            int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * rp) >> 14);
+            bm_fill_circle(bx, by, 5, g_pal.primary);
         }
-    }
-
-    /* Plot BLE Blips */
-    if (s_view_tab != 1 && wl) {
-        for (uint8_t i = 0; i < ble_n; ++i) {
+        uint8_t bn = (wl->ble_count < TAB5_MAX_BLE_DEVICES) ? wl->ble_count : TAB5_MAX_BLE_DEVICES;
+        for (uint8_t i = 0; i < bn; ++i) {
             const tab5_ble_dev_t& bd = wl->ble_list[i];
             int ang = hash_angle_deg(bd.mac, 0xB1E5u);
-            float nd = ui_clampf(((float)(-bd.rssi) - 34.0f) / 62.0f, 0.15f, 0.92f);
-            int16_t r_px = (int16_t)(nd * (float)max_r);
-            int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * r_px) >> 14);
-            int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * r_px) >> 14);
-            bool locked = (s_lock_is_ble && s_locked_idx == (int)i);
-            bm_fill_circle(bx, by, locked ? 7 : 5, UI_ACCENT_AMBER);
-            if (locked) {
-                bm_draw_circle(bx, by, 12, UI_WHITE);
-                bm_draw_circle(bx, by, 15, UI_ACCENT_AMBER);
-            }
+            int16_t rp = (int16_t)(ui_clampf(((float)(-bd.rssi) - 34.0f) / 62.0f, 0.16f, 0.92f) * (float)max_r);
+            int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * rp) >> 14);
+            int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * rp) >> 14);
+            bm_fill_circle(bx, by, 5, g_pal.amber);
         }
     }
-
-    bm_fill_circle(kScopeWell.x + 16, kScopeWell.y + kScopeWell.h - 16, 4, UI_ACCENT_CYAN);
-    bm_draw_string(kScopeWell.x + 25, kScopeWell.y + kScopeWell.h - 16, "Wi-Fi", UI_TEXT_MUTED, UI_BG_INSET, BM_FONT_14, BM_ALIGN_MID_LEFT);
-    bm_fill_circle(kScopeWell.x + 92, kScopeWell.y + kScopeWell.h - 16, 4, UI_ACCENT_AMBER);
-    bm_draw_string(kScopeWell.x + 101, kScopeWell.y + kScopeWell.h - 16, "Bluetooth", UI_TEXT_MUTED, UI_BG_INSET, BM_FONT_14, BM_ALIGN_MID_LEFT);
-
-    ui_mark_rect_dirty(kScopeWell);
+    s_prev_sweep_deg = -1;
+    ui_mark_rect_dirty(L.radar_well);
 }
 
-static void draw_lists_target_and_spectrum(const tab5_wireless_state_t* wl, uint8_t wifi_n, uint8_t ble_n) {
-    /* 1. Target Beacon Hot-or-Cold Box */
-    ui_draw_inset(kLockBox, 10);
-    const char* target_name = "Tap any item to track!";
-    int8_t      target_rssi = -85;
-    char        target_meta[64] = "Waiting for signal...";
+static void step_radar_beam_incremental(const RfLayout& L, const tab5_wireless_state_t* wl) {
+    int16_t rcx    = L.radar_well.x + L.radar_well.w / 2;
+    int16_t rcy    = L.radar_well.y + L.radar_well.h / 2;
+    int16_t ring_r = L.radar_max_r;
+    int16_t beam_r = (int16_t)(ring_r - 4);
+    uint16_t ring_col = bm_blend565(g_pal.primary, g_pal.bg_inset, 65);
 
-    if (wl && !s_lock_is_ble && wifi_n > 0 && s_locked_idx < wifi_n) {
-        const tab5_wifi_ap_t& ap = wl->wifi_list[s_locked_idx];
-        target_name = ap.ssid[0] ? ap.ssid : "(Hidden Wi-Fi)";
-        target_rssi = ap.rssi;
-        snprintf(target_meta, sizeof(target_meta), "Wi-Fi  |  %d dBm  |  Ch %u  |  %s",
-                 (int)ap.rssi, (unsigned)ap.channel, ap.encrypted ? "Locked" : "Open");
-    } else if (wl && s_lock_is_ble && ble_n > 0 && s_locked_idx < ble_n) {
-        const tab5_ble_dev_t& bd = wl->ble_list[s_locked_idx];
-        target_name = bd.name[0] ? bd.name : bd.mac;
-        target_rssi = bd.rssi;
-        snprintf(target_meta, sizeof(target_meta), "Bluetooth  |  %d dBm  |  ~%.1f meters away",
-                 (int)bd.rssi, bd.est_distance_m);
+    /* 1. Erase ONLY previous sweep beam & restore intersected ring pixels */
+    if (s_prev_sweep_deg >= 0) {
+        int16_t ox = rcx + (int16_t)((bm_cos_q14(s_prev_sweep_deg) * beam_r) >> 14);
+        int16_t oy = rcy + (int16_t)((bm_sin_q14(s_prev_sweep_deg) * beam_r) >> 14);
+        bm_draw_thick_line(rcx, rcy, ox, oy, 1, g_pal.bg_inset);
+
+        for (int ring = 1; ring <= 3; ++ring) {
+            int16_t rr = (ring_r * ring) / 4;
+            int16_t rx = rcx + (int16_t)((bm_cos_q14(s_prev_sweep_deg) * rr) >> 14);
+            int16_t ry = rcy + (int16_t)((bm_sin_q14(s_prev_sweep_deg) * rr) >> 14);
+            bm_fill_rect(rx - 1, ry - 1, 2, 2, ring_col);
+        }
+
+        int16_t minx = (rcx < ox ? rcx : ox) - 4;
+        int16_t miny = (rcy < oy ? rcy : oy) - 4;
+        int16_t maxx = (rcx > ox ? rcx : ox) + 4;
+        int16_t maxy = (rcy > oy ? rcy : oy) + 4;
+        tab5_fb_mark_dirty(minx, miny, maxx - minx + 1, maxy - miny + 1);
     }
 
-    float hot_norm = ui_clampf(((float)target_rssi + 92.0f) / 56.0f, 0.06f, 1.0f);
-    const char* hot_tag = (hot_norm > 0.78f) ? "SUPER CLOSE!" :
-                          (hot_norm > 0.55f) ? "HOT!" :
-                          (hot_norm > 0.32f) ? "WARM" : "FAR AWAY";
-    uint16_t hot_col = (hot_norm > 0.78f) ? UI_ACCENT_CORAL :
-                       (hot_norm > 0.55f) ? UI_ACCENT_AMBER :
-                       (hot_norm > 0.32f) ? UI_ACCENT_MINT : UI_ACCENT_SKY;
-
-    bm_draw_string(kLockBox.x + 14, kLockBox.y + 12, "HOT-OR-COLD TRACKER", UI_TEXT_MUTED, UI_BG_INSET, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-    bm_draw_string(kLockBox.x + kLockBox.w - 14, kLockBox.y + 12, hot_tag, hot_col, UI_BG_INSET, BM_FONT_14, BM_ALIGN_TOP_RIGHT);
-
-    char ttrunc[28];
-    snprintf(ttrunc, sizeof(ttrunc), "%.24s", target_name);
-    bm_draw_string(kLockBox.x + 14, kLockBox.y + 38, ttrunc, UI_TEXT_PRIMARY, UI_BG_INSET, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-    bm_draw_string(kLockBox.x + 14, kLockBox.y + 72, target_meta, UI_TEXT_MUTED, UI_BG_INSET, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-    ui_draw_gauge_bar(kLockBox.x + 14, kLockBox.y + 102, kLockBox.w - 28, 18, hot_norm, hot_col);
-    ui_mark_rect_dirty(kLockBox);
-
-    /* 2. Discovered Wi-Fi & Bluetooth Columns (6 tall 56px easy-tap rows!) */
-    bm_fill_rect(kRightTop.x, kRightTop.y, kRightTop.w, kRightTop.h, UI_BG_INK);
-
-    auto draw_wifi_box = [&](const UiRect& box) {
-        ui_draw_panel(box, UI_ACCENT_CYAN);
-        char hdr[44];
-        snprintf(hdr, sizeof(hdr), "Wi-Fi Networks (%u)", (unsigned)wifi_n);
-        bm_draw_string(box.x + 14, box.y + 14, hdr, UI_TEXT_PRIMARY, UI_BG_PANEL, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-        int cnt = (wifi_n < 6) ? (int)wifi_n : 6;
-        if (cnt == 0) {
-            bm_draw_string(box.x + 14, box.y + 62, "Tap SCAN NOW to find Wi-Fi!", UI_TEXT_MUTED, UI_BG_PANEL, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-            return;
-        }
-        for (int i = 0; i < cnt; ++i) {
-            const tab5_wifi_ap_t& ap = wl->wifi_list[i];
-            UiRect row = { (int16_t)(box.x + 10), (int16_t)(box.y + 50 + i * 58), (int16_t)(box.w - 20), 52 };
-            bool sel = (!s_lock_is_ble && s_locked_idx == i);
-            uint16_t rbg = sel ? bm_blend565(UI_ACCENT_CYAN, UI_BG_INSET, 62) : UI_BG_INSET;
-            bm_fill_round_rect(row.x, row.y, row.w, row.h, 9, rbg);
-            if (sel) bm_stroke_round_rect2(row.x, row.y, row.w, row.h, 9, UI_ACCENT_CYAN);
-
-            char ssid_t[24];
-            snprintf(ssid_t, sizeof(ssid_t), "%.20s", ap.ssid[0] ? ap.ssid : "(Hidden)");
-            bm_draw_string(row.x + 12, row.y + 8, ssid_t, UI_TEXT_PRIMARY, rbg, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-            char meta[44];
-            snprintf(meta, sizeof(meta), "Ch %u | %s | %d dBm",
-                     (unsigned)ap.channel, ap.encrypted ? "Locked" : "Open", (int)ap.rssi);
-            bm_draw_string(row.x + 12, row.y + 30, meta, UI_TEXT_MUTED, rbg, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-            draw_signal_bars(row.x + row.w - 30, row.y + 17, ap.rssi, UI_ACCENT_CYAN);
-        }
-    };
-
-    auto draw_ble_box = [&](const UiRect& box) {
-        ui_draw_panel(box, UI_ACCENT_AMBER);
-        char hdr[44];
-        snprintf(hdr, sizeof(hdr), "Bluetooth Gadgets (%u)", (unsigned)ble_n);
-        bm_draw_string(box.x + 14, box.y + 14, hdr, UI_TEXT_PRIMARY, UI_BG_PANEL, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-        int cnt = (ble_n < 6) ? (int)ble_n : 6;
-        if (cnt == 0) {
-            bm_draw_string(box.x + 14, box.y + 62, "Tap SCAN NOW to find gadgets!", UI_TEXT_MUTED, UI_BG_PANEL, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-            return;
-        }
-        for (int i = 0; i < cnt; ++i) {
-            const tab5_ble_dev_t& bd = wl->ble_list[i];
-            UiRect row = { (int16_t)(box.x + 10), (int16_t)(box.y + 50 + i * 58), (int16_t)(box.w - 20), 52 };
-            bool sel = (s_lock_is_ble && s_locked_idx == i);
-            uint16_t rbg = sel ? bm_blend565(UI_ACCENT_AMBER, UI_BG_INSET, 62) : UI_BG_INSET;
-            bm_fill_round_rect(row.x, row.y, row.w, row.h, 9, rbg);
-            if (sel) bm_stroke_round_rect2(row.x, row.y, row.w, row.h, 9, UI_ACCENT_AMBER);
-
-            char name_t[24];
-            snprintf(name_t, sizeof(name_t), "%.20s", bd.name[0] ? bd.name : "Bluetooth Gadget");
-            bm_draw_string(row.x + 12, row.y + 8, name_t, UI_TEXT_PRIMARY, rbg, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-            char meta[44];
-            snprintf(meta, sizeof(meta), "%d dBm  |  ~%.1f m away", (int)bd.rssi, bd.est_distance_m);
-            bm_draw_string(row.x + 12, row.y + 30, meta, UI_ACCENT_AMBER, rbg, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        }
-    };
-
-    if (s_view_tab == 0) {
-        draw_wifi_box(UiRect{ 456, 144, 396, 408 });
-        draw_ble_box(UiRect{ 866, 144, 396, 408 });
-    } else if (s_view_tab == 1) {
-        draw_wifi_box(kRightTop);
-    } else {
-        draw_ble_box(kRightTop);
-    }
-    ui_mark_rect_dirty(kRightTop);
-
-    /* 3. 2.4 GHz Channel 1..14 Spectrum */
-    ui_draw_panel(kSpecPanel, UI_ACCENT_SKY);
-    bm_draw_string(kSpecPanel.x + 16, kSpecPanel.y + 12, "Wi-Fi Channel Activity (Channels 1 to 14)",
-                   UI_TEXT_PRIMARY, UI_BG_PANEL, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-    float ch_energy[15] = {0.0f};
+    /* 2. Re-stamp blips near beam & draw new sweep ray */
     if (wl) {
-        for (uint8_t i = 0; i < wifi_n; ++i) {
-            uint8_t ch = wl->wifi_list[i].channel;
-            if (ch >= 1 && ch <= 14) {
-                float str = ui_clampf(((float)wl->wifi_list[i].rssi + 95.0f) / 55.0f, 0.16f, 1.0f);
-                if (str > ch_energy[ch]) ch_energy[ch] = str;
+        uint8_t wn = (wl->wifi_count < TAB5_MAX_WIFI_NETWORKS) ? wl->wifi_count : TAB5_MAX_WIFI_NETWORKS;
+        for (uint8_t i = 0; i < wn; ++i) {
+            const tab5_wifi_ap_t& ap = wl->wifi_list[i];
+            int ang = hash_angle_deg(ap.ssid, (uint32_t)ap.channel * 97u);
+            int diff = abs(ang - s_sweep_deg);
+            if (diff < 18 || diff > 342) {
+                int16_t rp = (int16_t)(ui_clampf(((float)(-ap.rssi) - 32.0f) / 62.0f, 0.16f, 0.92f) * (float)ring_r);
+                int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * rp) >> 14);
+                int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * rp) >> 14);
+                bm_fill_circle(bx, by, 5, g_pal.primary);
+                tab5_fb_mark_dirty(bx - 6, by - 6, 13, 13);
+            }
+        }
+        uint8_t bn = (wl->ble_count < TAB5_MAX_BLE_DEVICES) ? wl->ble_count : TAB5_MAX_BLE_DEVICES;
+        for (uint8_t i = 0; i < bn; ++i) {
+            const tab5_ble_dev_t& bd = wl->ble_list[i];
+            int ang = hash_angle_deg(bd.mac, 0xB1E5u);
+            int diff = abs(ang - s_sweep_deg);
+            if (diff < 18 || diff > 342) {
+                int16_t rp = (int16_t)(ui_clampf(((float)(-bd.rssi) - 34.0f) / 62.0f, 0.16f, 0.92f) * (float)ring_r);
+                int16_t bx = rcx + (int16_t)((bm_cos_q14(ang) * rp) >> 14);
+                int16_t by = rcy + (int16_t)((bm_sin_q14(ang) * rp) >> 14);
+                bm_fill_circle(bx, by, 5, g_pal.amber);
+                tab5_fb_mark_dirty(bx - 6, by - 6, 13, 13);
             }
         }
     }
-    int16_t bx0 = kSpecPanel.x + 20;
-    for (int ch = 1; ch <= 14; ++ch) {
-        int16_t bx = (int16_t)(bx0 + (ch - 1) * 55);
-        int16_t by_bot = kSpecPanel.y + 116;
-        bm_fill_round_rect(bx, by_bot - 74, 43, 74, 4, UI_BG_INSET);
-        int16_t bh = (int16_t)(ch_energy[ch] * 74.0f);
-        if (bh > 4) {
-            uint16_t bcol = (ch == 1 || ch == 6 || ch == 11) ? UI_ACCENT_CYAN : UI_ACCENT_MINT;
-            bm_fill_round_rect(bx, by_bot - bh, 43, bh, 4, bcol);
-        }
-        char cs[6];
-        snprintf(cs, sizeof(cs), "%d", ch);
-        bm_draw_string(bx + 21, by_bot + 6, cs, UI_TEXT_MUTED, UI_BG_PANEL, BM_FONT_14, BM_ALIGN_TOP_CENTER);
-    }
-    ui_mark_rect_dirty(kSpecPanel);
+
+    int16_t nx = rcx + (int16_t)((bm_cos_q14(s_sweep_deg) * beam_r) >> 14);
+    int16_t ny = rcy + (int16_t)((bm_sin_q14(s_sweep_deg) * beam_r) >> 14);
+    bm_draw_thick_line(rcx, rcy, nx, ny, 1, g_pal.primary);
+    bm_fill_circle(rcx, rcy, 5, g_pal.primary);
+
+    int16_t minx = (rcx < nx ? rcx : nx) - 4;
+    int16_t miny = (rcy < ny ? rcy : ny) - 4;
+    int16_t maxx = (rcx > nx ? rcx : nx) + 4;
+    int16_t maxy = (rcy > ny ? rcy : ny) + 4;
+    tab5_fb_mark_dirty(minx, miny, maxx - minx + 1, maxy - miny + 1);
+
+    s_prev_sweep_deg = s_sweep_deg;
 }
 
-void ui_wireless_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw) {
-    const tab5_wireless_state_t* wl = tab5_wireless_get_state();
+static void draw_rf_alert_box(const UiRect& box, bool locked, float dist_db, uint8_t wifi_n, uint8_t ble_n, bool port) {
+    bool spike = (dist_db >= 5.5f);
+    ui_draw_inset(box, 10);
+    if (spike) {
+        bm_stroke_round_rect2(box.x, box.y, box.w, box.h, 10, KII_LED_5_RED);
+    }
+
+    bm_draw_string(box.x + 14, box.y + 14,
+                   locked ? "RF BASELINE: LOCKED" : (port ? "TAP LOCK TO CALIBRATE" : "TAP LOCK BASELINE TO CALIBRATE"),
+                   locked ? g_pal.primary : g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
+
+    char dbuf[40];
+    snprintf(dbuf, sizeof(dbuf), port ? "Shadow: %.1f dB" : "Shadow Delta: %.1f dB", dist_db);
+    bm_draw_string(box.x + 14, box.y + (port ? 50 : 42), dbuf,
+                   spike ? KII_LED_5_RED : g_pal.text_primary, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_TOP_LEFT);
+
+    char cntbuf[48];
+    snprintf(cntbuf, sizeof(cntbuf), "%u Wi-Fi + %u BLE Beacons", (unsigned)wifi_n, (unsigned)ble_n);
+    bm_draw_string(box.x + 14, box.y + (port ? 102 : 82), cntbuf,
+                   g_pal.text_muted, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
+
+    if (port) {
+        bm_draw_string(box.x + 14, box.y + 132,
+                       spike ? "MULTIPATH RF SHADOW!" : "Watching 2.4 GHz field...",
+                       spike ? KII_LED_5_RED : g_pal.secondary, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
+    }
+
+    ui_draw_gauge_bar(box.x + 14, box.y + box.h - 34, box.w - 28, 18,
+                      ui_clampf(dist_db / 18.0f, 0.04f, 1.0f),
+                      spike ? KII_LED_5_RED : g_pal.primary);
+    ui_mark_rect_dirty(box);
+}
+
+static void step_wiper_curve(const UiRect& well, int16_t* wiper_x, int16_t* prev_y, bool* primed,
+                             float norm_0_1, uint16_t trace_col) {
+    const int16_t ix = well.x + 4;
+    const int16_t iy = well.y + 4;
+    const int16_t iw = well.w - 8;
+    const int16_t ih = well.h - 8;
+    if (iw <= 16 || ih <= 16) return;
+
+    if (*wiper_x >= iw || *wiper_x < 0) {
+        *wiper_x = 0;
+        *primed  = false;
+    }
+
+    int16_t px0 = ix + *wiper_x;
+    *wiper_x = (int16_t)((*wiper_x + 2) % iw);
+    int16_t cx  = ix + *wiper_x;
+
+    int16_t clr_w = 10;
+    if (cx + clr_w > ix + iw) clr_w = (ix + iw) - cx;
+    bm_fill_rect(cx, iy, clr_w, ih, g_pal.bg_inset);
+
+    uint16_t gcol = bm_blend565(g_pal.primary, g_pal.bg_inset, 30);
+    bm_hline(cx, iy + ih / 3,       clr_w, gcol);
+    bm_hline(cx, iy + (ih * 2) / 3, clr_w, gcol);
+
+    int16_t cy = (int16_t)(iy + ih - 10 - (int16_t)(ui_clampf(norm_0_1, 0.0f, 1.0f) * (float)(ih - 20)));
+    if (!*primed || cx < px0) {
+        *prev_y = cy;
+        px0     = cx;
+        *primed = true;
+    }
+    bm_draw_thick_line(px0, *prev_y, cx, cy, 1, trace_col);
+    *prev_y = cy;
+
+    if (cx + 3 < ix + iw) {
+        bm_vline(cx + 3, iy, ih, g_pal.secondary);
+    }
+    tab5_fb_mark_dirty(px0 - 2, iy, 16, ih);
+}
+
+static void draw_pwr_header(const UiRect& box, float volts, float mw, float spike_mw, bool port) {
+    bm_fill_rect(box.x, box.y, box.w, box.h, g_pal.bg_panel);
+    bm_draw_string(box.x, box.y + 17,
+                   port ? "BATTERY DRAIN WATCH" : "PARANORMAL BATTERY DRAIN",
+                   g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
+
+    char pbuf[64];
+    snprintf(pbuf, sizeof(pbuf), "%.2f V  |  %.0f mW  |  +%.0f mW", volts, mw, spike_mw);
+    bm_draw_string(box.x + box.w, box.y + 17, pbuf,
+                   (spike_mw >= 250.0f) ? KII_LED_5_RED : g_pal.amber,
+                   g_pal.bg_panel, BM_FONT_14, BM_ALIGN_MID_RIGHT);
+    ui_mark_rect_dirty(box);
+}
+
+static void draw_temp_header(const UiRect& box, float temp_c, float delta_c, bool port) {
+    bm_fill_rect(box.x, box.y, box.w, box.h, g_pal.bg_panel);
+    bm_draw_string(box.x, box.y + 17,
+                   port ? "COLD-SPOT WATCH" : "COLD-SPOT TEMPERATURE WATCH",
+                   g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
+
+    float temp_f  = temp_c * 1.8f + 32.0f;
+    float delta_f = delta_c * 1.8f;
+    bool cold = (delta_c <= -0.6f);
+    char tbuf[64];
+    snprintf(tbuf, sizeof(tbuf), "%.1f F (%.1f C)  |  %+.1f F%s",
+             temp_f, temp_c, delta_f, cold ? " [DROP!]" : "");
+    bm_draw_string(box.x + box.w, box.y + 17, tbuf,
+                   cold ? g_pal.secondary : g_pal.primary,
+                   g_pal.bg_panel, BM_FONT_14, BM_ALIGN_MID_RIGHT);
+    ui_mark_rect_dirty(box);
+}
+
+void ui_rf_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw) {
+    const bool                   port = ui_is_portrait();
+    const RfLayout               L    = get_rf_layout(port);
+    const tab5_wireless_state_t* wl   = tab5_wireless_get_state();
+    const tab5_power_state_t*    pwr  = tab5_power_get_state();
+    const tab5_ghost_sensors_t*  gs   = tab5_ghost_get_sensors();
+
     bool scanning = wl && (wl->wifi_scanning || wl->ble_scanning);
     bool ext_ant  = wl && wl->external_antenna;
 
-    int step_deg = (int)((scanning ? 220.0f : 120.0f) * dt_sec + 1.0f);
-    s_sweep_deg = (s_sweep_deg + step_deg) % 360;
+    int step = (int)((scanning ? 200.0f : 115.0f) * dt_sec + 1.0f);
+    s_sweep_deg = (s_sweep_deg + step) % 360;
 
-    uint8_t wifi_n = wl ? wl->wifi_count : 0u;
-    uint8_t ble_n  = wl ? wl->ble_count  : 0u;
-    if (wifi_n > TAB5_MAX_WIFI_NETWORKS) wifi_n = TAB5_MAX_WIFI_NETWORKS;
-    if (ble_n  > TAB5_MAX_BLE_DEVICES)   ble_n  = TAB5_MAX_BLE_DEVICES;
-
-    bool hdr_changed = false;
-    for (int t = 0; t < 3; ++t) {
-        if (ui_rect_tapped(kTabBtns[t], touch, 6)) {
-            s_view_tab    = t;
-            s_lists_dirty = true;
-            hdr_changed   = true;
-            tab5_audio_play_sfx(TAB5_SFX_CLICK);
-        }
+    if (ui_rect_tapped(L.lock_btn, touch, 6)) {
+        tab5_ghost_lock_baselines();
+        tab5_audio_play_tone(880, 75);
     }
-    if (ui_rect_tapped(kAntBtn, touch, 6)) {
+    if (ui_rect_tapped(L.ant_btn, touch, 6)) {
         tab5_wireless_set_external_antenna(!ext_ant);
-        ext_ant     = !ext_ant;
-        hdr_changed = true;
+        ext_ant = !ext_ant;
         tab5_audio_play_tone(ext_ant ? 784 : 587, 60);
     }
-    if (ui_rect_tapped(kScanBtn, touch, 6)) {
-        if (s_view_tab == 1)      tab5_wireless_trigger_wifi_scan();
-        else if (s_view_tab == 2) tab5_wireless_trigger_ble_scan();
-        else                      tab5_wireless_trigger_full_scan();
-        scanning    = true;
-        hdr_changed = true;
-        tab5_audio_play_tone(988, 80);
+    if (ui_rect_tapped(L.rescan_btn, touch, 6)) {
+        tab5_wireless_trigger_full_scan();
+        scanning = true;
+        tab5_audio_play_tone(988, 70);
     }
 
-    /* Row touch hit-testing to lock Hot-or-Cold Target Beacon */
-    auto check_rows = [&](const UiRect& box, int count, bool is_ble) {
-        int lim = (count < 6) ? count : 6;
-        for (int i = 0; i < lim; ++i) {
-            UiRect row = { (int16_t)(box.x + 10), (int16_t)(box.y + 50 + i * 58), (int16_t)(box.w - 20), 52 };
-            if (ui_rect_tapped(row, touch, 3)) {
-                s_lock_is_ble = is_ble;
-                s_locked_idx  = i;
-                s_lists_dirty = true;
-                tab5_audio_play_tone(is_ble ? 784 : 660, 45);
-            }
-        }
-    };
-    if (s_view_tab == 0) {
-        check_rows(UiRect{ 456, 144, 396, 408 }, wifi_n, false);
-        check_rows(UiRect{ 866, 144, 396, 408 }, ble_n,  true);
-    } else if (s_view_tab == 1) {
-        check_rows(kRightTop, wifi_n, false);
-    } else {
-        check_rows(kRightTop, ble_n,  true);
-    }
+    bool     locked   = gs ? gs->rf_baseline_locked : false;
+    float    dist_db  = gs ? gs->rf_disturbance_db  : 0.5f;
+    int      rf_db10  = (int)(dist_db * 10.0f);
+    uint8_t  wifi_n   = wl ? wl->wifi_count : 0u;
+    uint8_t  ble_n    = wl ? wl->ble_count  : 0u;
+    uint32_t scan_gen = wl ? wl->scan_generation : 0u;
 
-    if (!s_lock_is_ble && wifi_n > 0 && s_locked_idx >= wifi_n) s_locked_idx = 0;
-    if (s_lock_is_ble && ble_n > 0 && s_locked_idx >= ble_n)    s_locked_idx = 0;
-    if (!s_lock_is_ble && wifi_n == 0 && ble_n > 0) { s_lock_is_ble = true; s_locked_idx = 0; }
-    if (s_lock_is_ble && ble_n == 0 && wifi_n > 0)  { s_lock_is_ble = false; s_locked_idx = 0; }
+    float volts    = pwr ? pwr->battery_voltage_v  : 8.0f;
+    float mw       = pwr ? fabsf(pwr->power_mw)    : 2600.0f;
+    float spike_mw = gs  ? gs->batt_drain_spike_mw : 0.0f;
+    float temp_c   = gs  ? gs->imu_temp_c          : 28.0f;
+    float delta_c  = gs  ? gs->imu_temp_delta_c    : 0.0f;
 
-    uint32_t gen = wl ? wl->scan_generation : 0u;
-    if (gen != s_rendered_scan_gen) {
-        s_rendered_scan_gen = gen;
-        s_lists_dirty       = true;
-    }
-    if (scanning != s_rendered_scanning || ext_ant != s_rendered_ext_ant) {
-        s_rendered_scanning = scanning;
-        s_rendered_ext_ant  = ext_ant;
-        hdr_changed         = true;
-    }
+    int mw_int   = (int)(mw / 25.0f);
+    int temp_f10 = (int)((temp_c * 1.8f + 32.0f) * 10.0f);
+
+    const char* ant_lbl = ext_ant ? (port ? "ANT: MMCX" : "ANT: EXT MMCX") : "ANT: INT 3D";
 
     if (full_redraw) {
-        ui_draw_lab_header("Wi-Fi & Bluetooth Radar",
-                           "Sweep the room for signals and tap any row to track!",
-                           UI_ACCENT_MINT);
-        draw_header_controls(scanning, ext_ant);
+        ui_draw_lab_header(port ? "2.4 GHz RF & DRAIN" : "2.4 GHz RF RADAR & DRAIN WATCH",
+                           port ? "Lock baseline to spot RF shadows, drain & temp drops!" :
+                                  "Lock room RF baseline to spot signal shadows, power drain & temp drops!",
+                           g_pal.primary);
 
-        ui_draw_panel(kLeftPanel, UI_ACCENT_MINT);
-        bm_draw_string(kLeftPanel.x + 16, kLeftPanel.y + 16, "Proximity Radar Scope",
-                       UI_TEXT_PRIMARY, UI_BG_PANEL, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-        ui_draw_inset(kScopeWell, 10);
+        ui_draw_panel(L.radar_panel, g_pal.primary);
+        bm_draw_string(L.radar_panel.x + 16, L.radar_panel.y + 16, "2.4 GHz RF DISTURBANCE SCOPE",
+                       g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
+        ui_draw_button(L.lock_btn, "LOCK RF BASELINE", g_pal.primary, g_pal.text_dark, false, BM_FONT_18, 12);
+        ui_draw_pill(L.ant_btn, ant_lbl, g_pal.secondary, ext_ant, BM_FONT_14, 12);
+        ui_draw_pill(L.rescan_btn, scanning ? "SCANNING" : "RESCAN RF", g_pal.amber, scanning,
+                     port ? BM_FONT_14 : BM_FONT_18, 12);
 
-        draw_lists_target_and_spectrum(wl, wifi_n, ble_n);
-        s_lists_dirty = false;
-    } else {
-        if (hdr_changed) {
-            draw_header_controls(scanning, ext_ant);
-            tab5_fb_mark_dirty(kTabBtns[0].x, kTabBtns[0].y, 700, 54);
+        draw_radar_static_well(L, wl);
+        draw_rf_alert_box(L.rf_alert_box, locked, dist_db, wifi_n, ble_n, port);
+
+        ui_draw_panel(L.pwr_panel, g_pal.amber);
+        draw_pwr_header(L.pwr_hdr_box, volts, mw, spike_mw, port);
+        ui_draw_inset(L.pwr_well, 8);
+        s_pwr_wiper_x = 0;
+        s_pwr_primed  = false;
+
+        if (port) {
+            ui_draw_panel(L.tmp_panel, g_pal.secondary);
         }
-        if (s_lists_dirty) {
-            draw_lists_target_and_spectrum(wl, wifi_n, ble_n);
-            s_lists_dirty = false;
+        draw_temp_header(L.tmp_hdr_box, temp_c, delta_c, port);
+        ui_draw_inset(L.tmp_well, 8);
+        s_tmp_wiper_x = 0;
+        s_tmp_primed  = false;
+
+        s_drawn_locked   = locked;
+        s_drawn_rf_db10  = rf_db10;
+        s_drawn_ext_ant  = ext_ant;
+        s_drawn_scanning = scanning;
+        s_drawn_scan_gen = scan_gen;
+        s_drawn_mw_int   = mw_int;
+        s_drawn_temp_f10 = temp_f10;
+    } else {
+        if (ext_ant != s_drawn_ext_ant) {
+            s_drawn_ext_ant = ext_ant;
+            ui_draw_pill(L.ant_btn, ant_lbl, g_pal.secondary, ext_ant, BM_FONT_14, 12);
+            ui_mark_rect_dirty(L.ant_btn);
+        }
+        if (scanning != s_drawn_scanning) {
+            s_drawn_scanning = scanning;
+            ui_draw_pill(L.rescan_btn, scanning ? "SCANNING" : "RESCAN RF", g_pal.amber, scanning,
+                         port ? BM_FONT_14 : BM_FONT_18, 12);
+            ui_mark_rect_dirty(L.rescan_btn);
+        }
+        if (scan_gen != s_drawn_scan_gen) {
+            s_drawn_scan_gen = scan_gen;
+            draw_radar_static_well(L, wl);
+            draw_rf_alert_box(L.rf_alert_box, locked, dist_db, wifi_n, ble_n, port);
+        } else if (locked != s_drawn_locked || abs(rf_db10 - s_drawn_rf_db10) >= 2) {
+            s_drawn_locked  = locked;
+            s_drawn_rf_db10 = rf_db10;
+            draw_rf_alert_box(L.rf_alert_box, locked, dist_db, wifi_n, ble_n, port);
+        }
+        if (mw_int != s_drawn_mw_int) {
+            s_drawn_mw_int = mw_int;
+            draw_pwr_header(L.pwr_hdr_box, volts, mw, spike_mw, port);
+        }
+        if (temp_f10 != s_drawn_temp_f10) {
+            s_drawn_temp_f10 = temp_f10;
+            draw_temp_header(L.tmp_hdr_box, temp_c, delta_c, port);
         }
     }
 
-    /* 60 Hz Smooth Radar Scope Update (<0.55 ms!) */
-    draw_radar_scope(wl, wifi_n, ble_n);
+    /* 60 FPS Incremental Radar Beam + Dual 1-Column Wiper Curves (<0.35 ms total!) */
+    step_radar_beam_incremental(L, wl);
+
+    float pwr_norm = ui_clampf((mw - 800.0f) / 4800.0f, 0.05f, 0.96f);
+    step_wiper_curve(L.pwr_well, &s_pwr_wiper_x, &s_prev_pwr_y, &s_pwr_primed,
+                     pwr_norm, (spike_mw >= 250.0f) ? KII_LED_5_RED : g_pal.amber);
+
+    float tmp_norm = ui_clampf((temp_c - 18.0f) / 24.0f, 0.08f, 0.94f);
+    step_wiper_curve(L.tmp_well, &s_tmp_wiper_x, &s_prev_tmp_y, &s_tmp_primed,
+                     tmp_norm, (delta_c <= -0.6f) ? g_pal.secondary : g_pal.primary);
 }

@@ -11,11 +11,14 @@
 #include <stdlib.h>
 #include <string.h>
 
+int16_t g_fb_w = 1280;
+int16_t g_fb_h = 720;
+
 static uint16_t* s_fb      = nullptr;
 static int16_t   s_clip_x0 = 0;
 static int16_t   s_clip_y0 = 0;
-static int16_t   s_clip_x1 = TAB5_SCREEN_W;
-static int16_t   s_clip_y1 = TAB5_SCREEN_H;
+static int16_t   s_clip_x1 = 1280;
+static int16_t   s_clip_y1 = 720;
 
 /* Precomputed integer corner insets for radius r = 0..20 (zero floats at runtime!) */
 static constexpr int kMaxCornerR = 20;
@@ -206,7 +209,9 @@ void bm_gfx_init(void) {
     s_gfx_initialized = true;
 }
 
-bool bm_gfx_begin_frame(void) {
+bool bm_gfx_begin_frame(int16_t fb_w, int16_t fb_h) {
+    g_fb_w = (fb_w > 0) ? fb_w : 1280;
+    g_fb_h = (fb_h > 0) ? fb_h : 720;
     s_fb = tab5_fb_get_backbuffer();
     bm_reset_clip();
     return (s_fb != nullptr);
@@ -221,8 +226,8 @@ void bm_set_clip(int16_t x, int16_t y, int16_t w, int16_t h) {
     int16_t y1 = y + h;
     if (x < 0) x = 0;
     if (y < 0) y = 0;
-    if (x1 > TAB5_SCREEN_W) x1 = TAB5_SCREEN_W;
-    if (y1 > TAB5_SCREEN_H) y1 = TAB5_SCREEN_H;
+    if (x1 > g_fb_w) x1 = g_fb_w;
+    if (y1 > g_fb_h) y1 = g_fb_h;
     if (x1 < x) x1 = x;
     if (y1 < y) y1 = y;
     s_clip_x0 = x;
@@ -234,8 +239,8 @@ void bm_set_clip(int16_t x, int16_t y, int16_t w, int16_t h) {
 void bm_reset_clip(void) {
     s_clip_x0 = 0;
     s_clip_y0 = 0;
-    s_clip_x1 = TAB5_SCREEN_W;
-    s_clip_y1 = TAB5_SCREEN_H;
+    s_clip_x1 = g_fb_w;
+    s_clip_y1 = g_fb_h;
 }
 
 int32_t IRAM_ATTR bm_sin_q14(int angle_deg) {
@@ -282,7 +287,7 @@ void IRAM_ATTR bm_hline(int16_t x, int16_t y, int16_t w, uint16_t col) {
     if (x0 < s_clip_x0) x0 = s_clip_x0;
     if (x1 > s_clip_x1) x1 = s_clip_x1;
     if (x1 <= x0) return;
-    fill_span16(s_fb + (size_t)y * TAB5_SCREEN_W + x0, x1 - x0, col);
+    fill_span16(s_fb + (size_t)y * g_fb_w + x0, x1 - x0, col);
 }
 
 void IRAM_ATTR bm_vline(int16_t x, int16_t y, int16_t h, uint16_t col) {
@@ -292,11 +297,11 @@ void IRAM_ATTR bm_vline(int16_t x, int16_t y, int16_t h, uint16_t col) {
     if (y0 < s_clip_y0) y0 = s_clip_y0;
     if (y1 > s_clip_y1) y1 = s_clip_y1;
     if (y1 <= y0) return;
-    uint16_t* dst = s_fb + (size_t)y0 * TAB5_SCREEN_W + x;
+    uint16_t* dst = s_fb + (size_t)y0 * g_fb_w + x;
     int32_t cnt = y1 - y0;
     while (cnt-- > 0) {
         *dst = col;
-        dst += TAB5_SCREEN_W;
+        dst += g_fb_w;
     }
 }
 
@@ -312,10 +317,10 @@ void IRAM_ATTR bm_fill_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t
     if (x1 <= x0 || y1 <= y0) return;
 
     const int32_t rw = x1 - x0;
-    uint16_t* row = s_fb + (size_t)y0 * TAB5_SCREEN_W + x0;
+    uint16_t* row = s_fb + (size_t)y0 * g_fb_w + x0;
     for (int32_t yy = y0; yy < y1; ++yy) {
         fill_span16(row, rw, col);
-        row += TAB5_SCREEN_W;
+        row += g_fb_w;
     }
 }
 
@@ -435,7 +440,7 @@ void IRAM_ATTR bm_fill_circle(int16_t cx, int16_t cy, int16_t r, uint16_t col) {
 
 static inline void IRAM_ATTR put_px(int16_t x, int16_t y, uint16_t col) {
     if (x >= s_clip_x0 && x < s_clip_x1 && y >= s_clip_y0 && y < s_clip_y1) {
-        s_fb[(size_t)y * TAB5_SCREEN_W + x] = col;
+        s_fb[(size_t)y * g_fb_w + x] = col;
     }
 }
 
@@ -576,13 +581,71 @@ void IRAM_ATTR bm_blit_rgb565(int16_t dst_x, int16_t dst_y, int16_t src_w, int16
 
     const size_t row_bytes = (size_t)cw * sizeof(uint16_t);
     const uint16_t* srow = src + (size_t)sy0 * src_w + sx0;
-    uint16_t*       drow = s_fb + (size_t)dy0 * TAB5_SCREEN_W + dx0;
+    uint16_t*       drow = s_fb + (size_t)dy0 * g_fb_w + dx0;
 
     for (int32_t y = 0; y < ch; ++y) {
         memcpy(drow, srow, row_bytes);
         srow += src_w;
-        drow += TAB5_SCREEN_W;
+        drow += g_fb_w;
     }
+}
+
+void IRAM_ATTR bm_blit_waterfall_2x(int16_t dst_x, int16_t dst_y,
+                                    int16_t grid_w, int16_t grid_h,
+                                    int16_t head_row,
+                                    const uint8_t* ring_idx,
+                                    const uint16_t lut256[256]) {
+    if (!s_fb || !ring_idx || !lut256 || grid_w <= 0 || grid_h <= 0) return;
+    if (dst_x < 0 || dst_y < 0 || (dst_x + grid_w * 2) > g_fb_w || (dst_y + grid_h * 2) > g_fb_h) {
+        return;
+    }
+
+    uint16_t* drow0 = s_fb + (size_t)dst_y * g_fb_w + dst_x;
+    for (int16_t ry = 0; ry < grid_h; ++ry) {
+        int16_t ring_y = head_row + ry;
+        if (ring_y >= grid_h) ring_y -= grid_h;
+        const uint8_t* srow = ring_idx + (size_t)ring_y * grid_w;
+        uint16_t* drow1 = drow0 + g_fb_w;
+
+        if (((uintptr_t)drow0 & 2u) == 0u) {
+            uint32_t* d32_0 = (uint32_t*)drow0;
+            uint32_t* d32_1 = (uint32_t*)drow1;
+            for (int16_t rx = 0; rx < grid_w; ++rx) {
+                uint16_t c = lut256[srow[rx]];
+                uint32_t pair = (uint32_t)c | ((uint32_t)c << 16);
+                d32_0[rx] = pair;
+                d32_1[rx] = pair;
+            }
+        } else {
+            for (int16_t rx = 0; rx < grid_w; ++rx) {
+                uint16_t c = lut256[srow[rx]];
+                drow0[rx * 2]     = c;
+                drow0[rx * 2 + 1] = c;
+                drow1[rx * 2]     = c;
+                drow1[rx * 2 + 1] = c;
+            }
+        }
+        drow0 += g_fb_w * 2;
+    }
+}
+
+void bm_draw_lock_icon(int16_t cx, int16_t cy, bool locked, uint16_t fg_col, uint16_t bg_col) {
+    /* Shackle */
+    int16_t sy = locked ? (cy - 5) : (cy - 8);
+    bm_draw_circle(cx, sy, 6, fg_col);
+    bm_draw_circle(cx, sy, 5, fg_col);
+    bm_fill_rect(cx - 7, sy + 1, 15, 7, bg_col);
+    bm_fill_rect(cx - 6, sy, 2, 7, fg_col);
+    if (locked) {
+        bm_fill_rect(cx + 5, sy, 2, 7, fg_col);
+    } else {
+        bm_fill_rect(cx + 5, sy, 2, 3, fg_col);
+    }
+    /* Padlock Body */
+    bm_fill_round_rect(cx - 8, cy - 1, 17, 13, 3, fg_col);
+    /* Keyhole */
+    bm_fill_circle(cx, cy + 4, 2, bg_col);
+    bm_fill_rect(cx - 1, cy + 5, 3, 4, bg_col);
 }
 
 void bm_draw_house_icon(int16_t cx, int16_t cy, int16_t size, uint16_t fg_col, uint16_t door_col) {
@@ -665,7 +728,7 @@ void IRAM_ATTR bm_draw_string(int16_t x, int16_t y, const char* str,
 
                 for (int32_t yy = yy_start; yy < yy_end; ++yy) {
                     const uint8_t* mrow = g.mask_2bpp + (size_t)yy * g.row_bytes;
-                    uint16_t*      drow = s_fb + (size_t)(gy0 + yy) * TAB5_SCREEN_W + gx0;
+                    uint16_t*      drow = s_fb + (size_t)(gy0 + yy) * g_fb_w + gx0;
                     if (!transparent) {
                         for (int32_t xx = xx_start; xx < xx_end; ++xx) {
                             uint8_t b = mrow[xx >> 2];

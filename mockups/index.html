@@ -11,13 +11,22 @@
   <link rel="stylesheet" href="ghosttrap/concepts.css">
   <link rel="stylesheet" href="ghosttrap/tools.css">
   <link rel="stylesheet" href="ghosttrap/portrait.css">
+  <link rel="stylesheet" href="ghosttrap/capture.css">
+  <link rel="stylesheet" href="ghosttrap/help.css">
   <script defer src="ghosttrap/icons.js"></script>
   <script defer src="ghosttrap/sound.js"></script>
   <script defer src="ghosttrap/plots.js"></script>
   <script defer src="ghosttrap/signals.js"></script>
   <script defer src="ghosttrap/loss.js"></script>
+  <script defer src="ghosttrap/motion.js"></script>
+  <script defer src="ghosttrap/readings.js"></script>
+  <script defer src="ghosttrap/archive.js"></script>
   <script defer src="ghosttrap/views.js"></script>
+  <script defer src="ghosttrap/camera-log.js"></script>
+  <script defer src="ghosttrap/capture.js"></script>
+  <script defer src="ghosttrap/capture-views.js"></script>
   <script defer src="ghosttrap/session.js"></script>
+  <script defer src="ghosttrap/help.js"></script>
   <script defer src="ghosttrap/review.js"></script>
 </head>
 <body>
@@ -61,7 +70,8 @@
       </div>
     </div>
     <section id="comparison" aria-label="Compare the four concepts" hidden>
-      <div class="compare-head"><h2>Compare concepts</h2><label>Tool <select id="compare-tool" aria-label="Tool to compare"></select></label></div>
+      <div class="compare-head"><h2>Compare</h2>
+        <button data-review="guide" class="guide-key" aria-label="Help for Compare"><span data-icon="help"></span>Help</button><label>Tool <select id="compare-tool" aria-label="Tool to compare"></select></label></div>
       <div id="comparison-grid"></div>
     </section>
     <nav id="concepts" aria-label="Interface concepts"></nav>
@@ -70,6 +80,7 @@
   <dialog id="notes" aria-labelledby="notes-title">
     <div class="sheet-head">
       <h2 id="notes-title">Review notes</h2>
+      <button data-review="guide" class="guide-key" aria-label="Help for Notes"><span data-icon="help"></span>Help</button>
       <button class="sheet-close" data-review="close" aria-label="Close notes"><span data-icon="close"></span></button>
     </div>
     <div class="sheet-content">
@@ -80,14 +91,18 @@
       <p id="save-status" role="status"></p>
       <button class="export" data-review="export"><span data-icon="download"></span>Download all notes</button>
       <details>
-        <summary>Controls and references</summary>
-        <p>Use the arrow keys or keys 1 to 4 to switch concepts. Select a tool on the tablet.</p>
-        <p>The demo uses simulated sensors, photos, and audio. The demo keeps evidence until you reload the page.</p>
+        <summary>Help and references</summary>
+        <p>Use the arrow keys or keys 1 to 4 to switch designs. Select Help for a guide to the current screen.</p>
+        <p>Use the topic list to jump to a control. Press Esc to close the guide.</p>
+        <p>Select Capture to set up a session. Select Night demo to review eight hours of simulated data.</p>
+        <p>The browser stores simulated sessions locally. Select Export to keep a copy. Tool files clear on reload.</p>
+        <p>In Trap Cam, select Use camera for a local test. Select Capture to save motion grids and brightness levels.</p>
+        <p>Open Review. Select Open log to load an exported ZIP file or session.json.</p>
         <p>Select Radio call for a short guide to the selected tool. Turn on sound to hear the radio and signal loss cues.</p>
         <div class="key-list">
           <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>C</kbd>Compare <kbd>G</kbd>Radio call <kbd>L</kbd>Signal loss <kbd>N</kbd>Notes <kbd>F</kbd>Expand <kbd>Esc</kbd>Return
         </div>
-        <p>The designs use original art and sounds. See the
+        <p>The graphs, animation, and sounds are original. See the
           <a href="https://metalgear.konami.net/manual/mc1/mgs1/pc/en/page05.html" target="_blank" rel="noopener noreferrer">Codec manual</a>,
           <a href="https://metalgear.konami.net/manual/mc1/mgs3/pc/en/page15.html" target="_blank" rel="noopener noreferrer">Survival Viewer</a>, and
           <a href="https://www.youtube.com/watch?v=MS8OawQegYE" target="_blank" rel="noopener noreferrer">Game Over sequence</a>.
@@ -95,6 +110,30 @@
       </details>
     </div>
   </dialog>
+  <dialog id="review-guide" aria-labelledby="guide-title">
+    <div class="sheet-head"><h2 id="guide-title">Help</h2>
+      <button class="sheet-close" data-review="hide-guide" aria-label="Close help"><span data-icon="close"></span></button>
+    </div>
+    <div class="sheet-content">
+      <section data-view="compare">
+        <h3>Compare four designs</h3>
+        <p>Select a tool from the list. Each preview shows the same readings.</p>
+        <p>Select a design to use the tool. Select Back to keep the current design.</p>
+      </section>
+      <section data-view="notes">
+        <h3>Review notes</h3>
+        <p>Select Mark as favorite to choose one design. Select Favorite to clear the choice.</p>
+        <p>Enter notes for the current design. Select Download all notes to save your notes for all four designs.</p>
+        <p>Open Help and references for the shortcuts and sources.</p>
+      </section>
+      <section data-view="loss">
+        <h3>Signal loss test</h3>
+        <p>The animation shows a connection test. Your saved findings stay in place.</p>
+        <p>Select Reconnect to return to the tablet. Select Replay to repeat the test. Select the X to exit early.</p>
+      </section>
+    </div>
+  </dialog>
+  <input id="log-picker" type="file" accept=".json,.zip,application/json,application/zip" hidden>
   <div class="notice" id="notice" role="status" hidden></div>
   <div class="sr-only" id="announce" aria-live="polite"></div>
   <noscript>Enable JavaScript to review the four interactive concepts.</noscript>

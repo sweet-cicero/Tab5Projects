@@ -100,62 +100,6 @@
     disk(ctx, length, y, 1.5, '#ffffff');
   }
 
-  function seismo(p) {
-    const { ctx, w, h, threshold = 45, spike, accent } = p;
-    grid(p, 8, 6);
-    ctx.beginPath();
-    for (let i = 1; i < 40; i++) {
-      if (i % 5 === 0) continue;
-      const x = Math.floor(i * w / 40) + 0.5;
-      line(ctx, x, 0, x, h);
-    }
-    ctx.setLineDash([1, Math.max(1, h / 30 - 1)]);
-    stroke(ctx, fade(accent, 0.2));
-    const y = Math.round((1 - threshold / 150) * h) + 0.5;
-    const limit = spike ? alertColor : '#ffbe63';
-    ctx.fillStyle = fade(limit, 0.045);
-    ctx.fillRect(0, 0, w, y);
-    ctx.beginPath();
-    line(ctx, 0, y, w, y);
-    ctx.setLineDash([8, 5]);
-    stroke(ctx, limit, 1.5);
-    ctx.setLineDash([]);
-    for (const side of [0, w]) {
-      ctx.beginPath();
-      line(ctx, side, y - 6, side ? w - 10 : 10, y);
-      ctx.lineTo(side, y + 6);
-      ctx.fillStyle = limit;
-      ctx.fill();
-    }
-    function footstep(t) {
-      if (t < 0 || t > 0.95) return 0;
-      return Math.exp(-6.5 * t) * (0.6 + 0.28 * Math.cos(t * 93) + 0.12 * Math.cos(t * 175));
-    }
-    trace(p, spike ? alertColor : accent, (t, u, n) => {
-      const phase = cycle(t / 4) * 4;
-      const floor = 5 + 7 * noise(n) + 2 * Math.sin(6 * t) + Math.sin(27 * t);
-      const steps = footstep(phase - 0.44) * 18 + footstep(phase - 1.16) * 32 + footstep(phase - 2.25) * 13;
-      const impact = spike ? footstep((u - 0.75) * 4) * 135 : 0;
-      return (floor + steps + impact) / 150;
-    });
-  }
-
-  function trend(p) {
-    const { spike, accent, type } = p;
-    grid(p, 8, 4);
-    trace(p, spike ? alertColor : accent, (t, u, n) => {
-      const drift = 0.077 * Math.sin(t * 1.7) + 0.042 * Math.cos(t * 4.1);
-      if (type === 'temperature') {
-        const drop = spike ? 0.39 * clamp((u - 0.7) * 9) : 0;
-        const value = 0.6 + drift + 0.06 * Math.cos(t * 0.7) + 0.016 * Math.sin(t * 17) - drop;
-        return Math.round(value * 45) / 45;
-      }
-      const load = cycle(t * 0.47) < 0.22 ? 0.09 : 0;
-      const surge = spike && u >= 0.72 ? 0.42 + 0.14 * Math.exp((0.72 - u) * 30) : 0;
-      return 0.29 + drift + load + 0.1 * noise(n) + 0.028 * Math.sin(t * 27) + surge;
-    });
-  }
-
   function emf(p) {
     grid(p, 8, 6);
     [p.accent, p.ink, '#ffa968'].forEach((color, axis) => {
@@ -196,6 +140,7 @@
   function clip(p) {
     const { ctx, w, h, mode, progress, accent, ink, duration = 5 } = p;
     grid(p, 5, 4);
+    if (!duration && mode !== 'record') return;
     const reverse = mode === 'reverse';
     const cursor = w * (reverse ? 1 - progress : progress);
     const color = mode === 'record' ? alertColor : ink;
@@ -325,69 +270,6 @@
     ctx.fillRect(0, half + gap, w, 1);
   }
 
-  function radar(p) {
-    const { ctx, w, h, accent, ink, spike, time, count = 5, scanning } = p;
-    const r = Math.min(w, h) * 0.425;
-    const sweep = time * (scanning ? 2.8 : 0.88) - 0.82;
-    const beam = spike ? alertColor : accent;
-    ctx.translate(w / 2, h / 2);
-    glow(ctx, 0, 0, r * 1.15, accent, 0.09);
-    ctx.beginPath();
-    line(ctx, -w / 2, 0, w / 2, 0);
-    line(ctx, 0, -h / 2, 0, h / 2);
-    for (let i = 1; i <= 5; i++) {
-      if (i === 3) continue;
-      const x = r * Math.cos(i * turn / 12);
-      const y = r * Math.sin(i * turn / 12);
-      line(ctx, -x, -y, x, y);
-    }
-    stroke(ctx, fade(accent, 0.28));
-    for (let i = 1; i <= 4; i++) {
-      disk(ctx, 0, 0, r * i / 4, null, fade(accent, i === 4 ? 0.74 : 0.36));
-    }
-    ctx.setLineDash([1, 5]);
-    disk(ctx, 0, 0, r * 0.875, null, fade(accent, 0.46));
-    ctx.setLineDash([]);
-    for (let i = 0; i < 120; i++) {
-      const a = turn * i / 120;
-      const x = Math.cos(a);
-      const y = Math.sin(a);
-      const size = i % 5 ? 1.06 : i % 15 ? 1.095 : 1.14;
-      ctx.beginPath();
-      line(ctx, x * r * 1.024, y * r * 1.024, x * r * size, y * r * size);
-      stroke(ctx, fade(accent, i % 5 ? 0.47 : 0.95), i % 5 ? 1 : 2);
-    }
-    for (let i = 0; i < 4; i++) {
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 1.116, turn * (i / 4 + 0.018), turn * (i / 4 + 0.232));
-      stroke(ctx, fade(accent, 0.33));
-    }
-    const trail = ctx.createConicGradient(sweep, 0, 0);
-    trail.addColorStop(0.78, fade(beam, 0));
-    trail.addColorStop(0.96, fade(beam, 0.18));
-    trail.addColorStop(1, fade(beam, 0.53));
-    disk(ctx, 0, 0, r, trail);
-    ctx.beginPath();
-    line(ctx, 0, 0, Math.cos(sweep) * r, Math.sin(sweep) * r);
-    stroke(ctx, beam, 2);
-    disk(ctx, 0, 0, 3, ink);
-    // Use fixed sample positions. The radio cannot measure a bearing.
-    for (let i = 0; i < count; i++) {
-      const angle = i * 2.4 - 0.63;
-      const range = r * (0.28 + 0.61 * cycle(0.62 + i * 0.7135));
-      const x = Math.cos(angle) * range;
-      const y = Math.sin(angle) * range;
-      const echo = 1 - cycle((sweep - angle) / turn);
-      const pulse = cycle(time * 0.72 + i * 0.43);
-      const color = spike && !i ? alertColor : accent;
-      const size = clamp(r / 32, 2.4, 5) * (spike && !i ? 1.6 : 1);
-      glow(ctx, x, y, size * 4.5, color, 0.27 + 0.5 * echo);
-      disk(ctx, x, y, size * (1.6 + 2.6 * pulse), null, fade(color, 0.8 - 0.8 * pulse), 1.35);
-      disk(ctx, x, y, size, color);
-      disk(ctx, x, y, size * 0.52, ink);
-    }
-  }
-
   let ir;
 
   function thermal({ ctx, w, h, time, accent, ink, spike }) {
@@ -444,97 +326,7 @@
     disk(ctx, tx, ty, 2, ink);
   }
 
-  function tripwire({ ctx, w, h, base, accent, ink, time, value, spike, connected }) {
-    const left = 0.13 * w;
-    const right = w - left;
-    const span = right - left;
-    const top = 0.12 * h;
-    const bottom = 0.8 * h;
-    const y = 0.54 * h;
-    const unit = Math.min(0.035 * w, 0.085 * h);
-    const range = clamp(value ?? (spike ? 1.65 : 4), 0, 4);
-    const hit = left + span * range / 4;
-    const beam = spike ? alertColor : accent;
-
-    // The wall and the floor share a vanishing point in the doorway.
-    ctx.beginPath();
-    for (let i = -4; i <= 4; i++) {
-      line(ctx, w / 2 + 0.09 * w * i, bottom, w / 2 + 0.18 * w * i, h);
-    }
-    for (const f of [0, 0.04, 0.1, 0.18]) line(ctx, 0, bottom + h * f, w, bottom + h * f);
-    for (const x of [left, right]) {
-      line(ctx, x, top, w / 2 + (x - w / 2) * 0.74, h * 0.24);
-      line(ctx, x, bottom, w / 2 + (x - w / 2) * 0.74, h * 0.69);
-    }
-    ctx.rect(w / 2 - span * 0.37, h * 0.24, span * 0.74, h * 0.45);
-    stroke(ctx, fade(accent, 0.24));
-    ctx.beginPath();
-    line(ctx, left, bottom, left, top);
-    ctx.lineTo(right, top);
-    ctx.lineTo(right, bottom);
-    stroke(ctx, fade(accent, 0.8), 1.7);
-    for (const x of [left, right]) {
-      const sign = x === left ? -1 : 1;
-      const edge = x + sign * unit * 1.6;
-      ctx.fillStyle = fade(accent, 0.08);
-      ctx.fillRect(x, top, edge - x, bottom - top);
-      ctx.beginPath();
-      line(ctx, edge, bottom, edge, top - unit * 0.65);
-      ctx.lineTo(w / 2, top - unit * 0.65);
-      for (let i = 1; i < 13; i++) {
-        const yy = top + i * (bottom - top) / 13;
-        line(ctx, edge, yy, edge - sign * unit * 0.5, yy + unit * 0.48);
-      }
-      stroke(ctx, fade(accent, 0.48));
-    }
-    ctx.fillStyle = base;
-    ctx.strokeStyle = accent;
-    ctx.fillRect(left - unit * 1.9, y - unit, 2.2 * unit, 2 * unit);
-    ctx.strokeRect(left - unit * 1.9, y - unit, 2.2 * unit, 2 * unit);
-    disk(ctx, left - unit, y, 0.68 * unit, base, accent, 1.5);
-    disk(ctx, left - unit, y, 0.34 * unit, connected ? beam : base, accent);
-    disk(ctx, right, y, unit, base, accent);
-    disk(ctx, right, y, 0.6 * unit, null, accent);
-    if (!connected) return;
-
-    ctx.beginPath();
-    line(ctx, left, y, hit, y);
-    stroke(ctx, fade(beam, 0.125), 10);
-    stroke(ctx, fade(beam, 0.32), 4);
-    ctx.setLineDash([12, 6]);
-    ctx.lineDashOffset = -time * 26;
-    stroke(ctx, beam, 2.3);
-    ctx.setLineDash([]);
-    glow(ctx, left, y, unit * 2, beam, 0.7);
-    glow(ctx, hit, y, unit * 2, beam, 0.7);
-    disk(ctx, hit, y, 0.26 * unit, ink);
-    if (spike) {
-      const size = unit * 0.72;
-      ctx.fillStyle = fade(beam, 0.2);
-      ctx.fillRect(hit - size, top, 2 * size, bottom - top);
-      ctx.beginPath();
-      line(ctx, hit - size, top, hit - size, bottom);
-      line(ctx, hit + size, top, hit + size, bottom);
-      stroke(ctx, beam);
-      disk(ctx, hit, y, unit * 1.5, base, beam, 2);
-      ctx.beginPath();
-      line(ctx, hit - size, y - size, hit + size, y + size);
-      line(ctx, hit - size, y + size, hit + size, y - size);
-      stroke(ctx, beam, 3);
-    }
-    ctx.beginPath();
-    line(ctx, left, bottom + unit, right, bottom + unit);
-    for (let i = 0; i <= 40; i++) {
-      const x = left + i / 40 * span;
-      const size = i % 10 ? 0.23 : 0.75;
-      line(ctx, x, bottom + unit, x, bottom + unit * (1 + size));
-    }
-    stroke(ctx, fade(accent, 0.72));
-    ctx.fillStyle = beam;
-    ctx.fillRect(left, bottom + unit - 1, hit - left, 2);
-  }
-
-  const plots = { waterfall, seismo, rf: radar, power: trend, temperature: trend, thermal, emf, tripwire, clip };
+  const plots = { waterfall, thermal, emf, clip };
 
   function draw(canvas, type, options = {}) {
     const w = canvas.width;

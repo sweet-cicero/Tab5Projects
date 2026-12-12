@@ -295,12 +295,13 @@
     schedule(context, name, variant);
   }
 
-  function playClip(seconds, mode) {
+  function playClip(seconds, mode, boost = false) {
     if (!clip || context?.state !== 'running' || !Number.isFinite(seconds)) return;
     const count = Math.round(rate * Math.max(0.25, Math.min(5, seconds)));
     const buffer = context.createBuffer(1, count, rate);
     const samples = buffer.getChannelData(0);
     clip.copyFromChannel(samples, 0);
+    if (boost) for (let i=0; i<count; i++) samples[i]=Math.max(-1,Math.min(1,samples[i]*1.5));
     // Fade the cut before reversal so both ends stay quiet in either direction.
     for (let i = 0; i < rate * 0.01; i++) samples[count - 1 - i] *= i / (rate * 0.01);
     if (mode === 'reverse') samples.reverse();
@@ -311,5 +312,16 @@
     start(source, context.currentTime);
   }
 
-  window.GhostSound = { enable, disable, stop, cue, playClip };
+  function playEvent(event) {
+    if (context?.state !== 'running') return;
+    const buffer = context.createBuffer(1, 80000, 16000);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = Ghost.clipSample(i / 16000, event);
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    start(source, context.currentTime);
+  }
+
+  window.GhostSound = { enable, disable, stop, cue, playClip, playEvent };
 })();

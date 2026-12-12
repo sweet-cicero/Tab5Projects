@@ -109,6 +109,7 @@
     labels.forEach(label => { label.y = Math.min(...label.strokes.map(line => line.y1)); });
     box.innerHTML = `
       <canvas width="${tall ? 720 : 1280}" height="${tall ? 1280 : 720}" role="img" aria-label="Signal lost"></canvas>
+      <button class="guide-key" data-review="guide" aria-label="Help for signal loss">${Ghost.icon('help')}Help</button>
       <button class="exit-loss" data-review="restore" aria-label="Exit signal loss">${Ghost.icon('close')}</button>
       <div class="loss-choices" hidden>
         <button data-review="restore">${Ghost.icon('radio')} Reconnect</button>
@@ -139,7 +140,7 @@
         const progress = (t - .42) / 3.2;
         ctx.save();
         ctx.translate(w / 2, h / 2);
-        const scale = (w * .83) / labels[0].width;
+        const scale = (w * (tall ? .74 : .66)) / labels[0].width;
         ctx.scale(scale, scale);
         for (const [i, label] of labels.entries()) {
           const phase = tall ? (i ? (progress - .58) / .42 : progress / .58) : progress;

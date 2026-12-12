@@ -1,86 +1,118 @@
 # GhostTrap for the M5Stack Tab5
 
-[Open the interface review](mockups/index.html) · [Watch the preview with sound](docs/ghosttrap-preview.mp4) · [Research and YouTube timing](docs/ghosttrap-research.md) · [Artwork and prompts](docs/ghosttrap-art.md)
+[Open Trace View](mockups/index.html#night/home) · [Watch the walkthrough with sound](docs/ghosttrap-preview.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
 
-GhostTrap gives Donnie's ghost hunting tablet four new interface concepts. Each concept includes all six tools. The concepts share one simulated investigation. The Tab5 firmware still uses the existing interface.
+GhostTrap has four interactive interface designs. **Home** opens in **Trace View**. The browser simulates the Tab5 sensors and microSD card. **Trap Cam** also has a separate test for a real browser camera.
 
-![Radio Link, Echo Radar, Field Kit, and Night Watch with PKE Hub selected](docs/ghosttrap-overview.webp)
+The [firmware](firmware) still uses the existing screens. The browser does not change the tablet. The Tab5 still needs firmware changes and a supervised overnight test.
 
-## 1. Review the four concepts
+![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)
 
-Open `mockups/index.html` in a current browser. Keep the `mockups/ghosttrap` folder beside the page. The page loads all fonts, images, scripts, and audio locally.
+## 1. Use the review page
 
-| Concept | Main display | Try these controls |
-| --- | --- | --- |
-| [01 Radio Link](mockups/index.html#radio/pke) | Two green radio portraits, a frequency dial, and a signal trace | Select **Scan word**. Open **Word log**. |
-| [02 Echo Radar](mockups/index.html#radar/pke) | An amber radar sweep over a sample floor plan | Select **Vibration**. Select **Test spike**. The marker positions are simulated. |
-| [03 Field Kit](mockups/index.html#kit/pke) | An equipment list and a light instrument panel | Select **Music Box**. Select **Arm music box**. After three seconds, select **Test step**. |
-| [04 Night Watch](mockups/index.html#night/pke) | A low-light camera view with a central reticle | Select **Test spike**. When the ghost appears, select **Take photo**. Open **Evidence**. |
+Open `mockups/index.html` in a current browser. Keep the `mockups/ghosttrap` folder beside the page. The controls, fonts, graphs, and sounds work offline.
 
-### Motion and sound
+### Start a capture
 
-Press **S** or select the speaker button to turn on sound. Select **Radio call** for a two-part guide to the selected tool. The operator uses captions, radio tones, and static.
+1. Open **Home**.
+2. For continuous operation, select **Until I stop**. For a timed session, select **Set timer**.
+3. If you use a timer, choose a preset or adjust the hours and minutes. Select **Use timer**.
+4. Select **Options** to check the inputs and select test clips, image files, or automatic dimming.
+5. On Home, select **Arm all sensors**. On the options screen, select **Start capture**.
+6. Keep the page open. Select **Test spike** to check the simulated sensors.
+7. To finish early, select **Stop and review**. A timer opens the findings automatically.
 
-Select **Signal loss** to see the original **Signal Lost** sequence. A blue light traces the letters as a metallic tone falls in pitch. A short musical phrase marks the two choices. Select **Reconnect** to return to the tool with your evidence. If you prefer a still title, enable reduced motion in your system settings.
+The timer accepts one minute through 24 hours. A continuous capture has no time limit. Each eight-hour interval starts a new log. A full browser store can prevent new saves. Export the log if the screen shows **Memory only**.
+
+Capture keeps the speaker silent. If the screen dims, tap the screen to wake the display. A dim screen does not stop Capture.
+
+### Review an overnight example
+
+1. On Home, select **Night demo**. The example covers 10 p.m. to 6 a.m.
+2. Select a time in the list or a diamond on the time line.
+3. Select **Motion replay**. Compare **Before**, **At trigger**, and **After**.
+4. Select **Findings**. Select **All readings** to inspect each second.
+5. Select **2+ sensors** to find changes that occurred together. Select **Star** to keep a finding in the **Starred** list.
+6. Select **Export** to save a ZIP file. To reopen the file, select **Review**, then **Open log**.
+
+The example contains 28,800 readings and ten findings. At 22:19:31, sound and motion change together. At 01:14:31, the readings suggest a possible tablet bump. A finding identifies a change. The sensors cannot establish the cause.
+
+The browser keeps completed sessions if local storage is available. A reload marks an unfinished session as interrupted. Missing seconds stay empty. Manual tool files clear on reload. See the [log format and display notes](docs/ghosttrap-art.md).
+
+### Try a real camera
+
+1. Ask everyone in the area before you start.
+2. Open **Trap Cam**. Select **Use camera**. Give the browser camera access for the test.
+3. Move a hand across the view. Check the **Motion trail** or **Motion only** grid.
+4. To save changes by time, select **Capture**. Select the smallest area change to record.
+5. Select **Start camera capture**. Keep the browser tab visible and the device awake.
+6. Select **Stop and review**. Open a finding to replay the change grids.
+
+The local test measures image changes and brightness. The browser saves no camera pictures, video, or microphone audio. The first 100 findings in each log include change grids. Leaving the tab stops the local camera. **Home** always uses the simulated sensor set.
 
 ### Review controls
 
 | Control | Key | Function |
 | --- | --- | --- |
-| Concept thumbnails | `1` to `4`, left or right arrow | Change the concept. Keep the selected tool. |
-| Compare | `C` | Show the same tool in all four concepts. Select a preview to continue. |
-| Notes | `N` | Add notes for each concept. Mark one favorite. Download all notes as text. |
-| Sound | `S` | Turn all generated audio on or off. Sound starts off. |
-| Radio call | `G` | Play the guide for the selected tool. |
-| Signal loss | `L` | Play the title animation and the sound sequence. |
-| Rotate | `R` | Turn the tablet 90°. Use the padlock on the tablet to lock the orientation. |
-| Expand | `F` | Hide the review header and the concept thumbnails. |
-| Return | `Esc` | Close the active view. |
-
-If the browser permits local storage, the browser saves notes and the favorite on the device. If the browser blocks storage, download the notes before you close the page.
+| Help | `H` or `?` | Highlight a control. Select a topic or use **Back** and **Next**. |
+| Concept thumbnails | `1` to `4`, left or right arrow | Change the design. Keep the tool and session. |
+| Compare | `C` | Show the same tool in four designs. Select a preview. |
+| Notes | `N` | Add notes for each design. Mark a favorite. Download all notes. |
+| Sound | `S` | Enable the original sound effects. Sound starts off. |
+| Radio call | `G` | Open the two-part guide to the current tool. |
+| Signal loss | `L` | Play the connection test. Select **Reconnect** to return. |
+| Rotate | `R` | Rotate the display. The padlock locks the orientation. |
+| Expand | `F` | Hide the review header and thumbnails. |
+| Return | `Esc` | Close the current popup or leave a view. |
 
 ### Portable file and local server
 
-To make a single HTML file, run the following command from the project folder. Open `mockups/dist/GhostTrap.html`. You can copy the file to another device.
+From the project folder, build a single HTML file.
 
 ```bash
 python3 mockups/export.py
 ```
 
-If you prefer a local server, run the following command. Open [the local review page](http://127.0.0.1:8765/).
+Open `mockups/dist/GhostTrap.html`. To use a local server, run the following command. Open [the local review page](http://127.0.0.1:8765/).
 
 ```bash
 python3 mockups/serve.py
 ```
 
-## 2. Tools and hardware
+Browser storage can differ between files, browsers, and server addresses. Use **Export** and **Open log** to move a session.
 
-The review simulates the sensors, camera, microphone, and microSD card. The browser requests no device permissions. **Evidence** shows the last four photos and the latest playable EVP clip. The total includes photos, simulated WAV files, and tripwire crossings. Reloading the page resets the investigation.
+## 2. Designs and tools
 
-| Tool | Mockup functions | Firmware screen | Tab5 hardware |
-| --- | --- | --- | --- |
-| [PKE Hub](mockups/index.html#radio/pke) | Five lights, Geiger clicks, spirit box, word log, baseline reset, test spike | `TAB5_SCREEN_HOME` | ESP32-P4, ST7123 touch panel, ES8388 audio codec, NS4150B speaker amplifier, RX8130CE clock |
-| [EVP Lab](mockups/index.html#radio/evp) | Stereo waterfall, sound direction, headphone monitor, five-second recording, normal, half-speed, and reverse playback | `TAB5_SCREEN_EVP` | ES7210 microphones, 3.5 mm headphone jack, ES8388 codec, microSD |
-| [Music Box](mockups/index.html#kit/music) | Vibration trace, three thresholds, three-second countdown, chime, photo trigger, peak reset | `TAB5_SCREEN_SEISMO` | BMI270 accelerometer, NS4150B amplifier, SC2356 camera |
-| [Trap Cam](mockups/index.html#night/camera) | Five filters, motion trigger, manual photos, four photo slots | `TAB5_SCREEN_CAMERA` | SC2356 camera, ESP32-P4 image processor, microSD |
-| [RF & Drain](mockups/index.html#radar/rf) | Radio baseline, antenna selection, Wi-Fi and Bluetooth scan, power and chip temperature traces | `TAB5_SCREEN_RF` | ESP32-C6, 3D and MMCX antennas, INA226 power monitor, BMI270 temperature sensor |
-| [Port A](mockups/index.html#kit/port) | Bench simulation, magnetic field, thermal map, camera overlay, doorway tripwire | `TAB5_SCREEN_GROVE` | Optional Grove sensors on GPIO 53 and 54. See the [hardware reference](docs/tab5-spec.md). |
+| Design | Main display |
+| --- | --- |
+| [01 Signal Scope](mockups/index.html#radio/home) | Green PKE graph over eight seconds |
+| [02 Peak Dial](mockups/index.html#radar/home) | Amber arc and white peak marker |
+| [03 Field Meter](mockups/index.html#kit/home) | Large digits on a light display |
+| [04 Trace View](mockups/index.html#night/home) | Four synchronized traces and a blue control panel |
 
-The tablet uses 1280 × 720 pixels in landscape mode and 720 × 1280 pixels in portrait mode. Text stays upright in all four orientations. The moon button activates red night mode.
+| Tool | Main controls | Hardware or data source |
+| --- | --- | --- |
+| [Home](mockups/index.html#night/home) | Timer, all sensors, options, last capture, review | Six simulated inputs and one optional Port A input |
+| [PKE Meter](mockups/index.html#night/pke) | Five levels, hold, zero, test spike, Geiger clicks, spirit box | Combined readings. The spirit box uses a separate word list. |
+| [EVP Lab](mockups/index.html#night/evp) | Stereo display, five-second test clip, normal, half-speed, and reverse playback | ES7210 microphones and ES8388 codec on the tablet |
+| [Music Box](mockups/index.html#night/music) | Vibration trigger, three-second countdown, chime, peak reset | BMI270 accelerometer |
+| [Trap Cam](mockups/index.html#night/camera) | Motion trail, camera test, change grids, motion trigger, recent frames | SC2356 camera on the tablet or an optional browser camera test |
+| [RF & Drain](mockups/index.html#night/rf) | Signal baseline, antenna, scan, power, chip temperature | ESP32-C6 radio, INA226 power monitor, BMI270 |
+| [Port A](mockups/index.html#night/port) | Magnetic field, thermal display, distance trigger | Optional external sensors |
 
 ## 3. Project files
 
 | Path | Contents |
 | --- | --- |
-| [mockups/index.html](mockups/index.html) | GhostTrap review page |
-| [mockups/ghosttrap](mockups/ghosttrap) | Four layouts, shared tools, simulated readings, artwork, local fonts, animation, and Web Audio |
+| [mockups/index.html](mockups/index.html) | Review page |
+| [mockups/ghosttrap](mockups/ghosttrap) | Displays, controls, motion analysis, logs, audio, and local fonts |
 | [mockups/previous.html](mockups/previous.html) | Previous viewer for the existing firmware |
-| [firmware](firmware) | Existing PlatformIO project for the M5Stack Tab5 |
+| [firmware](firmware) | Existing PlatformIO project |
 
-To check the simulator with Node.js, run the following command. The tests need no additional packages.
+Run the browser model tests with Node.js. The tests need no additional packages.
 
 ```bash
-node tests/ghosttrap.test.js
+node --test tests/ghosttrap*.test.js
 ```
 
 ---

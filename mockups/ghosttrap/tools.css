@@ -70,31 +70,9 @@
 .armed .armed-state { color: var(--a); }
 .seismo .instrument-panel > p { max-width: 39ch; }
 .viewfinder { border: 1px solid var(--line); }
-.viewfinder .reticle { width: 110px; height: 82px; top: 50%; }
-.camera-feed { position: absolute; inset: 0; overflow: hidden; background: #000; isolation: isolate; }
-.picture, .camera-feed canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-.picture { background: var(--hall) center 52% / cover; }
-.filter-0 { background: #5dffb1; }
-.filter-2 { background: #ff5445; }
-.filter-0 .picture, .filter-2 .picture { mix-blend-mode: multiply; filter: grayscale(1) brightness(2) contrast(.97); }
-.filter-1 .picture { opacity: .06; filter: grayscale(1) brightness(2); }
-.filter-3 canvas { mix-blend-mode: screen; image-rendering: pixelated; opacity: .73; }
-.camera-feed::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(transparent 0 3px, #0002 3px 4px); }
-.motion-spot {
-  display: none;
-  position: absolute; top: 24%; left: 54%; height: 64%; aspect-ratio: .5;
-  background: url('assets/apparition.webp') center / contain no-repeat;
-  opacity: .84;
-  pointer-events: none;
-}
-.movement .motion-spot, .spike .watch-face .motion-spot { display: block; }
-.filter-0 .motion-spot { filter: sepia(1) hue-rotate(88deg) saturate(2.2) drop-shadow(0 0 9px #33fc9370); }
-.filter-1 .motion-spot { filter: brightness(1.45) contrast(1.5); }
-.filter-2 .motion-spot { filter: sepia(1) hue-rotate(-42deg) saturate(3); }
-.filter-4 .motion-spot, .watch-face .motion-spot { opacity: .62; mix-blend-mode: screen; }
-.watch-face .motion-spot { top: 18%; left: 52%; height: 56%; }
-.viewfinder .motion-spot, .watch-face .motion-spot { animation: enter-feed .32s ease-out; }
-@keyframes enter-feed { from { opacity: 0; } }
+.camera-feed { position: absolute; inset: 0; overflow: hidden; isolation: isolate; background: #071411; }
+.camera-feed canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.filter-3 canvas { image-rendering: pixelated; }
 .viewfinder > span {
   display: flex; align-items: center; gap: 10px;
   position: absolute; font: 500 17px var(--mono); color: #f1f7f2;
@@ -151,12 +129,11 @@
 .radar .filter-options .pad, .radar .thresholds .pad { font-size: 18px; padding: 0 5px; }
 .radar .rf-lab .instrument-panel canvas { height: 131px; }
 .kit .instruments {
-  padding: 0 22px 24px 0; gap: 20px;
+  padding: 20px 22px 24px; gap: 20px;
   grid-template-columns: minmax(0,1.36fr) minmax(0,1fr);
 }
 .kit .instrument-main {
-  background: linear-gradient(#464a3018 1px, transparent 1px),linear-gradient(90deg,#464a3018 1px,transparent 1px),var(--khaki);
-  background-size: 37px 37px;
+  background: var(--khaki);
   padding: 24px; color: var(--charcoal);
 }
 .kit .instrument-main .lab-title { font-size: 30px; letter-spacing: 0; font-weight: 800; }
@@ -253,16 +230,10 @@
 .call-status, .call-controls { grid-column: 1 / -1; }
 .call-status { font-size: 25px; letter-spacing: .09em; border-bottom: 1px solid var(--line); height: 100%; }
 .call-status span { text-transform: none; font: 500 23px var(--mono); margin-left: auto; }
-.call-body .contact { width: 100%; height: 100%; }
-.calling .crt img { visibility: hidden; }
-.calling .crt {
-  background: repeating-linear-gradient(0deg, var(--line) 0 2px, #000 2px 5px, var(--weak) 5px 11px);
-  background-size: 100% 130%;
-  animation: static-band .23s steps(5) infinite;
-}
+.radio-monitor { width: 100%; height: 100%; display: grid; align-items: center; }
+.radio-monitor canvas { width: 100%; height: 270px; }
+.calling .radio-monitor { opacity: .6; }
 .calling .call-status .ic { animation: call-pulse .55s 2; }
-.connected .response { animation: respond .54s steps(1) 2; }
-.connected .operator img:first-child { animation: listen .54s steps(1) 2; }
 .dispatch { display: flex; flex-direction: column; gap: 22px; align-self: stretch; padding: 9px 0; }
 .brief-title { font-size: 34px; letter-spacing: .045em; font-weight: 800; }
 .dispatch canvas { border-block: 1px solid var(--line); width: 100%; height: 85px; }
@@ -278,7 +249,7 @@
   grid-template-rows: 80px 378px 354px 103px;
   row-gap: 22px;
 }
-.portrait .call-body .contact { width: 357px; margin: auto; }
+.portrait .radio-monitor canvas { width: 363px; height: 350px; margin: auto; }
 .portrait .call-body .dispatch p { font-size: 34px; }
 .portrait .call-body .call-controls .pad { min-height: 82px; width: 242px; font-size: 27px; }
 @keyframes call-pulse { 50% { opacity: .33; } }

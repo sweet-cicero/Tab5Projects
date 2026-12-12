@@ -75,122 +75,205 @@
     ctx.stroke();
   }
 
-  // The plan is an illustration. The Tab5 does not measure the direction of an RF signal.
-  const plan = new Path2D(
-    'M-414 -220H-237V-298H70V-221H395V-72H455V180H311V248H56V281H-266V177H-414Z ' +
-    'M-414 -122H-251V-219M-250 -122V-77M-250 -40V58H-414M-414 -18H-322V-119 ' +
-    'M-235 -219H-158V-300M-158 -220V-193M-158 -160V-22H-215M-158 -50H-123M-92 -50H13V-217 ' +
-    'M-79 -300V-144H13M-160 -115H-110M-76 -115H12M-157 -70H-86V-50 ' +
-    'M70 -219V-43H241V-220M143 -218V-122H240M70 -81H7M7 -81V-51 ' +
-    'M242 -143H291M325 -143H394M319 -142V-72H457M240 -86H275 ' +
-    'M-414 133H-310V58M-249 58V135H-164M-128 135H-72V1H-218M-250 135V178H-267 ' +
-    'M-155 1V82H-75M-69 136H30V67M30 33V-1M30 0H147V98H85M147 98H175 ' +
-    'M-267 189H-100V283M-100 189V170M-100 189H60V249M-13 190V280 ' +
-    'M60 247V157H245V249M109 157V98M244 157V5H206M172 5H146M244 5H455M312 180V79H454 ' +
-    'M317 80H280M276 83V155H310M388 80V7M243 -37H359V6M-343 -220V-121 ' +
-    'M-41 -290V-212H-2V-290M-33 -285V-216M-26 -285V-216M-19 -285V-216M-12 -285V-216'
-  );
+  const tau = Math.PI * 2;
+  const clamp = n => Math.max(0, Math.min(1, n));
+  function strip(ctx, x, y, dx, dy, color) {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), dx, dy);
+  }
 
-  function map(canvas, { time, accent, spike, scanning }) {
+  function trace(canvas, s, type, { accent, ink, base }) {
     const ctx = canvas.getContext('2d');
-    const { width: w, height: h } = canvas;
-    const circle = (r, x = 0, y = 0) => {
+    const {width:w, height:h} = canvas;
+    const scope = type === 'scope';
+    const full = scope && w > 500;
+    const bars = type.startsWith('bar');
+    const channel = type.startsWith('channel');
+    const small = type.startsWith('spark');
+    const index = scope ? 0 : ({seismo:2,rf:4,temperature:5,power:6}[type] || Number(type.slice(-1)) + 1);
+    const c = Ghost.channels[index - 1];
+    const color = channel && !s.night ? c.color : accent;
+    const low = [0,30,0,0,0,26,2350][index];
+    const ceiling = [100,90,150,100,12,29,3000][index];
+    const range = (small || channel) ? [0,36,52,25,6][index] : ceiling - low;
+    const ceilingNow = small || channel ? Math.max(range, ...s.trace.map(r => r[index] - low)) : range;
+    const norm = v => clamp((v-low) / ceilingNow);
+    const right = w - (full ? 22 : small ? 5 : 10);
+    const left = full ? 51 : 1;
+    const top = full ? 12 : small ? 3 : 6;
+    const bottom = h - (full ? 36 : small ? 3 : 6);
+    const y = v => bottom - (bottom-top) * norm(v);
+    const x = i => left + i / (s.trace.length-1) * (right-left);
+    const last = s.trace[s.trace.length-1][index];
+    ctx.clearRect(0,0,w,h);
+    if (bars) {
+      for (let j=0; j<40; j++) {
+        strip(ctx,j*w/40,5,w/40-1,41, j < norm(last) * 40 ? color : color+'31');
+      }
+      strip(ctx, norm(c.threshold)*w, 0,2,h,ink);
+      return;
+    }
+    if (!small) {
+      ctx.font = '500 16px Plex, monospace';
+      ctx.fillStyle = base + '60';
+      ctx.fillRect(left,top,right-left,bottom-top);
+      for (let i=0; i<=32; i++) {
+        const px = left + i/32*(right-left);
+        strip(ctx,px,top,1,bottom-top+1,color+(i%4 ? '14' : '37'));
+        if (full && i%8 === 0) {
+          ctx.fillStyle = ink+'ac';
+          ctx.textAlign = i ? i===32 ? 'right' : 'center' : 'left';
+          ctx.fillText(i===32 ? 'NOW' : '−'+(8-i/4)+' s',px,h-6);
+        }
+      }
+      for (let i=0; i<=10; i++) {
+        const py = bottom - (bottom-top)*i/10;
+        strip(ctx,left,py,right-left,1,color+(i%2 ? '10' : '34'));
+        if (full && i%2===0) {
+          ctx.textAlign = 'right';
+          ctx.fillStyle = ink+'ac';
+          ctx.fillText(String(i*10),left-13,py+6);
+        }
+      }
+      if (full || type === 'seismo' || type === 'rf') {
+        const limit = full ? 80 : type === 'rf' ? c.threshold : s.threshold;
+        for (let k=left; k<right-4; k+=11) strip(ctx,k,y(limit),6,1,'#fdb871cc');
+        if (type === 'seismo') {
+          ctx.fillStyle = '#ffbc7e';
+          ctx.textAlign = 'right';
+          ctx.fillText(limit + ' mg',right-6, y(limit) - 7);
+        }
+      }
+    }
+    ctx.beginPath();
+    s.trace.forEach((row,i) => {
+      const py = y(row[index]);
+      if (i) ctx.lineTo(x(i),py);
+      else ctx.moveTo(x(i),py);
+    });
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = small ? 2.8 : channel ? 2.4 : 3;
+    ctx.strokeStyle = color;
+    ctx.shadowBlur = small ? 0 : 9;
+    ctx.shadowColor = color+'a6';
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    const fill = ctx.createLinearGradient(0,top,0,bottom);
+    fill.addColorStop(0,color+'8b');
+    fill.addColorStop(1,color+'04');
+    ctx.lineTo(right,bottom);
+    ctx.lineTo(left,bottom);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+    if (small) return;
+    const py = y(last);
+    if (full) {
+      strip(ctx,right,top,1,bottom-top,color+'ae');
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.arc(right,py,11,0,tau);
+      ctx.fillStyle = color+'47';
+      ctx.fill();
+    }
+    ctx.beginPath();
+    ctx.arc(right,py,full ? 5 : 3,0,tau);
+    ctx.fillStyle = ink;
+    ctx.fill();
+  }
+
+  function dial(canvas, s, {accent, ink}) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,550,510);
+    ctx.save();
+    ctx.translate(275,251);
+    const angle = n => (.38*n/100*2 + .37)*tau;
+    const ring = (r,a,b,color,width) => {
+      ctx.beginPath();
+      ctx.arc(0,0,r,angle(a),angle(b));
+      ctx.lineWidth = width;
+      ctx.strokeStyle = color;
       ctx.stroke();
     };
-    ctx.clearRect(0, 0, w, h);
-    ctx.save();
-    ctx.translate(w / 2, h / 2);
-    ctx.scale(w / 610, h / 610);
-    ctx.strokeStyle = accent;
-    ctx.fillStyle = accent;
-    ctx.save();
-    ctx.rotate(-.22);
-    ctx.fillStyle = accent + '0b';
-    ctx.fill(plan);
-    ctx.strokeStyle = accent + '4a';
-    ctx.lineWidth = 4;
-    ctx.stroke(plan);
-    ctx.strokeStyle = '#170d04';
-    ctx.lineWidth = 1;
-    ctx.stroke(plan);
-    ctx.strokeStyle = accent + '40';
-    ctx.strokeRect(-368, -107, 32, 66);
-    ctx.strokeRect(-212, 212, 81, 54);
-    ctx.strokeRect(93, -201, 30, 57);
-    for (let i = 0; i < 11; i++) ctx.strokeRect(260, 20 + 12 * i, 31, 10);
-    for (let i = 0; i < 8; i++) ctx.strokeRect(-141, 10 + 8 * i, 45, 7);
-    for (const [x, y, a] of [[-251, -77, 0], [-157, -160, 1.5], [172, 3, 3.1], [85, 98, 3.1], [31, 68, 4.7], [-92, -50, 1.6], [-129, 134, 1.6], [325, -144, 1.6]]) {
+    const line = (r,w,a,b,color) => {
+      const t = angle(a);
       ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.arc(x, y, 34, a, a + Math.PI / 2);
+      ctx.moveTo(Math.cos(t)*r, Math.sin(t)*r);
+      ctx.lineTo(Math.cos(t)*b, Math.sin(t)*b);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = w;
       ctx.stroke();
+    };
+    ring(239,0,100,accent+'34',1);
+    ring(143,0,100,accent+'45',1.5);
+    for (let i=0; i<100; i++) {
+      const color = i>=80 ? '#ff8255' : accent;
+      ring(217,i,i+.78,i<s.pke ? color : color+'26',28);
     }
+    ctx.textAlign='center';
+    ctx.textBaseline='middle';
+    ctx.font='500 21px Plex, monospace';
+    for (let i=0; i<=100; i++) {
+      line(197,i%5 ? 1 : 2,i,i%10 ? (i%5 ? 191 : 186) : 179,ink+(i%5 ? '69' : 'df'));
+      if (i%10===0) {
+        ctx.fillStyle=ink+'e0';
+        ctx.fillText(String(i),Math.cos(angle(i))*162,Math.sin(angle(i))*162);
+      }
+    }
+    if (s.pke > 0) {
+      ctx.shadowBlur = 13;
+      ctx.shadowColor = accent;
+      ring(233,0,s.pke,accent,2.5);
+      ctx.shadowBlur = 0;
+    }
+    line(201,5,s.pke,239,accent);
+    line(200,5,s.maxPke,245,ink);
     ctx.restore();
-    const rays = ctx.createRadialGradient(0, 0, 0, 0, 0, 259);
-    rays.addColorStop(0, accent + '22');
-    rays.addColorStop(.76, accent + '06');
-    rays.addColorStop(1, accent + '1e');
-    ctx.fillStyle = rays;
-    ctx.beginPath();
-    ctx.arc(0, 0, 254, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = accent + '82';
-    for (const r of [51, 109, 173, 235, 254, 258]) circle(r);
-    ctx.setLineDash([4, 4]);
-    ctx.strokeStyle = accent + '6a';
-    for (const r of [81, 141, 205]) circle(r);
-    ctx.beginPath();
-    for (let i = 0; i < 8; i++) {
-      ctx.moveTo(0, 0);
-      ctx.lineTo(267 * Math.cos(i * Math.PI / 4), 267 * Math.sin(i * Math.PI / 4));
+  }
+
+  function scale(canvas, s) {
+    const ctx=canvas.getContext('2d');
+    const color = s.night ? '#290907' : '#18251e';
+    const width=canvas.width-34;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.textAlign='center';
+    ctx.font='500 19px Plex, monospace';
+    for (let i=0; i<=50; i++) {
+      const x=17+i*width/50;
+      if (i<50) strip(ctx,x,4,width/50-2,40,i*2<s.pke ? color : color+'24');
+      strip(ctx,x,49,1.5,i%5 ? 5 : 12,color);
+      if (i%10===0) ctx.fillText(String(i*2),x,84);
     }
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = accent;
-    for (let i = 0; i < 180; i++) {
-      ctx.globalAlpha = i % 5 === 0 ? .98 : .57;
-      ctx.fillRect(-.65, -237, 1.3, i % 5 === 0 ? -13 : -6);
-      ctx.rotate(Math.PI / 90);
+    strip(ctx,17+s.maxPke*width/100-2,0,4,49,'#bc520a');
+  }
+
+  function range(canvas, s, { accent,ink }) {
+    const ctx=canvas.getContext('2d');
+    const { width:w, height:h }=canvas;
+    ctx.clearRect(0,0,w,h);
+    const x=m => 40+m/4*(w-80);
+    const width = +s.distance || 0;
+    const mark = +s.range || 0;
+    ctx.textAlign='center';
+    ctx.font='500 19px Plex, monospace';
+    for (let n=0;n<=40;n++) {
+      strip(ctx,x(n/10),h*.33,1,h*.34,accent+'26');
+      strip(ctx,x(n/10),h*.67,1,n%5?7:16,ink);
+      if (n%10===0) ctx.fillText(n/10+' m',x(n/10),h*.67+43);
     }
-    ctx.globalAlpha = 1;
-    const head = time * (scanning ? 2.7 : .82) - .84;
-    ctx.save();
-    ctx.rotate(head);
-    const arc = ctx.createConicGradient(-1.65, 0, 0);
-    arc.addColorStop(0, accent + '00');
-    arc.addColorStop(.2, accent + '1c');
-    arc.addColorStop(1.65 / (Math.PI * 2), accent + '89');
-    ctx.fillStyle = arc;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.arc(0, 0, 234, -1.65, 0);
-    ctx.fill();
-    ctx.shadowBlur = 10;
-    ctx.shadowColor = accent;
-    ctx.fillStyle = '#ffe2a6';
-    ctx.fillRect(1, -1, 241, 2);
-    ctx.restore();
-    ctx.fillStyle = '#211509';
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 2;
-    circle(19);
-    ctx.fill();
-    ctx.fillStyle = accent;
-    ctx.fill(new Path2D('M0 -11L9 10L0 6L-9 10Z'));
-    for (const [x,y] of [[-71,-134],[152,57],[-122,88],[69,-176],[34,194],[201,-67],[-190,-28],[-92,17],[80,121]]) {
-      const r = (time * .68 + x * .03 + 10) % 1;
-      ctx.globalAlpha = 1 - r;
-      ctx.strokeStyle = spike ? '#ff7545' : accent;
-      ctx.lineWidth = 1.6;
-      circle(r * (spike ? 39 : 17), x, y);
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = spike ? '#ff8159' : '#ffe3ac';
-      ctx.fillRect(x - 2.8, y - 2.8, 5.6, 5.6);
+    strip(ctx,x(0),h*.42,x(width)-40,h*.16,accent+'73');
+    strip(ctx,x(width),h*.35,4,h*.3,accent);
+    strip(ctx,x(mark),h*.25,3,h*.42,'#ffc17c');
+    if (mark) ctx.fillText('BASE',x(mark),h*.25-12);
+  }
+
+  function receiver(canvas, {accent, time}) {
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const sin = Math.sin;
+    for (let i=0;i<17;i++) {
+      const level = 4 + Math.floor(12 * Math.abs(sin(i*.18+time*1.5)+.4*sin(i*1.5+time*5)) + 2*sin(i+time));
+      for (let j=0;j<25;j++) strip(ctx,i*16+3,256-10*j,11,7, j<level ? accent : accent+'1e');
     }
-    ctx.restore();
   }
 
   function drawPlots(root, state, time) {
@@ -204,7 +287,21 @@
     for (const canvas of root.querySelectorAll('canvas[data-plot]')) {
       const type = canvas.dataset.plot;
       if (type === 'wave') wave(canvas, { ...options, value: state.pke });
-      else if (type === 'map') map(canvas, options);
+      else if (/^(bar|channel|spark)\d$/.test(type) || ['scope','seismo','rf','power','temperature'].includes(type)) trace(canvas, state, type, options);
+      else if (type === 'dial') dial(canvas, state, options);
+      else if (type === 'scale') scale(canvas, state);
+      else if (type === 'tripwire') range(canvas, state, options);
+      else if (type === 'receiver') receiver(canvas, options);
+      else if (type === 'motion') {
+        const feed = canvas.closest('.camera-feed');
+        const photo = state.photos[Number(feed.dataset.photo)];
+        const mode = ['trail','mask','red','trail','raw'][photo?.filter ?? state.filter];
+        const trail = photo?.trail;
+        const frame = trail ? trail[Math.floor(time*5) % trail.length] : photo?.reading || state.cameraReading;
+        if (frame) Ghost.motion.draw(canvas,frame,photo && mode==='raw' ? 'trail' : mode);
+      }
+      else if (type.startsWith('log-')) Ghost.drawCapture(canvas, state, options);
+
       else {
         const overlay = type === 'thermal' && canvas.closest('.camera-feed');
         // A thermal photo keeps the temperature pattern from the time of capture.

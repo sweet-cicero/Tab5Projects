@@ -6,18 +6,20 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-function simulation() {
+function simulation(storage) {
   const cues = [];
   const clips = [];
   const scope = vm.createContext({
+    localStorage: storage, atob, btoa,
     GhostSound: {
       cue: name => cues.push(name),
       playClip: (seconds, mode) => clips.push([seconds, mode]),
+      playEvent: event => clips.push(event.at),
       stop() {},
     },
   });
   scope.window = scope;
-  for (const name of ['icons', 'views', 'session']) {
+  for (const name of ['icons', 'motion', 'readings', 'views', 'camera-log', 'capture', 'session']) {
     const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
     vm.runInContext(readFileSync(file, 'utf8'), scope, { filename: file });
   }
@@ -30,24 +32,26 @@ function simulation() {
     session.action(name, value);
     return advance(0);
   }
-  return { s: session.s, press, advance, cues, clips, tools: scope.Ghost.tools };
+  return { s: session.s, press, advance, cues, clips, tools: scope.Ghost.tools, api: scope.Ghost, capture: session.capture };
 }
 
-test('Manual tuning stops the automatic sweep. A spike adds a word.', () => {
+test('Manual tuning stops the sweep. Sensor spikes do not add words.', () => {
   const { s, press, advance, cues } = simulation();
+  press('tool', 'pke');
+  press('tuner');
   press('up');
   assert.equal(s.freq, 103.8);
   press('sweep');
   advance(525);
-  assert.equal(s.word, 'Footsteps');
+  assert.equal(s.word, 'Listen');
   assert.equal(s.words[0].freq, s.freq);
   press('down');
   assert.equal(s.sweep, false);
   press('spike');
   assert.equal(s.rank, 5);
   advance(525);
-  assert.equal(s.words.length, 4);
-  assert.equal(s.word, 'Attic');
+  assert.equal(s.words.length, 1);
+  assert.equal(s.word, 'Listen');
   press('zero');
   assert.equal(s.rank, 1);
   assert.deepEqual(cues, []);
@@ -56,7 +60,7 @@ test('Manual tuning stops the automatic sweep. A spike adds a word.', () => {
 test('Each tool has a two-part radio call. Closing a call cancels the response.', () => {
   const { s, press, advance, cues, tools } = simulation();
   s.sound = true;
-  assert.equal(tools.length, 6);
+  assert.equal(tools.length, 7);
   for (const { id } of tools) {
     press('tool', id);
     press('call');
@@ -95,7 +99,7 @@ test('EVP playback uses the last clip. The recorder suppresses interface sounds.
   assert.equal(s.mode, 'idle');
   press('record');
   advance(5000);
-  assert.equal(s.wavs, 3);
+  assert.equal(s.wavs, 2);
   assert.equal(s.mode, 'idle');
   press('play', 'normal');
   press('play', 'reverse');
@@ -132,6 +136,7 @@ test('Trap Cam keeps the last four photos and the thermal capture time.', () => 
   press('motion');
   advance(650);
   press('move');
+  advance(1700);
   assert.equal(s.photos[0].filter, 3);
   assert.equal(s.photos[0].moving, true);
   const frame = s.photos[0].frame;
@@ -185,4 +190,260 @@ test('Port A shares the thermal overlay and keeps the tripwire active across too
   assert.equal(s.wire, false);
   assert.equal(s.overlay, false);
   assert.equal(s.filter, 0);
+});
+
+function store() {
+  const data = new Map();
+  return {
+    get length() { return data.size; },
+    key: n => [...data.keys()][n],
+    getItem: k => data.get(k) || null,
+    setItem: (k,v) => data.set(k,v),
+    removeItem: k => data.delete(k),
+  };
+}
+
+test('Home opens in Trace View with no files or findings. Hold freezes the meter.', () => {
+  const { s, press, advance } = simulation();
+  assert.equal(s.tool, 'home');
+  assert.equal(s.design, 3);
+  assert.equal(s.duration, 0);
+  assert.equal(s.records.length + s.photos.length + s.words.length + s.clip, 0);
+  press('tool', 'pke');
+  press('hold');
+  const frozen = JSON.stringify(s.trace);
+  advance(900);
+  assert.equal(JSON.stringify(s.trace), frozen);
+  press('hold');
+  advance(300);
+  assert.notEqual(JSON.stringify(s.trace), frozen);
+  assert.equal(s.trace.length, 201);
+  press('spike');
+  assert.equal(s.trace.at(-1)[0], s.pke);
+  assert.equal(s.pke, 100);
+});
+
+test('The timer accepts preset and custom times. Cancel keeps the previous setting.', () => {
+  const { s, press, advance } = simulation(store());
+  press('timer');
+  press('duration', '900');
+  press('adjust', '3600');
+  press('adjust', '60');
+  press('setTime');
+  assert.equal(s.duration, 4560);
+  assert.equal(s.captureView, '');
+  press('setup');
+  press('timer');
+  for (let i=0;i<24;i++) press('adjust','3600');
+  assert.equal(s.draft, 86400);
+  press('cancelTime');
+  assert.equal(s.captureView, 'setup');
+  assert.equal(s.duration, 4560);
+  press('timer');
+  press('duration','900');
+  press('adjust','-3600');
+  assert.equal(s.draft, 60);
+  press('setTime');
+  press('start');
+  for(let i=0;i<59;i++) advance(1000);
+  assert.equal(s.asleep,true);
+  press('wake');
+  assert.equal(s.captureView,'live');
+  advance(1000);
+  assert.equal(s.captureView,'results');
+  assert.equal(s.run.elapsed,60);
+  assert.equal(s.run.status,'complete');
+  assert.equal(s.run.events.length,0);
+});
+
+test('An open-ended capture continues across an eight-hour boundary. It records gaps honestly.', () => {
+  const storage=store();
+  const { s, press, advance, api } = simulation(storage);
+  press('start');
+  advance(28800000);
+  assert.equal(s.captureView,'live');
+  assert.equal(s.records.length,2);
+  assert.equal(s.records[1].rows.length,28800);
+  assert.equal(s.records[1].rows[1],null);
+  assert.equal(s.records[1].events.length,0);
+  assert.equal(s.run.start, s.records[1].start + 28800000);
+  assert.equal(s.run.part,2);
+  advance(1000);
+  assert.equal(api.elapsed(s.run),28801);
+  press('wake');
+  press('spike');
+  press('finish');
+  assert.equal(s.run.events.length,1);
+  assert.equal(s.run.status,'stopped');
+  assert.equal(simulation(storage).s.records.length,2);
+});
+
+test('The timer can cross a log boundary and stop in the next minute.', () => {
+  const { s, press, advance } = simulation(store());
+  press('timer');
+  press('duration','28800');
+  press('adjust','60');
+  press('setTime');
+  press('start');
+  advance(28800000);
+  assert.equal(s.captureView,'live');
+  advance(60000);
+  assert.equal(s.run.part,2);
+  assert.equal(s.run.elapsed,60);
+  assert.equal(s.run.status,'complete');
+  assert.equal(s.captureView,'results');
+});
+
+test('Capture stays silent. It groups coincident sources and saves one marked finding.', () => {
+  const storage=store();
+  const { s, press, advance, cues, api } = simulation(storage);
+  s.sound=true;
+  press('start');
+  press('spike');
+  for(let i=0;i<6;i++) advance(1000);
+  assert.equal(s.run.events.length,1);
+  const event=s.run.events[0];
+  assert.equal(event.test,true);
+  assert.equal(event.sources.length,4);
+  assert.equal(event.clip || event.frame,false);
+  assert.deepEqual(cues,[]);
+  press('finish');
+  press('bookmark');
+  press('channel','saved');
+  assert.equal(api.matching(s).length,1);
+  const copy=simulation(storage);
+  assert.equal(copy.s.run.events[0].saved,true);
+  copy.press('review','0');
+  copy.press('remove');
+  copy.press('return');
+  assert.equal(storage.length,1);
+  copy.press('remove');
+  copy.press('confirm');
+  assert.equal(storage.length,0);
+});
+
+test('The night demo crosses midnight. A recorded grid and its matching timestamp survive import.', () => {
+  const { s, press, api, capture }=simulation(store());
+  press('audio');
+  press('frames');
+  press('demo');
+  const r=s.run;
+  assert.equal(r.rows.length,28800);
+  assert.equal(api.stamp(r,0),'22:00:00');
+  assert.equal(api.stamp(r,r.elapsed),'06:00:00');
+  assert.notEqual(api.stamp(r,0,'date'),api.stamp(r,r.elapsed,'date'));
+  assert.equal(r.events.length,10);
+  assert(r.events.every(e=>e.clip && e.frame));
+  assert(r.events[0].trail[7][0]>=20);
+  assert.equal(r.events[0].trail[7][0], r.rows[r.events[0].at][3]);
+  assert.equal(api.validateRun(r),true);
+  press('channel','linked');
+  assert(api.matching(s).every(e=>e.sources.length>=2));
+  press('channel','motion');
+  press('event','1');
+  const selected=api.matching(s)[1];
+  press('detail');
+  assert.equal(s.second, selected.at);
+  press('time','-1');
+  assert.equal(s.second,0);
+  press('return');
+  assert.equal(s.cursor,1);
+  assert.equal(s.saveAudio || s.saveFrames,false);
+  const text=JSON.stringify(r);
+  capture.importLog(text);
+  assert.equal(s.records.length,1);
+  const fresh=simulation(store());
+  fresh.capture.importLog(text);
+  assert.equal(fresh.s.run.events[0].at,r.events[0].at);
+  assert.equal(JSON.stringify(fresh.s.run.events[0].trail),JSON.stringify(r.events[0].trail));
+});
+
+test('A reload during Capture preserves a checkpoint and marks the log as interrupted.', () => {
+  const storage=store();
+  const { press, advance, capture }=simulation(storage);
+  press('start');
+  advance(1000);
+  capture.checkpoint();
+  const copy=simulation(storage);
+  assert.equal(copy.s.captureView,'');
+  assert.equal(copy.s.run.status,'interrupted');
+  assert.equal(copy.s.run.elapsed,1);
+  assert.equal(copy.s.run.rows.length,1);
+});
+
+test('If storage fails, the user can still review and export the log.', () => {
+  const storage=store();
+  storage.setItem=()=>{throw Error('Full');};
+  const { s, press, advance }=simulation(storage);
+  press('start');
+  press('spike');
+  advance(1000);
+  press('finish');
+  assert.equal(s.storage,false);
+  assert.equal(s.run.events.length,1);
+  assert.equal(s.captureView,'results');
+});
+
+test('A bad log cannot add invalid readings, text, times, or camera data.', () => {
+  const { s, press, advance, api, capture }=simulation(store());
+  press('start');
+  press('spike');
+  advance(1000);
+  press('finish');
+  const log=s.run;
+  const event=log.events[0];
+  assert(api.validateRun(log));
+  for(const changes of [
+    {rows:[[2,1]]},{elapsed:9999},{status:'running'},{port:'<invalid>'},{camera:true},{duration:-1},
+    {events:[{...event,sources:['unsupported']}]},{events:[{...event,at:-1}]},
+    {events:[{...event,trail:[[]]}]},{events:[{...event,note:'<invalid>'}]},
+  ]) capture.importLog(JSON.stringify({...log,...changes}));
+  assert.equal(s.records.length,1);
+  assert.equal(s.run,log);
+});
+
+test('The local camera log stores motion and light only. A replay uses measured grids.', () => {
+  const { api }=simulation(store());
+  const r={elapsed:0,duration:60,threshold:10,events:[],rows:[]};
+  const sensor=api.cameraLog(r);
+  for(let i=0;i<20;i++) {
+    const changed=i===9;
+    sensor.advance(i?250:0,{kind:changed?'motion':'still',level:changed?28:0,light:55,cells:Array(336).fill(i)});
+  }
+  sensor.stop();
+  assert.equal(r.events.length,1);
+  assert.equal(r.events[0].at,2);
+  assert.equal(r.events[0].trail[7][0],28);
+  assert.equal(r.events[0].trail[7][2],9);
+  assert.equal(r.events[0].trail[0][2],2);
+  assert.equal(r.events[0].trail.at(-1)[2],16);
+  assert.equal(r.rows[2].join(','),'28,55');
+  assert.equal(r.events[0].clip || r.events[0].frame,false);
+});
+
+test('An eight-hour checkpoint preserves every reading and uses less space than JSON.', () => {
+  const storage=store();
+  const { s, press }=simulation(storage);
+  press('connect');
+  press('module','2');
+  press('demo');
+  const json=JSON.stringify(s.run);
+  const checkpoint=storage.getItem(storage.key(0));
+  assert.ok(checkpoint.length < json.length * .6);
+  const copy=simulation(storage);
+  assert.equal(JSON.stringify(copy.s.run),json);
+});
+
+test('A compact checkpoint can store missing camera readings without a false zero.', () => {
+  const storage=store();
+  const { s, api, press, capture }=simulation(storage);
+  press('start');
+  const run=s.run;
+  Object.assign(run,{camera:true,threshold:10,rows:Array.from({length:120},()=>[15,50]),elapsed:120});
+  run.rows[50]=null;
+  assert(api.validateRun(run));
+  capture.checkpoint();
+  const copy=simulation(storage);
+  assert.equal(copy.s.run.rows[50],null);
+  assert.equal(copy.s.run.rows[51].join(','),'15,50');
 });

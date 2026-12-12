@@ -1,47 +1,62 @@
-# GhostTrap artwork
+# GhostTrap displays and capture files
 
-I used the built-in ImageGen tool for the six images below. The review page uses local WebP files. Each section gives the saved file and the original prompt.
+[Open Home](../mockups/index.html#night/home) · [See all four displays](ghosttrap-overview.webp) · [Check the Tab5 hardware](ghosttrap-hardware.md)
 
-The radio uses two images of the operator. The camera places the ghost over the corridor during a motion event. The four concept thumbnails show the browser previews.
+## Display sources
 
-The [GhostTrap icon](../mockups/ghosttrap/assets/ghost.svg) and the [control icons](../mockups/ghosttrap/icons.js) use original SVG paths. The [title animation](../mockups/ghosttrap/loss.js) draws each letter from line segments.
+The [four thumbnails](../mockups/ghosttrap/assets) show the actual Home screens. The [app icon](../mockups/ghosttrap/assets/ghost.svg) and [control icons](../mockups/ghosttrap/icons.js) use SVG paths. The [graphs](../mockups/ghosttrap/signals.js) use the same sample buffer as the meter.
 
-## Radio operator
+The radio guide shows signal bars, a waveform, and two captions. The RF screen shows signal changes over time. The tripwire shows a distance scale. No screen estimates a source position from radio strength.
 
-[operator.webp](../mockups/ghosttrap/assets/operator.webp)
+## Sensor inputs
 
-> Create a square, monochrome, illustrated radio portrait of an original adult woman who investigates ghosts. She has short, swept dark hair, one loose forelock, dark eyebrows, large retro communications headphones, a small boom microphone, and a high jacket collar. She looks slightly to the RIGHT in a three-quarter view, with calm, focused eyes. Fill most of the square with her face. Show the full top of the hair and the chin. Crop near the shoulders. Use striking Japanese 1990s stealth adventure game manual ink art, graphic angular features, precise linework, broad black shadows, gray screen tones, and hard white rim light. Use an empty charcoal gray background. Use pure grayscale. Exclude text, logos, frames, UI, patterns in the background, and scan lines. Use a unique, original character.
+The [simulation](../mockups/ghosttrap/readings.js) updates the meter at 25 Hz. The graph holds eight seconds. The meter uses the weights in [hal_ghost.cpp](../firmware/src/hal/hal_ghost.cpp). The five indicator levels change at 17, 36, 58, and 80.
 
-## Radio response
+The [capture model](../mockups/ghosttrap/capture.js) stores one row per second. The following values trigger example findings. A real installation needs tests for the surface, lighting, and sound levels.
 
-[response.webp](../mockups/ghosttrap/assets/response.webp) · Reference image [operator.webp](../mockups/ghosttrap/assets/operator.webp)
+| Input | Example trigger | What to check |
+| --- | --- | --- |
+| Sound | 62 relative dB | A short rise can indicate a tap or a closing door. The microphones need calibration for absolute sound levels. |
+| Vibration | 45 mg | Check whether the tablet moved. |
+| Camera | 20% motion | Inspect the cells that changed. Check for a change in lighting. |
+| Radio | 5.5 dB change | Check the timing of Wi-Fi scans. A delayed scan cannot locate a person. |
+| Power | Context only | Check power changes against screen and radio activity. |
+| Chip temperature | Context only | The chip can warm up while the tablet runs. |
+| Optional Port A | 40 mG change, below 15 °C, or below 1.8 m | Select one compatible sensor for the test. |
 
-> Edit this original radio portrait to create a second frame for radio communication. Change only the lips and mouth. Part her lips slightly as if she is starting to speak into her headset. Keep her face, position, eyes, hair, expression, head angle, microphone, clothes, shading, crop, and background exactly as the original. Preserve the square aspect ratio, pure monochrome tones, and the same detailed pen and ink style. Exclude text, UI, and scan lines.
+The simulator groups triggers less than eight seconds from the latest peak. The list shows the peak time and all contributing sensors. The **2+ sensors** filter shows changes in more than one input. The night example includes a possible bump and a change in room lighting. These labels describe test cases.
 
-## Unknown caller
+## Camera movement
 
-[specter.webp](../mockups/ghosttrap/assets/specter.webp)
+The [motion analyzer](../mockups/ghosttrap/motion.js) compares image brightness on a 320 × 180 grid. The [Tab5 camera code](../firmware/src/hal/hal_camera.cpp) also uses a brightness grid. The firmware weights and smooths its motion score. The browser camera test reports the percentage of pixels that changed.
 
-> Create a square monochrome illustrated radio portrait of an original friendly but mysterious ghost. A windblown, tattered pale fabric hood and long wisps of fog wrap around a pure black, featureless face with two small, bright white glowing eyes. Face slightly LEFT in a three-quarter view. Give the fabric long, elegant, flowing brush lines. The ghost fills the frame from the upper chest to the top of the hood. Keep both eyes in the central part of the frame. Keep the top of the hood visible. Use bold Japanese 1990s stealth adventure game manual ink art, precise angular pen work, broad dark shadows, gray screen tones, and hard white rim light. Use pure grayscale on a charcoal gray background. Make the ghost eerie and child-friendly. Exclude teeth, skulls, mouths, gore, humans, logos, text, frames, UI, and scan lines.
+- **Motion trail** shows recent changes. Faded marks show older changes.
+- **Motion only** uses a high-contrast mask.
+- **Red night** changes the display color. The camera still needs light.
+- **Thermal** uses a simulated Port A sensor.
+- **Live view** shows the current picture only during a local camera test.
 
-## Motion event
+The local test checks brightness about ten times per second. A change in the same direction across more than 75% of the image can indicate an exposure change. The test excludes that frame from motion triggers. The test also flags low light.
 
-[apparition.webp](../mockups/ghosttrap/assets/apparition.webp) · Reference image [specter.webp](../mockups/ghosttrap/assets/specter.webp)
+The [camera log](../mockups/ghosttrap/camera-log.js) checks motion every quarter second. Each replay holds up to 15 grids of 24 × 14 cells. Seven grids precede the trigger. Seven follow the trigger. Each grid stores change strength, motion percentage, and brightness. A missing grid stays empty.
 
-> Use this hooded ghost as a character reference. Draw a new, full-length version of this same friendly ghost for a camera photo. Give it a tattered translucent white hood, a completely dark face with two tiny white points of light, and long silver wisps of mist trailing down from the floating body. Keep the figure narrow. Use a natural three-quarter view. Give the figure realistic, soft moonlight, fine cloth texture, and a subtle photographic blur. The long fabric ends gradually disappear into thin wisps of fog. Keep the entire floating figure visible and centered. Exclude a background, ground, scenery, text, and shadows on the ground. Make the background transparent.
+The first 100 findings in each log can include a replay. Later findings keep their times and readings. The tab must stay visible. Leaving the tab releases the camera. A local camera log contains no simulated Tab5 readings.
 
-## Camera background
+## Capture files
 
-[hall.webp](../mockups/ghosttrap/assets/hall.webp)
+The [ZIP writer](../mockups/ghosttrap/archive.js) uses the original time zone offset. Each row also has an elapsed time. The browser can read its own ZIP file or the enclosed JSON file. The browser does not extract media files during import.
 
-> Create a wide 16:9 cinematic low-light photograph for a ghost hunter camera. Show a long, empty corridor on the second floor of an old American manor school at midnight. Use a centered vanishing point, symmetrical perspective, and a low handheld camera height. Tall arched windows on the left cast strong, cool moonlight across a scuffed floor. Show deep navy shadows, wood panels, a few old doors, an abandoned wooden chair, trailing ivy, and a single distant open door filled with luminous pale blue mist. Light shafts reveal floating dust. Keep the center easy to read and the edges dark. The image must feel suspenseful, beautiful, and safe for children. Use realistic architectural detail, film grain, and rich blue-black tones. Exclude people, creatures, writing, logos, UI, reticles, and overlays.
+| Path | Contents |
+| --- | --- |
+| `session.json` | Start time, offset, duration, part number, settings, readings, findings, selected stars, and available change grids |
+| `readings.csv` | Timestamp, elapsed seconds, data status, and sensor values. A gap has empty readings. |
+| `events.csv` | Timestamp, sources, peak, star, test flag, optional file paths, and note |
+| `clips/*.wav` | Optional simulated five-second mono sound, 16 kHz, 16 bits per sample |
+| `frames/*.bmp` | Optional grayscale image of a simulated motion grid |
+| `README.txt` | File descriptions |
 
-## PKE meter
+The simulated Tab5 row contains the PKE score, sound, vibration, motion, radio change, chip temperature, power, Wi-Fi count, BLE count, and Port A value. The CSV omits the last column when Port A has no sensor. The local camera row contains only changed area and brightness.
 
-[device.webp](../mockups/ghosttrap/assets/device.webp)
+The browser saves checkpoints during Capture. It starts a new log every eight hours. A duration of zero means **Until I stop**. The simulator does not manufacture readings while the browser pauses sampling. **Night demo** and **Skip to end** explicitly generate example readings.
 
-> Create a square studio product photograph of a fictional vintage handheld ghost detector, isolated on a completely solid pale cream background. Center the entire object with a generous clear margin around every edge. Show a rugged, slightly weathered 1980s olive green military field instrument, in three-quarter view from slightly above. Tilt its top toward the upper RIGHT. The industrial design has a sturdy rounded rectangular body, a large analog needle meter with a cream dial, a row of five small rectangular yellow indicator lights, one black knurled dial with white tick marks, two rocker switches, black recessed screws, ridged rubber grips, and a short whip antenna. Add a thin, loose, black coiled cable plugged into the left edge. Use a detailed, realistic product render with deep blacks, soft directional light from the top left, and restrained contact shadows. Keep the form iconic, grounded, and uncluttered. Exclude human hands, stands, labels, words, lettering, logos, watermarks, backgrounds with texture, and other objects.
-
-## Local fonts
-
-The review uses Barlow Semi Condensed for labels and IBM Plex Mono for readings. Both fonts use the SIL Open Font License. See the [Barlow license](../mockups/ghosttrap/fonts/barlow-license.txt) and the [IBM Plex license](../mockups/ghosttrap/fonts/plex-license.txt).
+The browser uses local storage. If storage fails, export the session before you leave the page. The proposed tablet implementation needs separate microSD write checks and recovery tests.

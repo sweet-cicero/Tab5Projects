@@ -1,15 +1,16 @@
 'use strict';
 
 (() => {
-  const { concepts, tools, icon, image } = Ghost;
+  const { concepts, tools, icon, channels } = Ghost;
   const two = n => String(n).padStart(2, '0');
-  const filters = ['Motion glow', 'Motion only', 'Red night', 'Thermal', 'Raw boost'];
-  const cut = '<span class="cut" aria-hidden="true"></span>';
+  const filters = ['Motion trail', 'Motion only', 'Red night', 'Thermal', 'Live view'];
   const field = (key, value = '') => `<span data-field="${key}">${value}</span>`;
   const plot = (type, width, height, name) => `<canvas data-plot="${type}" width="${width}" height="${height}" role="img" aria-label="${name}"></canvas>`;
   const action = (key, label, symbol = '', classes = '', pressed = null, disabled = false) => {
     const [name, value = ''] = key.split(':');
-    return `<button class="pad ${classes}" data-act="${name}" data-value="${value}"
+    const title = name === 'help' ? 'Help' : name === 'adjust' ?
+      (Number(value)>0?'Add one ':'Subtract one ')+(Math.abs(Number(value))===3600?'hour':'minute') : '';
+    return `<button class="pad ${classes}" data-act="${name}" data-value="${value}" ${title?'aria-label="'+title+'"':''}
       ${pressed === null ? '' : 'aria-pressed="' + pressed + '"'} ${disabled ? 'disabled' : ''}>
       ${symbol ? icon(symbol) : ''}<span>${label}</span></button>`;
   };
@@ -19,21 +20,22 @@
 
   function header(s) {
     const active = tools.find(t => t.id === s.tool);
-    const label = s.design === 2 && s.tool === 'pke' ? (s.portrait ? 'Field kit' : 'Field equipment') : active.name;
-    const subtitles = {
-      pke: ['Frequency monitor', 'Signal survey', 'Inventory', 'Camera monitor'][s.design],
-      evp: 'Stereo input', music: 'Vibration sensor', camera: 'Motion sensor', rf: 'Radio signals', port: 'External sensors',
-    };
+    const status = s.tool === 'home' ? 'Ready' : s.tool === 'pke' ? (s.hold ? 'Hold' : 'Live') : ({
+      evp: 'Stereo input', music: 'Vibration sensor', camera: s.webcam ? 'Camera test' : 'Motion test',
+      rf: 'Radio signals', port: 'External sensors',
+    })[s.tool];
     return `<header class="system">
-      <div class="tool-title">${icon(s.design === 2 ? 'case' : active.id)}<h2>${label}</h2></div>
-      <div class="system-tag">${subtitles[s.tool]}</div>
+      <div class="tool-title">${icon(active.id)}<h2>${s.tool === 'home' ? 'GhostTrap' : active.name}</h2></div>
+      <div class="system-tag">${led}${status}</div>
       <div class="system-actions">
-        <button class="evidence" data-act="evidence">${icon('folder')}Evidence <b data-field="files">${s.files}</b></button>
+        ${!['pke','home'].includes(s.tool) ? action('setup','Capture','rec','quick-capture') : ''}
+        <button class="evidence" data-act="sessions">${icon('folder')}Review <b>${two(s.records.length)}</b></button>
+        ${action('help','Help','help','help-key')}
         ${glyph('night', s.night ? 'sun' : 'moon', s.night ? 'Return to normal colors' : 'Use red night mode', s.night)}
         ${glyph('lock', s.locked ? 'lock' : 'unlock', s.locked ? 'Unlock orientation' : 'Lock orientation', s.locked)}
       </div>
       <div class="telemetry">
-        <span class="charge">${icon('battery')}86%</span><time data-field="clock">${s.clock}</time>
+        <span class="charge">${icon('bolt')}USB</span><time data-field="clock">${s.clock}</time>
       </div>
     </header>`;
   }
@@ -46,123 +48,146 @@
     </nav>`;
   }
 
-  function level() {
-    return `<div class="pke-level">
-      <span class="level-label">PKE</span>
-      <div class="segments" aria-hidden="true">${'<i></i>'.repeat(5)}</div>
-      <strong data-field="pke"></strong><span class="out-of">/100</span>
-    </div>`;
-  }
-
   function controls(s) {
-    const toggle = (name, label, value) => action(name,
-      label + '<i class="toggle" aria-hidden="true"></i>', '', 'switch', value);
     return `<div class="pke-actions">
-      ${toggle('sweep', 'Auto sweep', s.sweep)}
-      ${toggle('clicks', 'Geiger', s.clicks)}
-      ${action('zero', 'Zero baseline', 'zero')}
-      ${action('spike', 'Test spike', 'bolt')}
-      ${action('scan', 'Scan word', 'scan', 'primary')}
+      ${action('hold', s.hold ? 'Resume' : 'Hold',s.hold ? 'play' : 'pause','',s.hold)}
+      ${action('zero','Zero','zero')}
+      ${action('spike','Test spike','bolt')}
+      ${action('clicks','Geiger','sound','',s.clicks)}
+      ${action('tuner','Spirit box','radio')}
+      ${action('setup','Capture','rec','primary capture-key')}
     </div>`;
   }
 
-  function word(s) {
-    return `<div class="word-line">
-      <span class="word-label">${icon('radioWaves')}Last word</span>
-      <strong data-field="word">${s.words[0].word}</strong>
-      <button data-act="log">${icon('log')}Word log<span data-field="wordCount">${two(s.words.length)}</span></button>
+  function sensors(s) {
+    return `<div class="sensor-bank">${channels.map((c,i) => {
+      const plotType = s.design === 3 ? 'channel' : s.design === 0 ? 'spark' : 'bar';
+      return `<button class="sensor-row" style="--channel:${c.color}" data-act="tool" data-value="${c.tool}">
+        <span class="sensor-label">${icon(c.icon)}${c.name}</span>
+        <span class="sensor-reading">${field(c.field)}<small>${c.unit}</small></span>
+        ${plot(plotType + i, plotType === 'channel' ? 680 : 260, plotType === 'channel' ? 99 : 52, c.name + ' level')}
+      </button>`;
+    }).join('')}</div>`;
+  }
+
+  function result(s) {
+    return `<div class="readout">
+      <div class="meter-label">${led}${s.hold ? 'Hold' : 'Signal level'}</div>
+      <div class="big-reading">${field('pke')}<small>/ 100</small></div>
+      <div class="segments" aria-hidden="true">${'<i></i>'.repeat(5)}</div>
+      <div class="meter-status">${field('level')}<span>Peak <b>${field('maxPke')}</b></span></div>
     </div>`;
   }
 
-  function portrait(src, alt, title) {
-    const response = src === 'operator' ? `<img class="response" src="${image('response')}" alt="" draggable="false">` : '';
-    return `<figure class="contact ${src}">
-      <div class="crt"><img src="${image(src)}" alt="${alt}" draggable="false">${response}<i></i></div>
-      <figcaption><span>${title}</span>${icon(src === 'operator' ? 'phones' : 'signal')}</figcaption>
-    </figure>`;
-  }
-
-  function radio(s) {
-    return `<div class="radio-face">
-      <div class="radio-unit">
-        ${portrait('operator', 'Radio operator with a headset', 'Operator')}
-        <div class="tuner">
-          <div class="tuner-title"><i></i>${icon('radio')}Spirit box<i></i></div>
-          <div class="frequency">
-            ${glyph('down', 'left', 'Decrease the frequency')}
-            <div class="readout" data-field="lcd">${Ghost.lcd(s.freq.toFixed(2))}</div><span>MHz</span>
-            ${glyph('up', 'right', 'Increase the frequency')}
-          </div>
-          <div class="ruler"><i data-pointer></i><div>${[88,92,96,100,104,108].map(n => '<span>' + n + '</span>').join('')}</div></div>
-          <div class="scope">${plot('wave', 540, 94, 'Radio signal trace')}</div>
-          ${level()}
-        </div>
-        ${portrait('specter', 'Illustration of the unknown caller', 'Unknown')}
+  function scope(s) {
+    return `<div class="meter-face scope">
+      ${result(s)}
+      <div class="scope-trace">
+        <div class="trace-title"><span>${icon('trend')}Signal history</span><span>8 s</span></div>
+        ${plot('scope',888,260,'PKE level over eight seconds')}
       </div>
-      ${word(s)}
+      ${sensors(s)}${controls(s)}
+    </div>`;
+  }
+
+  function arc(s) {
+    return `      <div class="arc">
+        ${plot('dial',550,510,'Current PKE level and peak on a scale from zero to 100')}
+        <div class="dial-center"><span>${s.hold ? 'Hold' : 'PKE'}</span>${field('pke')}${field('level')}</div>
+        <div class="dial-peak">${icon('peak')}Peak <b>${field('maxPke')}</b></div>
+      </div>`;
+  }
+
+  function dial(s) {
+    return `<div class="meter-face dial">
+      ${arc(s)}
+      <div class="dial-inputs"><div class="trace-title">Sensor levels</div>${sensors(s)}</div>
       ${controls(s)}
     </div>`;
   }
 
-  const contacts = [
-    ['Radio', 'rfChange', 'dB'], ['Vibration', 'vibration', 'mg'], ['Sound', 'db', 'dB'],
-  ];
+  function digitalPanel(s) {
+    return `      <div class="meter-display">
+        <div class="digital-header"><b>${s.hold ? 'Hold' : 'PKE level'}</b><span>${field('level')}</span></div>
+        <div class="digital-score">${field('digits')}<div><span>Peak</span>${field('maxPke')}<small>/ 100</small></div></div>
+        ${plot('scale',534,92,'PKE scale and maximum level')}
+      </div>`;
+  }
 
-  function radar(s) {
-    const focus = contacts[s.marker];
-    return `<div class="radar-face">
-      <div class="floor-plan">
-        ${plot('map', 620, 620, 'Illustrative floor plan with three signal markers')}
-        <div class="north">N</div>
-        <div class="map-scale">Floor 02<br>East wing</div>
-        <div class="map-label">Simulated positions</div>
-        ${contacts.map(([name], i) => `<button class="map-point pt${i}" data-act="marker" data-value="${i}" aria-pressed="${i === s.marker}"><i></i>${name}</button>`).join('')}
-      </div>
-      <div class="radar-data">
-        <div class="signal-focus">
-          <span>${icon('mark')}${focus[0]}</span>
-          <strong>${field(focus[1])}<small>${focus[2]}</small></strong>
-          ${plot('wave', 340, 67, 'Selected signal')}
-        </div>
-        ${level()}
-        ${word(s)}
-        ${controls(s)}
-      </div>
+  function fieldMeter(s) {
+    return `<div class="meter-face digital">
+      ${digitalPanel(s)}${sensors(s)}${controls(s)}
     </div>`;
   }
 
-  function kit(s) {
-    return `<div class="kit-face">
-      <div class="kit-sheet">
-        <div class="kit-id">${cut}GT / 01</div>
-        <img src="${image('device')}" alt="Analog PKE meter" draggable="false">
-        <div class="kit-spec">
-          <h3>PKE<br>meter</h3>
-          <div class="kit-score">${field('pke')}<small>/100</small></div>
-          ${level()}
-          <span class="kit-condition">${led}${field('level')}</span>
-        </div>
-        <div class="kit-barcode" aria-hidden="true"></div>
+  function traces(s) {
+    return `<div class="meter-face traces">
+      <div class="traces-left">
+        <div class="trace-title"><span>${icon('trend')}Sensor history</span><span>8 s</span></div>
+        ${sensors(s)}
       </div>
-      <div class="kit-controls">${word(s)}${controls(s)}</div>
+      <div class="combined">${result(s)}${plot('scope',318,104,'Combined PKE level')}</div>
+      ${controls(s)}
     </div>`;
   }
 
-  function reticle() {
-    return '<div class="reticle" aria-hidden="true"><i></i><i></i></div>';
+  function tuner(s) {
+    return `<section class="overlay tuner-panel" role="dialog" aria-label="Spirit box">
+      <div class="overlay-body">
+        <div class="overlay-heading"><h3>${icon('radio')}Spirit box</h3>${action('help','Help','help','help-key')}${action('close','Close','close')}</div>
+        <div class="tuner-controls">
+          <div class="frequency">${glyph('down','left','Decrease frequency')}${field('lcd')}<span>MHz</span>${glyph('up','right','Increase frequency')}</div>
+          <div class="band"><i data-pointer></i></div>
+          <div class="band-values"><span>88</span><span>92</span><span>96</span><span>100</span><span>104</span><span>108</span></div>
+          ${plot('wave',914,90,'Tuner signal')}
+          <div class="word-line">
+            <span class="word-label">${icon('radioWaves')}Last word</span>
+            <strong data-field="word"></strong>
+            <button data-act="log">${icon('log')}Word log${field('wordCount')}</button>
+          </div>
+          <div class="pair">${action('sweep','Auto sweep','sweep','',s.sweep)}${action('scan','Scan word','scan','primary')}</div>
+          <p>The spirit box selects words from a list. Capture excludes these words.</p>
+        </div>
+      </div>
+    </section>`;
   }
 
-  function watch(s) {
-    return `<div class="watch-face">
-      <div class="watch-track">
-        <div class="watch-info">${led}Cam 01<span>Raw boost</span></div>
-        <div class="watch-readout">${icon('pke')}PKE <strong>${field('pke')}</strong></div>
-        ${level()}
-        ${plot('wave', 375, 75, 'PKE signal trace')}
+  function monitor(s) {
+    const bank = sensors(s);
+    const small = `<div class="home-plot">
+      <div class="trace-title"><span>${icon('trend')}Signal history</span><span>${field('pke')} / 100</span></div>
+      ${plot('scope',888,260,'PKE over eight seconds')}
+    </div>`;
+    const graphs = [
+      () => `<div class="home-meters scope">${small}${bank}</div>`,
+      () => `<div class="home-meters dial">${arc(s)}${bank}</div>`,
+      () => `<div class="home-meters digital">${digitalPanel(s)}${bank}</div>`,
+      () => `<div class="home-meters traces">
+        <div class="trace-title"><span>${icon('trend')}Sensor activity</span><span>8 s</span></div>
+        ${bank}
+      </div>`,
+    ];
+    const last = s.records[0];
+    return `<div class="home-face">
+      <div class="home-left">
+        ${graphs[s.design]()}
+        <div class="home-stat">
+          <span>${icon('bolt')}${field('power')} mW</span><span>${icon('temp')}${field('temp')} °C</span>
+          <span>Wi-Fi ${field('wifi')} · BLE ${field('ble')}</span>
+          <span>${icon('card')}microSD</span>
+        </div>
       </div>
-      <div class="motion-spot"></div><div class="focus-lines" aria-hidden="true"></div>${reticle()}
-      <div class="watch-capture">${action('snap','Take photo','camera')}</div>
-      <div class="watch-bottom">${word(s)}${controls(s)}</div>
+      <div class="arm-panel">
+        <div class="section-title">Capture<span>${s.source==='off'?'6 sensors ready':'7 sensors ready'}</span></div>
+        <div class="set-display">${s.duration?Ghost.span(s.duration):icon('infinite')+'<span>No timer</span>'}</div>
+        ${Ghost.timerSwitch(s)}
+        <div class="arm-options">${action('setup','Options','grid')+action('demo','Night demo','moon')}</div>
+        ${action('start','Arm all sensors','rec','primary arm-all')}
+        <button class="last-run" data-act="${last?'review':'sessions'}" data-value="0">${icon('folder')}
+          ${last?`<span>Last capture · ${Ghost.stamp(last,0,'short')}</span><strong>${last.events.length} found</strong>`:'<span>No captures yet</span>'}
+          ${icon('right')}
+        </button>
+      </div>
     </div>`;
   }
 
@@ -215,11 +240,9 @@
     </div>`;
   }
 
-  function feed({ filter, moving, frame }) {
-    return `<div class="camera-feed filter-${filter}${moving ? ' movement' : ''}" ${frame == null ? '' : 'data-frame="' + frame + '"'}>
-      <div class="picture"></div>
-      ${filter === 3 ? plot('thermal',320,240,'Simulated thermal overlay') : ''}
-      <div class="motion-spot"></div>
+  function feed({ filter, moving, frame }, index = -1) {
+    return `<div class="camera-feed filter-${filter}${moving ? ' movement' : ''}" data-photo="${index}" ${frame == null ? '' : 'data-frame="' + frame + '"'}>
+      ${filter === 3 ? plot('thermal',320,240,'Thermal test') : plot('motion',640,360,'Changes in image brightness across the frame')}
     </div>`;
   }
 
@@ -227,7 +250,7 @@
     return `<div class="filmstrip">${[0,1,2,3].map(i => {
       const photo = s.photos[i];
       return photo ? `<button data-act="photo" data-value="${i}" aria-pressed="${selected === i}" aria-label="Photo ${i+1}, ${photo.source}, ${photo.time}">
-        ${feed(photo)}<small>${photo.time}</small></button>` : `<div class="empty-slot">${two(i+1)}</div>`;
+        ${feed(photo, i)}<small>${photo.time}</small></button>` : `<div class="empty-slot">${two(i+1)}</div>`;
     }).join('')}</div>`;
   }
 
@@ -236,20 +259,21 @@
       <div class="instrument-main">
         <div class="viewfinder">
           ${feed({ filter: s.filter, moving: s.spike > 0 })}
-          ${reticle()}
+
           <span class="feed-status">${led}${field('camState')}</span>
           <span class="feed-mode">${filters[s.filter]}</span>
           <span class="feed-motion">Motion ${field('motion')}%</span>
-          <span class="feed-gain">63× gain</span>
+          <span class="feed-gain">${field("cameraLabel")}</span>
         </div>
         ${strip(s)}
       </div>
       <div class="instrument-panel">
         <div class="lab-title">Camera filter<span>${two(s.filter + 1)} / 05</span></div>
         <div class="filter-options">${filters.map((f,i) => action('filter:' + i, f, '', '', s.filter === i)).join('')}</div>
-        ${action('snap', 'Take photo','camera','primary')}
-        <div class="pair">${action('motion',s.trap ? 'Disarm' : 'Arm trap', 'mark','',s.trap)}${action('move','Test motion','pke')}</div>
-        <p>${s.filter === 3 ? 'The thermal view simulates a Port A sensor.' : 'The armed camera takes a photo at 20% motion.'}</p>
+        ${action('snap',s.webcam ? 'Keep trail' : 'Save test frame','camera','primary')}
+        <div class="pair">${action('motion',s.trap ? 'Disarm' : 'Arm trap', 'mark','',s.trap)}${action('move','Test motion','motion','',null,s.webcam)}</div>
+        <div class="pair">${action('webcam',s.webcam ? 'Stop camera' : 'Use camera','camera','',s.webcam)}${action('evidence','Files','folder')}</div>
+        <p>${s.webcam ? 'Capture saves change grids and times only.' : s.filter === 3 ? 'Thermal mode uses a simulated Port A sensor.' : 'Use camera starts a local test. The trap triggers at 20% motion.'}</p>
       </div>
     </div>`;
   }
@@ -259,7 +283,7 @@
       <div class="instrument-main">
         <div class="lab-title">Wi-Fi baseline<span>${field('rfState')}</span></div>
         <div class="radar-plot">
-          ${plot('rf',550,305,'Simulated Wi-Fi and Bluetooth contacts')}
+          ${plot('rf',550,305,'Wi-Fi signal change over eight seconds')}
           <div class="rf-counts">Wi-Fi <b>${field('wifi')}</b><br>BLE <b>${field('ble')}</b></div>
           <div class="rf-diff">${field('rfChange')} dB</div>
         </div>
@@ -288,7 +312,7 @@
       ['Thermal map', 'thermal', 'Thermal map with 32 by 24 cells',
         `<span>Low <b>${field('cold')} °C</b></span><span>High <b>${field('warm')} °C</b></span>`,
         `<div class="pair">${action('overlay','Overlay','grid','',s.overlay,!on)}${action('thermalCam','Trap Cam','camera','primary',null,!on)}</div>`],
-      ['Tripwire', 'tripwire', 'Doorway and distance sensor',
+      ['Tripwire', 'tripwire', 'Distance scale and baseline',
         `<span>Range <b>${field('distance')} m</b></span><span>Base <b>${field('range')} m</b></span><span>Crossings <b>${field('breaches')}</b></span>`,
         action('wire',s.wire ? 'Disarm tripwire' : 'Arm tripwire','mark','primary',s.wire,!on)],
     ];
@@ -322,11 +346,11 @@
     return `<section class="overlay ${log ? 'log-panel' : 'archive'}" role="dialog" aria-label="${log ? 'Word log' : 'Evidence'}">
       <div class="overlay-body">
         <div class="overlay-heading"><h3>${icon(log ? 'log' : 'folder')}${log ? 'Word log' : 'Evidence'}</h3>
-          ${action('close','Close','close')}</div>
+          ${action('help','Help','help','help-key')}${action('close','Close','close')}</div>
         ${log ? `<ol>${s.words.map(w => `<li><time>${w.time}</time><strong>${w.word}</strong><span>${w.freq.toFixed(2)} MHz</span></li>`).join('')}</ol>
-          <p>The spirit box selects words from a list. The log keeps the last four words.</p>` :
+          <p>${s.words.length?'The spirit box selects words from a list. The log keeps the last four words.':'No words yet. Open the spirit box. Select Scan word.'}</p>` :
           `<div class="evidence-layout">
-            <div class="selected-photo">${photo ? `${feed(photo)}
+            <div class="selected-photo">${photo ? `${feed(photo, s.photo)}
               <div><span>${photo.source}</span><span>${filters[photo.filter]}</span><time>${photo.time}</time></div>` : 'No photos'}</div>
             <div class="media-info">
               <div class="lab-title">Photos<span>${s.photos.length} / 4</span></div>
@@ -335,7 +359,7 @@
               ${plot('clip',460,84,'Latest EVP clip')}
               ${transport(s)}
               <div class="file-counts"><span>WAV files <b>${s.wavs}</b></span><span>Tripwire crossings <b>${s.breaches}</b></span></div>
-              <p>Simulated microSD. Reloading clears new evidence.</p>
+              <p>These tool files clear on reload. Capture stores separate sessions.</p>
             </div>
           </div>`}
       </div>
@@ -343,9 +367,13 @@
   }
 
   const briefings = {
+    home: [
+      'Set the tablet on a stable surface. Select Until I stop or Set timer. Select Arm all sensors.',
+      'Select Stop and review to finish early. Select a time to see the readings. Select a star to save a finding.',
+    ],
     pke: [
-      'The meter combines several sensors. Select Test spike to check all five lights.',
-      'Select Scan word to tune the spirit box. The word log keeps the last four results.',
+      'Set the tablet down. Select Capture. Choose a duration. Select Start capture.',
+      'Open Review. Select a session. Select a time to see which sensors changed.',
     ],
     evp: [
       'Watch both microphone traces. The diamond moves toward the louder side.',
@@ -353,11 +381,11 @@
     ],
     music: [
       'Put the tablet on a flat surface. Select Arm music box. Wait three seconds.',
-      'Select Test step. The vibration starts the chime. The camera saves a photo.',
+      'Select Test step. The vibration starts the chime. The camera saves a test frame.',
     ],
     camera: [
       'Select Motion only to hide the background. Select Arm trap to watch for movement.',
-      'Select Test motion. When motion reaches 20%, the camera saves a photo. Open Evidence to see the photo.',
+      'Select Test motion. At 20% motion, the trap saves a change grid. Open Files to see the grid.',
     ],
     rf: [
       'Select Lock baseline. The tablet stores the Wi-Fi signal levels for the room.',
@@ -376,8 +404,8 @@
     return `<section class="overlay radio-call ${calling ? 'calling' : 'connected'}" role="dialog" aria-label="Radio call">
       <div class="call-body">
         <div class="call-status">${icon('radio')}<strong>${calling ? 'Incoming call' : 'Channel open'}</strong>
-          <span>${s.freq.toFixed(2)} MHz</span></div>
-        ${portrait('operator', 'Radio operator with a headset', 'Operator')}
+          <span>${s.freq.toFixed(2)} MHz</span>${action('help','Help','help','help-key')}</div>
+        <div class="radio-monitor">${plot('receiver',275,276,'Radio guide signal levels')}</div>
         <div class="dispatch">
           <div class="brief-title">${icon(tool.id)}${tool.name}</div>
           ${plot('wave',540,85,'Radio signal trace')}
@@ -392,20 +420,21 @@
     </section>`;
   }
 
-  const home = [radio, radar, kit, watch];
-  const labs = { evp, music, camera, rf, port };
+  const home = [scope, dial, fieldMeter, traces];
+  const labs = { home: monitor, evp, music, camera, rf, port };
   function render(root, s) {
     const concept = concepts[s.design];
-    const display = s.tool === 'pke' ? home[s.design](s) : labs[s.tool](s);
-    const overlay = s.panel === 'call' ? call(s) : s.panel ? archive(s) : '';
+    const display = s.captureView ? Ghost.captureScreen(s) : s.tool === 'pke' ? home[s.design](s) : labs[s.tool](s);
+    const overlay = s.panel === 'call' ? call(s) : s.panel === 'tuner' ? tuner(s) : s.panel ? archive(s) : '';
     root.className = 'tablet ' + concept.id + (s.portrait ? ' portrait' : '') + (s.night ? ' red' : '');
     root.dataset.tool = s.tool;
     root.style.setProperty('--accent', concept.color);
     root.style.setProperty('--ink', concept.ink);
     root.style.setProperty('--base', concept.base);
-    root.innerHTML = `<div class="console" ${s.panel ? 'inert' : ''}>
-      ${header(s)}
-      <div class="desk">${toolNav(s)}<div class="workspace">${display}</div></div>
+    const main = s.captureView ? display : `${header(s)}
+      <div class="desk">${toolNav(s)}<div class="workspace">${display}</div></div>`;
+    root.innerHTML = `<div class="console${s.captureView ? ' capture-console' : ''}" ${s.panel ? 'inert' : ''}>
+      ${main}
     </div>${overlay}<div class="feedback" role="status" hidden></div>`;
     refresh(root, s);
   }
@@ -413,8 +442,8 @@
   function refresh(root, s) {
     for (const el of root.querySelectorAll('[data-field]')) {
       const key = el.dataset.field;
-      if (key === 'lcd') {
-        const current = s.freq.toFixed(2);
+      if (key === 'lcd' || key === 'digits') {
+        const current = key === 'lcd' ? s.freq.toFixed(2) : String(s.pke).padStart(3,'0');
         if (el.dataset.freq !== current) {
           el.dataset.freq = current;
           el.innerHTML = Ghost.lcd(current);
@@ -439,5 +468,5 @@
     root.querySelector('.viewfinder .camera-feed')?.classList.toggle('movement', s.spike > 0);
   }
 
-  Object.assign(Ghost, { render, refresh, filters, two });
+  Object.assign(Ghost, { render, refresh, filters, two, action, field, plot, glyph, sensors });
 })();

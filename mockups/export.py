@@ -36,7 +36,7 @@ def build():
     html = styles.sub(include_css, html)
     logo = "ghosttrap/assets/ghost.svg"
     html = html.replace(logo, data_url(ROOT / logo))
-    images = {p.stem: data_url(p) for p in sorted((PROJECT / "assets").glob("*.webp")) if p not in embedded}
+    images = {p.stem: data_url(p) for p in sorted((PROJECT / "assets").glob("*-preview.webp")) if p not in embedded}
     code = [f"window.ghostImages = {json.dumps(images)};"]
     # Inline scripts cannot use defer. Run the scripts after the controls exist.
     for source in scripts.findall(html):

@@ -1,0 +1,385 @@
+'use strict';
+
+(() => {
+  const { action, icon, field, plot, sensors, channels, stamp, span, matching, two, ports } = Ghost;
+  const status = r => ({ interrupted: 'Interrupted', complete: 'Complete', stopped: 'Stopped', running: 'Running' })[r.status];
+  const durationLabel = d => d % 3600 ? d / 60 + ' min' : d / 3600 + ' h';
+  const timerSwitch = s => `<div class="timer-switch">
+    ${action('unlimited','Until I stop','infinite','',!s.duration)}
+    ${action('timer',s.duration?span(s.duration).slice(0,5):'Set timer','clock','',!!s.duration)}
+  </div>`;
+  const recordingTime = r => r.duration ?
+    `<progress value="${Ghost.elapsed(r)}" max="${r.duration}" aria-label="Capture progress"></progress>` :
+    `<div class="open-ended"><b></b></div>`;
+  const name = (id,run) => channels.find(c => c.id === id)?.name || ports[run.port][0];
+  const sourceNames = (event,run) => event.sources.map(k => name(k,run)).join(' + ');
+  const check = (a,b,c='tick') => `<div class="check-line">${icon(c)}<span>${a}</span><b>${b}</b></div>`;
+  const home = () => action('home','Tools','pke');
+  const header = (title, symbol, label, controls) => `<header class="capture-title">
+    <h2>${icon(symbol)}${title}</h2><span class="capture-tag">${label}</span>
+    <div>${action('help','Help','help','help-key')}${controls}</div></header>`;
+  const back = () => action('return','Findings','left');
+  const storage = s => s.storage ? 'Browser storage' : 'Memory only';
+  const portName = s => ports[Ghost.portKey(s)][0];
+  const sourceList = s => [
+    ...channels.map(c => [c.icon,c.name]), ['bolt','Power'], ['temp','Chip temp'],
+    ...(s.source === 'off' ? [] : [['port',portName(s)]]),
+  ];
+  const test = (s,r) => s.unsaved.has(r.id) ? 'Memory only' : r.camera ? 'Local camera' : r.demo ? 'Demo' : 'Simulation';
+  const crossesDay = r => stamp(r,0,'date')!==stamp(r,r.elapsed,'date');
+  const range = r => `${stamp(r,0,'date')} · ${stamp(r,0,'short')} – ${crossesDay(r)?stamp(r,r.elapsed,'date')+' · ':''}${stamp(r,r.elapsed,'short')}`;
+  const indicator = value => `<span class="option-state">${value?'On':'Off'}</span>`;
+  const row = (key,label,symbol,on) => action(key,label+indicator(on),symbol,'capture-option',on);
+  const intro = (title,text) => `<div class="empty-copy"><h3>${title}</h3><p>${text}</p></div>`;
+  const fraction = (r,t) => Math.max(0,Math.min(1,t/Math.max(1,r.elapsed-1)));
+
+  function timer(s) {
+    const adjust = (step,label,num) => `<div class="timer-unit">
+      <span>${label}</span>
+      ${action('adjust:'+step,'','more','',null,s.draft>=86400)}
+      <b>${two(num)}</b>
+      ${action('adjust:-'+step,'','less','',null,s.draft<=60)}
+    </div>`;
+    return `${header('Set timer','clock','1 min to 24 h',action('cancelTime','Cancel','close'))}
+      <section class="timer-picker">
+        <div class="timer-value">
+          ${adjust(3600,'Hours',Math.floor(s.draft/3600))}
+          <b>:</b>
+          ${adjust(60,'Minutes',s.draft/60%60)}
+        </div>
+        <div class="durations">${Ghost.durations.map(v=>action('duration:'+v,durationLabel(v),'','',v===s.draft)).join('')}</div>
+        <p>Capture stops when the timer reaches zero. You can stop early.</p>
+      </section>
+      <footer class="capture-buttons">${action('setTime','Use timer · '+span(s.draft).slice(0,5),'tick','primary')}</footer>`;
+  }
+
+  function cameraSetup(s) {
+    return `${header('Camera capture','camera','Local camera',action('home','Cancel','close'))}
+      <div class="capture-setup camera-setup">
+        <div class="setup-main">
+          <div class="section-title">Duration</div>
+          ${timerSwitch(s)}
+          <div class="section-title">Motion trigger<span>Changed area</span></div>
+          <div class="durations sensitivity">${[5,10,20].map(v=>action('sensitivity:'+v,v+'%','','',v===s.cameraThreshold)).join('')}</div>
+          ${row('dim','Dim after 30 seconds','moon',s.dim)}
+          <p>Ask everyone in the area before you start. Keep this tab visible and the device awake. If you leave the tab, Capture stops.</p>
+        </div>
+        <aside class="setup-status">
+          <div class="section-title">Local camera</div>
+          ${check('Motion and brightness','On','motion')}
+          ${check('Microphone','Off','muted')}
+          ${check('Photos and video','Off','camera')}
+          <p>The browser saves times, levels, and small change grids locally. The first 100 findings include a replay.</p>
+          <p>${s.storage?'Open Review to see saved sessions.':'Storage is unavailable. Export the log before you leave.'}</p>
+        </aside>
+      </div>
+      <footer class="capture-buttons">${action('start','Start camera capture','rec','primary')}</footer>`;
+  }
+
+  function setup(s) {
+    if (s.webcam) return cameraSetup(s);
+    const inputs = sourceList(s);
+    const estimate = (7.3728*(s.duration||28800)/28800 + (s.saveAudio?16.0044:0) + (s.saveFrames?69.1254:0)).toFixed(1);
+    return `${header('Capture','rec','Setup',home())}
+      <div class="capture-setup">
+        <div class="setup-main">
+          <div class="section-title">Duration</div>
+          ${timerSwitch(s)}
+          <div class="section-title">Active sensors<span>${two(inputs.length)}</span></div>
+          <div class="inputs">${inputs.map(([symbol,title])=>`<span>${icon(symbol)}${title}</span>`).join('')}</div>
+          <div class="section-title">Options<span>Silent during capture</span></div>
+          <div class="capture-options">
+            ${row('audio','5 s clips','radioWaves',s.saveAudio)}
+            ${row('frames','Image files','camera',s.saveFrames)}
+            ${row('dim','Auto dim','moon',s.dim)}
+          </div>
+          <p>Set the tablet on a stable surface. Point the camera at a lit area. Ask before you record anyone.</p>
+        </div>
+        <aside class="setup-status">
+          <div class="section-title">Tab5 checks<span>Simulation</span></div>
+          ${check('USB power','Ready','bolt')}
+          ${check('Clock',field('clock'),'clock')}
+          ${check('microSD','Ready','card')}
+          ${check('Port A',s.source === 'off' ? 'No sensor' : portName(s),'port')}
+          <div class="space-check"><strong>${estimate} MB</strong><span>${s.duration?'Estimate for':'8 h with'} 100 findings</span></div>
+          <p>${s.storage ? 'The preview saves simulated sessions in this browser.' : 'Browser storage is unavailable. Export before you close the page.'}</p>
+        </aside>
+      </div>
+      <footer class="capture-buttons">${action('demo','Night demo · 8 h','sweep')+action('start','Start capture','rec','primary')}</footer>`;
+  }
+
+  function live(s) {
+    const r = s.run;
+    const group = s.records.slice(0,r.part || 1);
+    const n = group.reduce((total,part) => total+part.events.length,0);
+    const recent = group.find(part=>part.events.length);
+    if (s.asleep) return `<button class="dim-screen" data-act="wake">
+      <span>${icon('rec')}Capture</span><b>${span(Ghost.elapsed(r))}</b><span>Tap to wake</span>
+    </button>${action('help','Help','help','help-key dim-help')}`;
+    if (r.camera) return `${header('Capturing','rec','Local camera',action('sleep','Dim screen','moon'))}
+      <div class="frame-body camera-active">
+        <div class="frame-grid">${plot('log-live',768,448,'Local motion grid')}</div>
+        <div class="live-summary">
+          <div class="section-title">Local camera<span>${field('liveStatus')}</span></div>
+          <strong>${span(Ghost.elapsed(r))}</strong>
+          ${recordingTime(r)}
+          <span class="live-time">${r.duration?span(r.duration-Ghost.elapsed(r))+' left':'Until I stop'}</span>
+          ${check('Changed area',field('localArea'),'motion')}
+          ${check('Brightness',field('localLight'),'sun')}
+          ${check('Trigger',r.threshold+'%','mark')}
+          ${check('Findings',two(n),'folder')}
+          <p>${s.storage?'Keep this tab visible.':'Memory only. Export the session before you leave.'}</p>
+        </div>
+      </div>
+      <footer class="capture-buttons">
+        ${action('markMoment','Mark time','mark')+action('finish','Stop and review','stop','primary')}
+      </footer>`;
+    return `${header('Capturing','rec','Simulation',action('sleep','Dim screen','moon'))}
+      <div class="capture-live">
+        <div class="live-detail">
+          <div class="elapsed">
+            <div class="section-title">Elapsed<span>${r.duration?span(r.duration-Ghost.elapsed(r))+' left':'Until I stop'}</span></div>
+            <strong>${span(Ghost.elapsed(r))}</strong>
+            ${recordingTime(r)}
+            <div class="live-time"><span>Start ${stamp(r,r.elapsed-Ghost.elapsed(r),'short')}</span>
+              <span>${r.duration?'End '+stamp(r,r.elapsed+r.duration-Ghost.elapsed(r),'short'):'Log '+two(r.part)}</span></div>
+          </div>
+          <div class="live-summary">
+            ${check('Findings',two(n),'mark')}
+            ${check('Latest',recent ? stamp(recent,recent.events.at(-1).at) : 'None','clock')}
+            ${check('Speaker','Off','muted')}
+            ${check('microSD test',storage(s),'card')}
+          </div>
+        </div>
+        <div class="live-readings">
+          <div class="section-title">Sensor activity<span>${s.source==='off'?'':portName(s)+' · '}${field('power')} mW · ${field('temp')} °C</span></div>
+          <div inert>${sensors(s)}</div>
+        </div>
+      </div>
+      <footer class="capture-buttons live-controls">
+        ${action('spike','Test spike','bolt')+action('forward',r.duration?'Skip to end':'Preview 8 h','sweep')+action('finish','Stop and review','stop','primary')}
+      </footer>`;
+  }
+
+  function library(s) {
+    const files = action('evidence','Tool files','folder');
+    return `${header('Review','folder',two(s.records.length)+' sessions',files + home())}
+      <div class="library">
+        <div class="section-title">Captures<span>${storage(s)}</span></div>
+        <div class="session-items">
+          ${s.records.length ? s.records.map((r,i)=> `<button class="session-item" data-act="review" data-value="${i}">
+            ${icon(r.demo?'sweep':'clock')}
+            <span>${stamp(r,0,'full')}<small>${stamp(r,0)} – ${stamp(r,r.elapsed)}${crossesDay(r)?' +1d':''}</small></span>
+            <span>${span(r.elapsed)}<small>${test(s,r)} · ${r.part>1?'Part '+r.part:status(r)}</small></span>
+            <span>${r.events.length} <small>Findings</small></span>${icon('right')}
+          </button>`).join('') : intro('No captures yet','Start a capture or try the night demo. Open Tool files for manual recordings.')}
+        </div>
+      </div>
+      <footer class="capture-buttons">
+        ${action('import','Open log','folder')+action('demo','Night demo','moon')+action('setup','New capture','rec','primary')}
+      </footer>`;
+  }
+
+  function timeline(s,list,event) {
+    const r=s.run;
+    return `<div class="timeline">
+      <div class="timeline-labels">
+        ${[0,.25,.5,.75,1].map((v,i)=>`<span>${stamp(r,Math.floor(r.elapsed*v),r.elapsed<240?'time':'short')}</span>`).join('')}
+      </div>
+      <div class="track">
+        ${plot('log-overview',1200,61,'Peak PKE levels and gaps for the whole session')}
+        ${list.map((e,i) => `<button data-act="event" data-value="${i}" aria-pressed="${event===e}" aria-label="${stamp(r,e.at)}, ${sourceNames(e,r)}"
+          class="pin" style="left:clamp(22px,${fraction(r,e.at)*100}%,calc(100% - 22px))"><i></i></button>`).join('')}
+      </div>
+    </div>`;
+  }
+
+  function info(r,e) {
+    if (e.test) return 'Test spike';
+    if (e.note === 'mark') return 'Marked by hand';
+    if (r.camera) return 'Motion reached '+e.peak+'%';
+    if (e.note === 'bump') return 'Possible tablet bump';
+    if (e.note === 'light') return 'Light changed across the frame';
+    return e.sources.length === 1 ? 'One sensor changed' : e.sources.length + ' sensors changed together';
+  }
+
+  function details(s,list,e) {
+    const r=s.run;
+    const results = list.map((item,i) => `<button class="finding" data-act="event" data-value="${i}" aria-pressed="${e===item}">
+      ${icon(item.saved ? 'star' : channels.find(c=>item.sources.includes(c.id))?.icon || 'port')}
+      <time>${stamp(r,item.at)}</time><span>${sourceNames(item,r)}</span>${icon('right')}
+    </button>`).join('');
+    const values = r.rows[e.at];
+    return `<div class="result-columns">
+      <div class="findings-list" aria-label="Findings in time order">${results}</div>
+      <section class="event-panel">
+        <div class="event-title"><time>${stamp(r,e.at,'date')} · ${stamp(r,e.at)}</time>
+          <span>${info(r,e)}</span>${action('bookmark',e.saved?'Starred':'Star','star','',e.saved)}</div>
+        <div class="event-data">
+          <div class="event-lines">
+            ${r.camera ? `<div class="event-channel"><span>Motion</span><b>${values[0]}%</b>${plot('log-0',330,39,'Changed area')}</div>
+              <div class="event-channel"><span>Light</span><b>${values[1]}%</b>${plot('log-1',330,39,'Brightness level')}</div>
+              <div class="event-channel"><span>Trigger</span><b>${r.threshold}%</b></div>
+              <div class="event-channel"><span>Source</span><b>Camera</b></div>` :
+            channels.map((c,i)=>`<div class="event-channel" style="--cc:${c.color}">
+              <span>${c.name}</span><b>${values[i+1]}<small>${c.unit}</small></b>
+              ${plot('log-'+i,330,39,c.name+' level around the finding')}</div>`).join('')}
+          </div>
+          ${e.trail ? `<button class="replay-card" data-act="frame">
+            ${plot('log-motion',336,196,'Motion replay for the selected finding')}
+            <span>${icon('play')}${e.note==='light'?'Light change':e.sources.includes('motion')?'Motion replay':'Test frame'}</span>
+          </button>` : ''}
+        </div>
+        <div class="event-actions">${action('detail','All readings','trend')+ (e.clip ? action('listen',s.listen?'Stop':'Play clip',s.listen?'stop':'play','',s.listen):'')}
+          ${action('event:'+(s.cursor-1),'Prev','left','',null,s.cursor===0)}${action('event:'+(s.cursor+1),'Next','right','',null,s.cursor===list.length-1)}
+        </div>
+      </section>
+    </div>`;
+  }
+
+  function results(s) {
+    const r = s.run;
+    const list=matching(s);
+    const event=list[s.cursor];
+    const tabs = [['all','All · '+r.events.length], ...(r.camera ? [] : [...channels.map(c => [c.id,c.name]),['linked','2+ sensors']]),
+      ...(r.port==='none'?[]:[['port','Port A']]), ['saved','Starred']];
+    const gaps = r.rows.includes(null);
+    return `${header('Findings','mark',range(r),action('sessions','Sessions','folder')+home())}
+      <div class="review-results">
+        <div class="filter-bar${r.camera?' camera-tabs':''}">${r.camera?'<span>Local camera</span>':''}${tabs.map(([key,label])=>action('channel:'+key,label,key==='saved'?'star':'','',s.channel===key)).join('')}</div>
+        ${timeline(s,list,event)}
+        ${event ? details(s,list,event) : `<div class="empty-result">${intro(r.events.length?'No matching findings':'No findings',
+          r.events.length ? 'Select All to see the complete list.' : 'No sensor reached its trigger level.')}
+          ${r.events.length ? action('channel:all','Show all','grid') : r.elapsed ? action('time:0','See readings','trend') : action('setup','New capture','rec')}</div>`}
+      </div>
+      <footer class="review-foot"><span>${test(s,r)} · ${status(r)} · ${span(r.elapsed)}${gaps ? ' · Gaps' : ''}${r.part>1?' · Part '+r.part:''}</span>
+        ${action('remove','Delete','trash')+action('download','Export','download','primary')}</footer>`;
+  }
+
+  function readings(s) {
+    const r=s.run;
+    const t=s.second;
+    const current = r.rows[t];
+    const columns = r.camera ? [['Motion','%'],['Brightness','%']] : [
+      ['PKE','/ 100'],...channels.map(c=>[c.name,c.unit]),['Chip temp','°C'],['Power','mW'],['Wi-Fi','networks'],['BLE','devices'],
+      ...(r.port==='none' ? []:[ports[r.port]]),
+    ];
+    return `${header('All readings','trend',test(s,r),back())}
+      <div class="time-review">
+        <div class="reading-date">${stamp(r,t,'date')} · ${stamp(r,t)}</div>
+        <div class="reading-grid${r.camera?' camera-readings':''}">${columns.map(([label,unit],i) =>
+          `<div><span>${label}</span><b>${current?current[i]:'–'} <small>${unit}</small></b></div>`).join('')}</div>
+        <p>${current?r.camera?'Motion shows the area that changed. Light changes can affect the result.':'Sound and radio levels are relative. The temperature sensor measures the chip.':'The log has no readings for this second.'}</p>
+      </div>
+      <footer class="capture-buttons">
+        ${[-60,-1,1,60].map(n => action('time:'+(t+n),(n>0?'+':'−')+Math.abs(n)+' s',n<0?'left':'right','',null,n<0?t===0:t===r.elapsed-1)).join('')}
+      </footer>`;
+  }
+
+  function frame(s) {
+    const r = s.run, e = matching(s)[s.cursor];
+    return `${header('Motion replay','motion',stamp(r,e.at,'date')+' · '+stamp(r,e.at),back())}
+      <div class="frame-body">
+        <div class="frame-grid">${plot('log-motion',768,448,'Image change at each quarter second')}</div>
+        <aside class="frame-info">
+          <div class="section-title">${stamp(r,e.at)}<span>${test(s,r)}</span></div>
+          ${check('Time','<span data-phase></span>','clock')}
+          ${check('Motion','<span data-area></span>','motion')}
+          ${check('Brightness','<span data-light></span>','sun')}
+          <p>${info(r,e)}. Bright cells show changes in the image. The grid does not identify the cause.</p>
+          <p>${e.frame ? 'The export includes a motion grid image.' : 'The log contains change grids only.'}</p>
+        </aside>
+      </div>
+      <footer class="capture-buttons frame-controls">
+        ${action('position:2','Before')+action('position:7','At trigger')+action('position:12','After')+action('freeze',s.replay?'Pause':'Replay',s.replay?'pause':'play','primary')}
+      </footer>`;
+  }
+
+  function remove(s) {
+    return `${header('Delete session','trash',range(s.run),back())}
+      <div class="empty-result">${intro('Delete this session?', 'The browser will remove the readings and findings for this session. You cannot undo this action.')}</div>
+      <footer class="capture-buttons">${action('return','Keep session','left','primary')+action('confirm','Delete session','trash')}</footer>`;
+  }
+
+  const pages = { timer, setup, live, list:library, results, detail:readings, frame, remove };
+  function captureScreen(s) {
+    return `<div class="session-page page-${s.captureView}">${pages[s.captureView](s)}</div>`;
+  }
+  function drawCapture(canvas,s,{accent,ink,time}) {
+    const type = canvas.dataset.plot.slice(4);
+    if (type==='live') {
+      if (s.liveReading) Ghost.motion.draw(canvas,s.liveReading,s.night?'red':'trail');
+      return;
+    }
+    if (type !== 'motion' && canvas.dataset.drawn) return;
+    const ctx=canvas.getContext('2d');
+    const {width:w,height:h}=canvas;
+    const run=s.run;
+    const rows=run.rows;
+    const selected=matching(s)[s.cursor];
+    if (type==='motion') {
+      const trail = selected?.trail;
+      if (!trail) return;
+      const page = canvas.closest('.session-page');
+      const pause = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const frame = s.captureView==='frame' && !s.replay ? s.frameIndex : pause ? 7 : Math.floor(time*4) % 15;
+      if (canvas.dataset.drawn===String(frame)) return;
+      canvas.dataset.drawn=String(frame);
+      if (!trail[frame]) {
+        ctx.clearRect(0,0,w,h);
+        ctx.fillStyle=ink;
+        ctx.font='500 '+(w>400 ? 28 : 18)+'px Plex, monospace';
+        ctx.textAlign='center';
+        ctx.fillText('No reading',w/2,h/2);
+        for (const el of page.querySelectorAll('[data-area],[data-light],[data-phase]')) el.textContent='–';
+        return;
+      }
+      const [level,light,...cells] = trail[frame];
+      Ghost.motion.draw(canvas,{level,light,cells},s.night ? 'red' : 'trail');
+      if (s.captureView==='frame') {
+        page.querySelector('[data-area]').textContent = level+'%';
+        page.querySelector('[data-light]').textContent = light+'%';
+        page.querySelector('[data-phase]').textContent = (frame>7?'+':'')+((frame-7)/4).toFixed(2)+' s';
+        s.frameIndex=frame;
+      }
+      return;
+    }
+    canvas.dataset.drawn='true';
+    if (type==='overview') {
+      for(let x=0;x<w;x+=3) {
+        const first = Math.floor(x/w*rows.length);
+        const end = Math.ceil((x+3)/w*rows.length);
+        let peak=0, gap=false;
+        for (let i=first;i<end;i++) {
+          if (rows[i]) peak=Math.max(peak,rows[i][0]);
+          else gap=true;
+        }
+        ctx.fillStyle=gap ? '#ff986166' : accent+'77';
+        if (rows.length) ctx.fillRect(x,h,2,-(gap ? h : Math.max(3,h*peak/100)));
+      }
+      return;
+    }
+    const i=Number(type);
+    const c=channels[i];
+    const color=s.night?accent:c.color;
+    const index=selected.at;
+    let path=false;
+    ctx.beginPath();
+    for(let dt=-8;dt<=8;dt++) {
+      const row=rows[index+dt];
+      if (!row) { path=false; continue; }
+      const v = run.camera ? row[i]/100 : (row[i+1]-c.min)/(c.max-c.min);
+      const x=(dt+8)*w/16, y=(h-4)*(1-Math.max(0,Math.min(1,v)))+2;
+      if (!dt) { ctx.fillStyle=color; ctx.fillRect(x-3,y-3,6,6); }
+      if (path) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+      path=true;
+    }
+    ctx.lineWidth=2.5;
+    ctx.strokeStyle=color;
+    ctx.stroke();
+    ctx.fillStyle=ink+'88';
+    ctx.fillRect(w/2,0,1,h);
+  }
+
+  Object.assign(Ghost,{captureScreen,drawCapture,timerSwitch});
+})();

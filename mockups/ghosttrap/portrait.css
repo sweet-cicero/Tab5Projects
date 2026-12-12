@@ -38,102 +38,6 @@
 .portrait .gear button .ic { width: 32px; height: 32px; }
 .kit.portrait .gear { padding: 6px; gap: 6px; }
 .night.portrait .gear { background: #000a; }
-.portrait .pke-actions {
-  grid-template-columns: repeat(6,1fr);
-  grid-template-rows: repeat(2,1fr);
-  gap: 12px;
-}
-.portrait .pke-actions .pad { grid-column: span 2; font-size: 24px; letter-spacing: .01em; min-height: 78px; padding: 0 6px; gap: 9px; }
-.portrait .pke-actions .pad.switch { grid-column: span 3; }
-.portrait .pad .ic { width: 27px; height: 27px; }
-.portrait .switch > span { gap: 27px; }
-.portrait .toggle { transform: scale(1.3); }
-.portrait .pke-level { gap: 16px; }
-.portrait .level-label { font-size: 25px; }
-.portrait .pke-level strong { font-size: 32px; }
-.portrait .pke-level .out-of { font-size: 20px; }
-.portrait .segments { height: 19px; }
-.portrait .word-line {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  position: relative;
-  gap: 10px;
-  padding: 0;
-}
-.portrait .word-label { font-size: 0; gap: 0; padding-left: 2px; }
-.portrait .word-label .ic { display: block; width: 36px; height: 36px; }
-.portrait .word-line strong {
-  font-size: 36px;
-  letter-spacing: .045em;
-  position: static;
-  transform: none;
-  margin-right: auto;
-  margin-left: 12px;
-}
-.portrait .word-line strong::before, .portrait .word-line strong::after { content: none; }
-.portrait .word-line button {
-  font-size: 23px;
-  padding: 0 10px;
-  gap: 12px;
-  min-height: 72px;
-  margin: 0;
-}
-.portrait .word-line button .ic { display: block; }
-.portrait .word-line button span { display: none; }
-.portrait .feedback { bottom: 214px; font-size: 26px; }
-.radio.portrait .radio-face { padding: 22px 26px 24px; grid-template-rows: 1fr 84px 177px; gap: 17px; }
-.portrait .radio-unit { grid-template-columns: 1fr 1fr; grid-template-rows: 317px 1fr; gap: 23px 26px; }
-.portrait .radio-unit .contact { grid-row: 1; }
-.portrait .contact { grid-template-rows: minmax(0,1fr) 45px; }
-.portrait .contact figcaption { font-size: 24px; }
-.portrait .specter .crt i { background-position-y: -4px; }
-.portrait .tuner { grid-column: span 2; grid-row: 2; }
-.portrait .tuner-title { font-size: 24px; }
-.portrait .frequency { gap: 16px; }
-.portrait .frequency .glyph { width: 83px; font-size: 33px; }
-.portrait .frequency > span { font-size: 22px; }
-.portrait .ruler div { font-size: 18px; }
-.portrait .scope { height: 83px; }
-.portrait .radio-face .word-line { background-color: var(--weak); padding: 0 12px; }
-
-.portrait .radar-face { grid-template-columns: 1fr; grid-template-rows: 551px 1fr; }
-.portrait .floor-plan { background-size: 28px 28px; }
-.portrait .map-scale, .portrait .map-label { font-size: 19px; }
-.portrait .map-point { font-size: 20px; min-height: 75px; }
-.portrait .map-point i { width: 25px; height: 25px; }
-.portrait .pt0 { left: calc(50% - 66px); }
-.portrait .pt1 { left: calc(50% + 134px); }
-.portrait .pt2 { left: calc(50% - 111px); }
-.portrait .radar-data { border: 0; border-top: 1px solid var(--line); padding: 16px 26px 25px; gap: 9px; }
-.portrait .signal-focus { display: flex; align-items: center; gap: 28px; }
-.portrait .signal-focus > span { font-size: 22px; }
-.portrait .signal-focus > strong { font-size: 54px; white-space: nowrap; }
-.portrait .signal-focus canvas { min-width: 0; height: 69px; margin-left: auto; width: 42%; }
-.portrait .radar-data .word-line { border: 0; }
-.portrait .radar-data .pke-actions { height: 176px; }
-
-.portrait .kit-face { grid-template-rows: 1fr 313px; }
-.portrait .kit-controls { grid-template-rows: 1fr 177px; }
-.portrait .kit-sheet img { height: 69%; top: 27%; right: 22px; }
-.portrait .kit-id { top: 49px; left: 43px; font-size: 22px; }
-.portrait .kit-spec { left: 39px; top: 111px; width: 385px; }
-.portrait .kit-spec h3 { font-size: 105px; }
-.portrait .kit-spec .kit-score { margin-top: 72px; font-size: 61px; }
-.portrait .kit-spec .pke-level { width: 214px; }
-.portrait .kit-condition { font-size: 26px; }
-.portrait .kit-barcode { top: 47px; right: 51px; bottom: auto; width: 129px; }
-.portrait .watch-face { padding: 24px; }
-.portrait .watch-bottom { inset: auto 25px 26px; }
-.portrait .watch-bottom .word-line { margin-bottom: 18px; }
-.portrait .watch-bottom .pke-actions { height: 178px; }
-.portrait .watch-track { top: 62px; left: 46px; width: 300px; }
-.portrait .watch-info { font-size: 20px; white-space: nowrap; }
-.portrait .focus-lines { inset: 25px 21px 315px; }
-.portrait .watch-capture { top: 62px; right: 44px; }
-.portrait .watch-capture .pad { height: 77px; font-size: 24px; }
-.portrait .watch-face .reticle { top: 46%; }
-
 .portrait .instruments {
   padding: 23px 26px 26px; gap: 20px;
   grid-template-columns: minmax(0,1fr);
@@ -159,7 +63,7 @@
 .portrait .thresholds small { font-size: 20px; }
 .portrait .sound-lab { grid-template-rows: .92fr 1fr; }
 .portrait .sound-lab .instrument-panel canvas { height: 78px; }
-.portrait .camera-lab { grid-template-rows: 1fr 1.15fr; gap: 16px; }
+.portrait .camera-lab { grid-template-rows: minmax(0,1fr) 568px; gap: 15px; }
 .portrait .camera-lab .filmstrip > * { height: 89px; }
 .portrait .filmstrip small { font-size: 18px; }
 .portrait .viewfinder > span { font-size: 20px; }

@@ -7,10 +7,12 @@
   const byId = id => document.getElementById(id);
   const reviewButton = name => document.querySelector('[data-review="' + name + '"]');
   const tablet = byId('tablet'), stage = byId('stage'), notes = byId('notes');
+  const help = Ghost.createHelp(tablet,s,session.cue);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const narrow = matchMedia('(max-aspect-ratio: 4/5)');
   const key = 'ghosttrap-review-v1';
   const review = { favorite: null, comments: {} };
+  let cameraRequest = 0, pendingCamera = false;
   let compare = false, expanded = false, lost = false;
   let feedbackTimer, noticeTimer, previousAction, soundRequest = 0;
   let lastFrame = 0, lastPlot = 0, motionTime = 0;
@@ -41,8 +43,8 @@
   function chooseRoute() {
     const [design, id] = location.hash.slice(1).split('/');
     const index = concepts.findIndex(c => c.id === design);
-    s.design = index < 0 ? 0 : index;
-    session.changeTool(tools.some(t => t.id === id) ? id : 'pke');
+    s.design = index < 0 ? 3 : index;
+    session.changeTool(tools.some(t => t.id === id) ? id : 'home');
   }
 
   function setRoute() {
@@ -94,13 +96,32 @@
 
   function paint(force = false) {
     const { dirty, notice } = session.changes();
-    if (force || dirty) {
+    // Keep the help topic list open while the live clock advances.
+    if (!force && dirty && s.helpOpen && s.captureView==='live' && tablet.querySelector('.page-live')) {
+      tablet.querySelector('.console').innerHTML = Ghost.captureScreen(s);
+      refresh(tablet,s);
+      drawPlots(tablet, s, reduced.matches ? 1.4 : motionTime);
+    } else if (force || dirty) {
       const active = document.activeElement;
+      const source = document.querySelector('.dimensions .demo');
+      source.textContent = s.webcam || (s.run?.camera && ['frame','detail','results','remove'].includes(s.captureView)) ? 'Local camera' : 'Simulation';
       const target = tablet.contains(active) ? [active.dataset.act, active.dataset.value] : null;
+      const list = tablet.querySelector('.findings-list, .session-items');
+      const scroll = list?.scrollTop || 0;
       const oldPanel = tablet.querySelector('.overlay');
       const newTool = tablet.dataset.tool && tablet.dataset.tool !== s.tool;
       render(tablet, s);
-      if (newTool) tablet.querySelector('.workspace').classList.add('changed');
+      if (newTool) tablet.querySelector('.workspace')?.classList.add('changed');
+      const nextList = tablet.querySelector('.findings-list, .session-items');
+      if (nextList) {
+        nextList.scrollTop = scroll;
+        const chosen = nextList.querySelector('[aria-pressed=true]');
+        const rowBounds = chosen?.getBoundingClientRect();
+        const listBounds = nextList.getBoundingClientRect();
+        if (chosen && (rowBounds.top<listBounds.top || rowBounds.bottom>listBounds.bottom)) {
+          chosen.scrollIntoView({block:'nearest'});
+        }
+      }
       if (s.panel && (!oldPanel || (s.panel === 'call' && !oldPanel.classList.contains('radio-call')))) {
         tablet.querySelector('[data-act="close"]').focus({ preventScroll: true });
       } else if (oldPanel && !s.panel) {
@@ -113,6 +134,7 @@
       if (s.panel === 'call') byId('announce').textContent = tablet.querySelector('.dispatch p').textContent;
       drawPlots(tablet, s, reduced.matches ? 1.4 : motionTime);
       setRoute();
+      help.refresh();
     } else refresh(tablet, s);
     if (notice) feedback(notice);
   }
@@ -138,7 +160,7 @@
       item.innerHTML = `<div class="mini compare-preview" inert aria-hidden="true"><div class="tablet"></div></div>
         <button class="compare-open"><small>${two(i+1)}</small>${c.name}${icon('arrow')}</button>`;
       const preview = item.querySelector('.tablet');
-      const sample = { ...s, design: i, portrait: false, panel: '' };
+      const sample = { ...s, design: i, portrait: false, panel: '', captureView: '', webcam: false };
       render(preview, sample);
       drawPlots(preview, sample, 1.4);
       grid.append(item);
@@ -156,6 +178,7 @@
     byId('comparison').hidden = !on;
     if (on) {
       if (lost) endLoss();
+      stopCamera();
       session.closePanel();
       session.stopTape();
       GhostSound.stop();
@@ -190,6 +213,7 @@
   async function sound() {
     const request = ++soundRequest;
     if (s.sound) {
+      if (s.listen) session.action('listen');
       s.sound = false;
       GhostSound.disable();
       if (lost) reviewButton('replay').innerHTML = icon('sound') + ' Replay with sound';
@@ -280,7 +304,21 @@
   }
 
   function reviewAction(name,index) {
+    if (s.helpOpen) help.close(false);
+    if (s.captureView === 'live' && ['call','loss','sound','compare'].includes(name)) {
+      notify('Capture is silent. Stop Capture to use this control.');
+      return;
+    }
+    if (name === 'call' || name === 'loss' || name === 'compare') stopCamera();
     switch (name) {
+      case 'guide': {
+        const guide=byId('review-guide');
+        const name=notes.open ? 'notes' : compare ? 'compare' : 'loss';
+        for (const section of guide.querySelectorAll('[data-view]')) section.hidden=section.dataset.view!==name;
+        guide.showModal();
+        break;
+      }
+      case 'hide-guide': byId('review-guide').close(); break;
       case 'prev': select(s.design - 1); break;
       case 'next': select(s.design + 1); break;
       case 'concept': select(Number(index)); break;
@@ -302,7 +340,60 @@
     }
   }
 
+  function stopCamera() {
+    if (!s.webcam && !pendingCamera) return;
+    cameraRequest++;
+    pendingCamera = false;
+    session.capture.interrupt();
+    Ghost.motion.stop();
+    session.action('local','off');
+    session.tick(0);
+    paint();
+  }
+
+  async function cameraTest() {
+    if (s.webcam || pendingCamera) { stopCamera(); return; }
+    const id = ++cameraRequest;
+    pendingCamera = true;
+    const ready = await Ghost.motion.start(() => {
+      stopCamera();
+      notify('The camera stopped. Select Use camera to try again.');
+    });
+    if (id !== cameraRequest) return;
+    pendingCamera = false;
+    if (!ready) { notify('Camera unavailable. Check camera permission or use Test motion.'); return; }
+    interact('local','on');
+  }
+
+  function downloadSession() {
+    const link = document.createElement('a');
+    link.download = 'GhostTrap-' + new Date(s.run.start).toISOString().slice(0,19).replaceAll(':','-')+'Z.zip';
+    link.href = URL.createObjectURL(Ghost.archive(s.run));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 8000);
+  }
+
+  byId('log-picker').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file || s.captureView !== 'list') return;
+    try {
+      const contents = await Ghost.openLog(file);
+      if (s.captureView !== 'list') return;
+      session.capture.importLog(contents);
+      paint(true);
+    } catch { notify('Invalid file. Open a GhostTrap ZIP file or session.json.'); }
+  });
+
   function interact(name, value) {
+    if (name === 'help') { help.show(); session.cue('open'); return; }
+    if (name === 'webcam') { cameraTest(); return; }
+    if (['tool','sessions','call','home','demo'].includes(name)) stopCamera();
+    if (name === 'download') { downloadSession(); return; }
+    if (name === 'import') { byId('log-picker').click(); return; }
+    if (name === 'listen' && !s.sound) { sound().then(() => {
+      if (s.sound && s.captureView === 'results') interact('listen');
+    }); return; }
     if (!s.panel || name === 'call') previousAction = name;
     session.action(name, value);
     session.tick(0);
@@ -333,12 +424,21 @@
   });
 
   document.addEventListener('keydown', e => {
-    if (notes.open || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (notes.open || byId('review-guide').open || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (help.keydown(e)) return;
     const key = e.key.toLowerCase();
+    if ((key === '?' || key === 'h') && !compare && !lost) {
+      e.preventDefault();
+      interact('help');
+      return;
+    }
     if (key === 'escape') {
       if (lost) endLoss();
       else if (compare) comparison(false);
       else if (s.panel) interact('close');
+      else if (s.captureView === 'timer') interact('cancelTime');
+      else if (s.captureView === 'live') interact(s.asleep ? 'wake' : 'sleep');
+      else if (s.captureView) interact(['detail','frame','remove'].includes(s.captureView) ? 'return' : 'home');
       else if (expanded) expand();
       return;
     }
@@ -367,13 +467,17 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    lastFrame = 0;
+    if (s.captureView !== 'live') lastFrame = 0;
     if (document.hidden) {
+      stopCamera();
+      session.capture.checkpoint();
       GhostSound.stop();
       if (s.mode !== 'record') session.stopTape();
     }
   });
+  window.addEventListener('pagehide', () => { stopCamera(); session.capture.checkpoint(); });
   window.addEventListener('hashchange', () => {
+    stopCamera();
     if (lost) endLoss();
     chooseRoute();
     if (compare) comparison(false);

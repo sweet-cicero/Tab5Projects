@@ -1,5 +1,4 @@
 .tablet {
-  --hall: url('assets/hall.webp');
   --a: var(--accent);
   --text: var(--ink);
   --bg: var(--base);
@@ -44,8 +43,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--header) 1fr;
-  background-image: linear-gradient(var(--weak) 1px, transparent 1px), linear-gradient(90deg,var(--weak) 1px,transparent 1px);
-  background-size: 56px 56px;
 }
 .system {
   z-index: 1;

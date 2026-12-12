@@ -349,3 +349,13 @@ dialog::backdrop { background: #070a0bd6; backdrop-filter: blur(5px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.guide-key { min-width: 73px; min-height: 42px; color: var(--highlight); gap: 8px; }
+.guide-key .ic { width: 20px; height: 20px; }
+#transmission .guide-key { position: absolute; top: 2%; left: 2%; color: var(--loss-color); }
+.sheet-head .guide-key, .compare-head .guide-key { margin-left: auto; margin-right: 15px; }
+@media (max-width: 580px) {
+  .compare-head h2 { font-size: 19px; }
+  .compare-head .guide-key { min-width: 35px; margin-right: 6px; font-size: 0; gap: 0; }
+  .compare-head select { padding-inline: 6px; margin-left: 4px; }
+}

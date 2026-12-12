@@ -2,7 +2,7 @@
 
 (() => {
   const { two } = Ghost;
-  const words = ['Hello','Listen','Cold spot','Upstairs','Footsteps','Attic','Creak','Flashlight','Friendly ghost','Behind you'];
+  const words = ['Listen', 'Echo', 'Light', 'Water', 'Step', 'Quiet', 'Window', 'Signal', 'Cold', 'Clock'];
   // Match the five Geiger intervals in firmware/src/ui/ui_home.cpp.
   const clickPeriods = [1100,560,310,175,95];
   const stamp = (offset = 0) => {
@@ -12,26 +12,18 @@
 
   function createSession() {
     const s = {
-      design: 0, tool: 'pke', portrait: false, locked: false, night: false, sound: false,
-      clock: stamp().slice(0,5), panel: '', photo: 0, breaches: 0, wavs: 1, callAt: 0, page: 0,
-      photos: [
-        { time: stamp(34), source: 'Trap Cam', filter: 0, moving: true },
-        { time: stamp(172), source: 'Music Box', filter: 4, moving: false },
-      ],
-      words: [
-        { word: words[3], freq: 103.7, time: stamp(9) },
-        { word: words[2], freq: 96.5, time: stamp(22) },
-        { word: words[1], freq: 101.3, time: stamp(46) },
-        { word: words[0], freq: 91.7, time: stamp(70) },
-      ],
+      design: 3, tool: 'home', portrait: false, locked: false, night: false, sound: false,
+      clock: stamp().slice(0,5), panel: '', photo: 0, breaches: 0, wavs: 0, callAt: 0, page: 0,
+      photos: [], words: [], webcam: false, cameraReading: null, cameraLabel: 'Test grid', hold: false, maxPke: 0,
       pke: 47, rank: 3, sweep: false, clicks: false, freq: 103.7, scan: 0, found: 0, spike: 0,
-      mode: 'idle', progress: 0, clip: 5, clipTime: stamp(126), headphones: true, boost: false, balance: 0,
+      mode: 'idle', progress: 0, clip: 0, clipTime: '', headphones: true, boost: false, balance: 0,
       threshold: 45, peak: 26, events: 0, armed: false, armAt: 0, resetAt: 0,
       trap: false, filter: 0, overlay: false, marker: 0, rescan: 0, wifi: 7, ble: 3, external: false,
       baseline: false, source: 'off', module: 0, wire: false, range: '2.78', distance: '2.78',
     };
-    let now = 0;
-    let lastWord = 3;
+    let now = 0, lastGrid = -Infinity;
+    const trail = [];
+    let lastWord = -1;
     let tuned = s.freq;
     let nextClick = 0, nextSweep = 0, lastSnap = -Infinity, nextEvent = 0;
     let tapeStart = 0, tapeDuration = 0, warmUntil = 0;
@@ -41,8 +33,11 @@
     let lastUpdate = -Infinity;
     let generation = 0;
 
+    const advance = Ghost.makeTrace(s);
+    const capture = Ghost.createCapture(s, message, () => { dirty = true; });
+
     function cue(name) {
-      if (s.mode === 'idle' && s.sound) GhostSound.cue(name, s.design);
+      if (s.captureView !== 'live' && s.mode === 'idle' && s.sound) GhostSound.cue(name, s.design);
     }
 
     function message(text) {
@@ -50,12 +45,14 @@
     }
 
     function savePhoto(source, filter = s.filter, moving = true) {
-      s.photos.unshift({ time: stamp(), source, filter, moving, frame: now / 1000 });
+      const reading = s.cameraReading || Ghost.motion.demo(1.75, moving ? 'motion' : 'still');
+      s.photos.unshift({ time: stamp(), source: s.webcam ? 'Local test' : source, filter, moving,
+        reading, trail: trail.length && s.tool === 'camera' && filter !== 3 ? trail.slice() : null, frame: now / 1000 });
       s.photos.length = Math.min(4, s.photos.length);
       s.files = two(s.photos.length + s.wavs + s.breaches);
       s.photo = 0;
       dirty = true;
-      message(source + ' saved a photo.');
+      message(s.webcam ? 'Saved the change grid in memory.' : source + ' saved a test frame.');
     }
 
     function stopTape() {
@@ -82,7 +79,7 @@
       if (mode === 'record') tapeDuration = 5000;
       else {
         tapeDuration = s.clip * (mode === 'half' ? 2000 : 1000);
-        if (s.sound) GhostSound.playClip(s.clip, mode);
+        if (s.sound) GhostSound.playClip(s.clip, mode, s.boost && s.headphones);
         else message('Sound is off. Turn on sound to hear the clip.');
       }
     }
@@ -90,6 +87,11 @@
     function closePanel() {
       if (!s.panel) return;
       if (s.panel === 'call') GhostSound.stop();
+      if (s.panel === 'tuner' || s.panel === 'log') {
+        s.sweep = false;
+        s.scan = 0;
+        s.freq = tuned;
+      }
       stopTape();
       s.panel = '';
       s.callAt = 0;
@@ -100,11 +102,12 @@
       if (!Ghost.tools.some(t => t.id === id)) return;
       closePanel();
       if (id === s.tool) return;
+      s.hold = false;
       stopTape();
       s.tool = id;
       s.armAt = s.resetAt = 0;
       s.armed = s.trap = false;
-      if (id === 'camera') warmUntil = now + 560;
+      if (id === 'camera') { warmUntil = now + 560; trail.length = 0; }
       if (id === 'pke') nextSweep = now + 4800;
       dirty = true;
     }
@@ -128,14 +131,16 @@
       tuned = (885 + (lastWord * 37 + 53) % 192) / 10;
       s.freq = tuned;
       s.words.unshift({ word: words[lastWord], time: stamp(), freq: tuned });
-      s.words.length = 4;
+      s.words.length = Math.min(s.words.length, 4);
       s.scan = 0;
       s.found = now + 720;
       if (s.panel === 'log') dirty = true;
     }
 
     function testSpike() {
+      s.hold = false;
       s.spike = now + 3500;
+      if (s.captureView === 'live') s.testPending = true;
       if (s.wire && s.source !== 'off') {
         s.breaches++;
         cue('alert');
@@ -154,7 +159,30 @@
     function action(name, value) {
       const n = Number(value);
       dirty = true;
+      if (['setup','sessions','demo','start'].includes(name)) {
+        closePanel();
+        stopTape();
+        s.hold = false;
+      }
+      if (capture.action(name, value)) {
+        if (name !== 'listen' && name !== 'finish' && name !== 'forward') cue('select');
+        return;
+      }
       switch (name) {
+        case 'hold': s.hold = !s.hold; cue('select'); break;
+        case 'tuner':
+          s.panel = 'tuner';
+          cue('open');
+          break;
+        case 'local':
+          s.webcam = value === 'on';
+          s.spike = 0;
+          s.trap = false;
+          s.filter = 0;
+          s.overlay = false;
+          trail.length = 0;
+          lastGrid = -Infinity;
+          break;
         case 'tool': changeTool(value); cue('open'); break;
         case 'night': s.night = !s.night; cue('select'); break;
         case 'lock':
@@ -204,12 +232,11 @@
           if (s.clicks && !s.sound) message('Turn on sound to hear Geiger clicks.');
           else cue('select');
           break;
-        case 'zero': zero(); cue('mark'); message('The sensor baselines are set.'); break;
+        case 'zero': s.hold = false; s.maxPke = 0; zero(); cue('mark'); message('The sensor baselines are set.'); break;
         case 'scan': startScan(); break;
         case 'spike':
           testSpike();
-          if (s.tool === 'pke') startScan();
-          else if (!s.wire) cue('alert');
+          if (!s.wire) cue('alert');
           break;
         case 'marker': s.marker = n; cue('select'); break;
         case 'record': tape('record'); break;
@@ -281,32 +308,46 @@
       const sin = Math.sin;
       const spike = s.spike > 0;
       const delta = .6 * sin(t * 1.6) + .4 * sin(t * 3.7);
-      const scale = Math.min(1, (now - baselineAt) / 14000);
-      s.pke = spike ? 94 + Math.round(delta * 5) : Math.round(4 + scale * (43 + delta * 8));
+      const row = s.trace[s.trace.length - 1];
+      s.pke = row[0];
+      s.maxPke = Math.max(s.maxPke, s.pke);
       s.rank = 1 + [17,36,58,80].filter(v => s.pke >= v).length;
       s.level = ['Quiet','Low','Active','High','Spike'][s.rank - 1];
-      s.word = s.scan ? 'Scanning' : s.words[0].word;
+      s.word = s.scan ? 'Scanning' : s.words[0]?.word || 'Ready';
       s.wordCount = two(s.words.length);
       s.files = two(s.photos.length + s.wavs + s.breaches);
       s.clock = stamp().slice(0,5);
       s.balance = .73 * sin(t * 1.1) + .14 * sin(t * .77);
-      s.db = (spike ? 78 : 39) + Math.round(7 * delta) + (s.boost ? 6 : 0);
+      s.db = row[1];
       s.dbSpike = Math.max(0, s.db - 37);
-      s.vibration = spike ? 129 + Math.round(13 * sin(15 * t)) : Math.round(4 + 2 * delta + 2 * sin(t * 10));
+      s.vibration = row[2];
       s.peak = Math.max(s.peak, s.vibration);
-      s.motion = spike ? Math.round(63 + 18 * delta) : Math.round(4 + delta * 3);
+      s.motion = row[3];
+      if (s.tool === 'camera' && !s.captureView) {
+        const shot = s.webcam ? Ghost.motion.sample() : Ghost.motion.demo(spike ? (now-s.spike+3500)/1000 : t, spike ? 'motion' : 'still');
+        if (shot) {
+          s.cameraReading = shot;
+          s.motion = shot.level;
+          s.cameraLabel = shot.kind === 'dark' ? 'Low light' : shot.kind === 'light' ? 'Light change' :
+            s.webcam ? 'Light '+shot.light+'%' : 'Test grid';
+          if (now - lastGrid >= 195) {
+            if (trail.length === 19) trail.shift();
+            trail.push(shot);
+            lastGrid = now;
+          }
+        }
+      }
       s.camState = now < warmUntil ? 'Starting' : s.trap ? 'Armed' : 'Monitor';
       s.musicState = s.armAt ? 'Arming in ' + Math.ceil((s.armAt - now) / 1000) + ' s' :
         s.resetAt ? 'Triggered' : s.armed ? 'Armed' : 'Standby';
-      s.clipState = ({ idle: 'Clip ready', record: 'Recording', normal: 'Playing', half: 'Half speed', reverse: 'Reverse' })[s.mode];
+      s.clipState = ({ idle: s.clip ? 'Clip ready' : 'No clip', record: 'Recording', normal: 'Playing', half: 'Half speed', reverse: 'Reverse' })[s.mode];
       s.clipTimeText = (s.mode === 'idle' ? s.clip : s.progress * tapeDuration / 1000).toFixed(1);
-      s.rfChange = (spike ? 8.4 : scale * (1.8 + delta)).toFixed(1);
+      s.rfChange = row[4].toFixed(1);
       s.rfState = s.rescan ? 'Scanning' : s.rfChange >= 5.5 ? 'RF change' : s.baseline ? 'Locked' : 'Tracking';
-      s.drain = (spike ? 470 : 42) + Math.round(22 * delta);
-      s.power = 2410 + s.drain;
-      const tempDrop = (spike ? -1.3 : -.21) + delta * .12;
-      s.tempDrop = tempDrop.toFixed(1);
-      s.temp = (28.3 + tempDrop).toFixed(1);
+      s.power = row[6];
+      s.drain = s.power - 2410;
+      s.tempDrop = (row[5] - 28.3).toFixed(1);
+      s.temp = row[5].toFixed(1);
       const off = s.source === 'off';
       const mag = spike ? 680 : now - tareAt < 14000 ? 0 : 325;
       const axis = (k) => off ? '–' : Math.round(k * mag + delta * 3);
@@ -329,7 +370,7 @@
         cue('received');
         dirty = true;
       }
-      if (s.tool === 'pke' && !s.panel) {
+      if (s.tool === 'pke' && (!s.panel || s.panel === 'tuner') && !s.captureView) {
         if (s.sweep && now >= nextSweep) startScan();
         if (s.clicks && now >= nextClick) {
           cue('tick');
@@ -360,21 +401,32 @@
         dirty = true;
       }
       if (s.resetAt && now >= s.resetAt) s.resetAt = 0;
-      if (!s.panel && (s.armed || s.trap) && now >= nextEvent) {
+      if (!s.panel && !s.captureView && !s.webcam && (s.armed || s.trap) && now >= nextEvent) {
         testSpike();
         nextEvent = now + 16000;
       }
-      if (!dirty && now - lastUpdate < (s.scan ? 50 : 130)) return false;
+      if (!s.hold) {
+        const end = advance(now, baselineAt, s.spike);
+        if (s.spike && s.spike === now + 3500) {
+          const forced = Ghost.sample(now / 1000, 1, true, Ghost.portKey(s));
+          end.splice(0, end.length, ...forced);
+        }
+        if (!s.spike && baselineAt === now) {
+          end.splice(0, end.length, ...Ghost.sample(now / 1000, 0, false, Ghost.portKey(s)));
+        }
+      }
+      capture.tick(elapsed);
+      if (!dirty && now - lastUpdate < (s.scan ? 50 : 85)) return false;
       lastUpdate = now;
       updateReadings();
-      if (!s.panel && s.armed && !s.resetAt && s.vibration >= s.threshold) {
+      if (!s.panel && !s.captureView && s.armed && !s.resetAt && s.vibration >= s.threshold) {
         s.events++;
         s.resetAt = now + 3600;
         s.musicState = 'Triggered';
         cue('chime');
         savePhoto('Music Box');
       }
-      if (!s.panel && s.trap && now >= warmUntil && s.motion >= 20 && now - lastSnap >= 2200) {
+      if (!s.panel && !s.captureView && s.trap && now >= warmUntil && s.motion >= 20 && now - lastSnap >= 2200) {
         lastSnap = now;
         cue('shutter');
         savePhoto('Trap Cam');
@@ -390,7 +442,7 @@
     }
 
     tick(0);
-    return { s, tick, action, changeTool, closePanel, stopTape, changes, cue };
+    return { s, tick, action, changeTool, closePanel, stopTape, changes, cue, capture };
   }
 
   Ghost.createSession = createSession;

@@ -30,32 +30,44 @@ I reviewed the picture and sound together. Times are approximate and start at th
 
 ## Design decisions
 
-The [field manual](kid-coding-guide.md) describes six tools. Each concept supports the same tools and the same evidence. The [Tab5 display](tab5-spec.md) uses 1280 × 720 pixels in landscape mode. Portrait mode uses 720 × 1280 pixels. In portrait mode, all six tool buttons move below the controls.
+The [field manual](kid-coding-guide.md) describes six tools. Each design adds Home, Capture, and Review. The default is [Trace View](../mockups/index.html#night/home). The [Tab5 display](tab5-spec.md) uses 1280 × 720 pixels in landscape mode and 720 × 1280 pixels in portrait mode.
 
-| Concept | Main display | Interaction |
+| Design | Main display | Purpose |
 | --- | --- | --- |
-| Radio Link | A green dial and a signal trace between two radio portraits | Change the frequency. Select **Scan word**. The operator responds as static covers the other portrait. Open **Word log** for the last four results. |
-| Echo Radar | An amber radar sweep above an illustrative floor plan | Select a radio, sound, or vibration marker. The side panel shows the selected reading. The positions are simulated. |
-| Field Kit | A light equipment sheet with an analog meter and a dark inventory list | Select a tool in the list. The selection moves with the tool. The primary reading stays separate from the controls. |
-| Night Watch | A low-light camera view with controls near the edges | Select **Test spike**. Take a photo while the ghost is visible. Open **Evidence** to check the photo. |
+| Signal Scope | Green level history with a moving endpoint | See the size and duration of a change |
+| Peak Dial | Amber arc with a white peak marker | Compare the present and highest levels |
+| Field Meter | Large digits and a linear scale | Read the level from a distance |
+| Trace View | Separate sound, vibration, motion, and radio traces | Find changes that occur at the same time |
 
-The [Konami iDroid manual](https://www.konami.com/mg/mgs5/gz/webmanual/ps4/en/p0090.html) describes a map that stays visible during movement. Echo Radar applies that idea to signal selection. The floor plan represents a sample room. The firmware does not locate radio sources on a floor plan.
+Home puts **Arm all sensors** beside the measurements. Select **Until I stop** for an open-ended session. Select **Set timer** for a timed session. Use **Help** to highlight each item. Capture silences the speaker to avoid recording its own alerts.
+
+The [display notes](ghosttrap-art.md) describe the graphs and camera grids. The [hardware review](ghosttrap-hardware.md) identifies the remaining work on the tablet.
 
 ## Original timing and sound
 
-The [19-second preview](ghosttrap-preview.mp4) shows Radio Link at 1280 × 720 pixels. The word scan starts at 0:00.8. The operator calls at 0:02.3. Signal loss starts at 0:12.2. The tablet reconnects at 0:18.
+The [33-second walkthrough](ghosttrap-preview.mp4) shows Trace View on a 1280 × 720 display.
 
-The [sound engine](../mockups/ghosttrap/sound.js) generates the audio locally. The [title animation](../mockups/ghosttrap/loss.js) draws custom letter outlines. The artwork, letter shapes, sound effects, and music use no game files.
+| Time | Action |
+| --- | --- |
+| 00:00 | Open Home. Select Help to see the main control. |
+| 00:03 | Set an eight-hour timer. |
+| 00:06 | Arm the sensors. |
+| 00:09 | Skip to the end of the simulated night. |
+| 00:11 | Replay movement. Compare the trigger with a later grid. |
+| 00:16 | Star a finding. Filter the list for changes on two or more sensors. |
+| 00:19 | Read the two-part radio guide. |
+| 00:26 | Run the signal loss test. |
+| 00:32 | Reconnect. |
+
+The [sound engine](../mockups/ghosttrap/sound.js) generates the audio locally. The [title animation](../mockups/ghosttrap/loss.js) draws original letter outlines. The review uses no game files.
 
 | Event | Visual cue | Sound cue |
 | --- | --- | --- |
-| Tool selection | The active tool changes. | A short radio connection sound confirms the selection. |
-| Radio call | The call indicator pulses twice. At 1.08 s, the operator appears. Select **Next** to read the second caption. | Two short trills precede a burst of static. Each trill uses eight pulses. Captions give the instructions. The operator has no recorded voice. |
-| Word scan | The frequency changes for about half a second. The operator responds. The new word stays on the screen. | Filtered noise moves through the band. Two short tones mark the result. |
+| Tool selection | The active tool changes. | A short radio tone confirms the selection. |
+| Radio call | The indicator pulses twice. At 1.08 s, the first caption appears beside the signal bars. | Two trills precede a burst of static. Each trill uses eight pulses. |
+| Word scan | The frequency changes for about half a second. The selected word stays on the screen. | Filtered noise moves through the band. Two short tones mark the result. |
 | Signal loss, 0 to 0.42 s | Horizontal lines collapse toward the center. | A low impact accompanies a short burst of noise. |
 | Signal loss, 0.42 to 3.62 s | Lines form the letters of **Signal Lost**. A light follows the lines. | A metallic tone falls in pitch and moves from left to right. |
-| Signal loss, 3.68 to 5.60 s | A thin horizontal light reveals **Reconnect** and **Replay**. | Three synthesized brass chords mark the choices. A radio trill and a faint echo follow. |
+| Signal loss, 3.68 to 5.60 s | **Reconnect** and **Replay** appear. | Three synthesized brass chords mark the choices. A radio trill and a faint echo follow. |
 
-Sound starts only after you enable sound. During EVP capture or playback, the sound engine suppresses interface cues. With reduced motion, the title and controls appear immediately.
-
-Signal loss is a manual preview. Reconnect returns to the selected tool. The preview preserves the evidence in the browser session.
+Sound starts when you enable sound or play a saved test clip. During EVP recording and playback, the sound engine suppresses interface cues. With reduced motion, the title and controls appear immediately. Signal loss is a manual test. Reconnect returns to the selected screen.

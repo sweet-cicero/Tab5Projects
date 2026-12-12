@@ -222,7 +222,7 @@ static void draw_tabs() {
     }
 }
 
-enum class Key { Help, Night, Lock, Review, Home };
+enum class Key { Help, Night, Lock, Review, Guide, Home };
 static UiRect key(Key k) {
     int x = g_fb_w - (ui_is_portrait() ? 374 : 470);
     switch (k) {
@@ -234,6 +234,8 @@ static UiRect key(Key k) {
         return {(int16_t)(x + 184), 0, 72, 78};
     case Key::Review:
         return {(int16_t)(x - 156), 0, 156, 78};
+    case Key::Guide:
+        return ui_is_portrait() ? UiRect{54, 9, 126, 60} : UiRect{452, 9, 176, 60};
     default:
         return {0, 0, 152, 78};
     }
@@ -263,6 +265,12 @@ static bool shell_touch(const tab5_touch_state_t* t) {
         return true;
     }
     if (armed) return false;
+    if (main_screen() && tapped(Key::Guide)) {
+        s_help = true;
+        ui_help_open_guide();
+        ui_request_full_redraw();
+        return true;
+    }
     if (main_screen() && tapped(Key::Review)) {
         ui_trace_review(false);
         return true;
@@ -294,13 +302,20 @@ static void header(bool full) {
         bm_fill_rect(0, 0, g_fb_w, UI_TOPBAR_H, bg);
         bm_hline(0, UI_TOPBAR_H - 1, g_fb_w, g_pal.line);
         if (main_screen()) {
+            const bool armed = capture::active();
+            const bool showGuide = !armed && !s_help;
             ui_trace_icon(TraceIcon::Home, 32, 38, accent, bg);
-            bm_draw_string(56, 38, port ? "TRAP" : "GHOST TRAP", accent, bg, BM_FONT_24, BM_ALIGN_MID_LEFT);
-            if (!port || capture::active()) {
+            if (showGuide) {
+                ui_draw_pill(key(Key::Guide), "How to use", accent, false, port ? BM_FONT_18 : BM_FONT_24);
+            }
+            if (!port || !showGuide) {
+                bm_draw_string(56, 38, port ? "TRAP" : "GHOST TRAP", accent, bg, BM_FONT_24, BM_ALIGN_MID_LEFT);
+            }
+            if (!port || armed) {
                 int x = port ? 150 : 264;
-                auto c = capture::active() ? g_pal.amber : g_pal.secondary;
+                auto c = armed ? g_pal.amber : g_pal.secondary;
                 bm_fill_circle(x, 38, 5, c);
-                bm_draw_string(x + 16, 38, capture::active() ? "ARMED" : "READY", c, bg, BM_FONT_18,
+                bm_draw_string(x + 16, 38, armed ? "ARMED" : "READY", c, bg, BM_FONT_18,
                                BM_ALIGN_MID_LEFT);
             }
         } else if (s_active_screen == TAB5_SCREEN_TRACE || port) {

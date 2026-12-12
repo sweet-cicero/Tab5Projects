@@ -5,6 +5,8 @@
 
 namespace {
 
+#include "guide_pages.h"
+
 // The first line names the topic. Keep each line short for portrait mode.
 constexpr const char* home[] = {
     "Start a capture\n"
@@ -179,7 +181,8 @@ constexpr const char* camera[] = {
     "Motion only hides the rest of the picture.\n"
     "Red night adds red marks in dim light.\n"
     "The camera still needs light.\n"
-    "Thermal uses a Port A sensor or Bench sim.",
+    "For a heat map, connect the U016 to Port A.\n"
+    "Bench sim shows a practice heat map.",
     nullptr
 };
 
@@ -204,31 +207,39 @@ constexpr const char* radio[] = {
 
 constexpr const char* port[] = {
     "Port A\n"
-    "Connect a sensor to Port A.\n"
-    "The tablet checks for the sensor.\n"
-    "To try test readings, turn on Bench sim.\n"
-    "Tap Test spike to make a test change.\n"
-    "For live readings, turn off Bench sim.",
+    "Port A sensors are optional.\n"
+    "Ask a grown-up to connect a sensor.\n"
+    "For live readings, turn off Bench sim.\n"
+    "Look for Connected on the sensor panel.\n"
+    "To practice, turn on Bench sim.\n"
+    "Tap Test spike to make a test change.",
 
-    "Magnetism and heat\n"
+    "EMF meter\n"
     "EMF meter shows the magnetic field.\n"
     "Keep the sensor still.\n"
     "Tap Zero magnetic field to set the start level.\n"
-    "Thermal sensor shows warm and cool areas.\n"
-    "To see the colors in Trap Cam, tap Overlay.\n"
-    "Tap Trap Cam to open the camera.",
+    "Watch the bars for changes.",
+
+    "Optional heat sensors\n"
+    "The M5Stack U016 is a thermal camera.\n"
+    "A heat map shows warm and cool spots.\n"
+    "Tap Overlay to add colors to Trap Cam.\n"
+    "The U028 NCIR thermometer reads one spot.\n"
+    "Read the temperature in C or F.",
 
     "Tripwire\n"
-    "Point the distance sensor at a wall.\n"
+    "Connect the optional U172 ToF4M sensor.\n"
+    "Aim across a doorway at a wall.\n"
     "Start at least 400 mm from the wall.\n"
-    "Tap Arm tripwire to set the distance.\n"
-    "Move your hand between the sensor and wall.\n"
-    "Watch the distance change.\n"
+    "Ask first. The tablet can take a photo.\n"
+    "Tap Arm tripwire.\n"
+    "A crossing can start an alarm.\n"
     "Tap Disarm tripwire to stop.",
     nullptr
 };
 
 const char* const* pages;
+constexpr int indexPage = -1;
 int page;
 int pageCount;
 bool redraw;
@@ -259,6 +270,47 @@ const char* readLine(const char* text, char (&line)[80]) {
     return end ? end + 1 : text + strlen(text);
 }
 
+UiRect indexButton(const UiRect& panel, int i) {
+    const int columns = ui_is_portrait() ? 2 : 3;
+    const int rows = (pageCount + columns - 1) / columns;
+    const int gap = 12;
+    const int dx = (panel.w - 56 + gap) / columns;
+    const int dy = (panel.h - 130 - 24 + gap) / rows;
+    const bool single = i == pageCount - 1 && i % columns == 0;
+    return {int16_t(panel.x + 28 + i % columns * dx), int16_t(panel.y + 130 + i / columns * dy),
+            int16_t(single ? panel.w - 56 : dx - gap), int16_t(dy - gap)};
+}
+
+void drawIndex(const UiRect& panel) {
+    ui_trace_icon(TraceIcon::Grid, panel.x + 42, panel.y + 46, g_pal.primary, g_pal.bg_panel);
+    bm_draw_string(panel.x + 72, panel.y + 46, "How to use", g_pal.text_primary, g_pal.bg_panel,
+                   BM_FONT_40, BM_ALIGN_MID_LEFT);
+    bm_draw_string(panel.x + 28, panel.y + 98, "Tap a topic to start.", g_pal.primary, g_pal.bg_panel,
+                   BM_FONT_24, BM_ALIGN_MID_LEFT);
+    for (int i = 0; i < pageCount; ++i) {
+        const auto r = indexButton(panel, i);
+        const int y = r.y + r.h / 2;
+        const auto bg = g_pal.bg_elevated;
+        bm_fill_round_rect(r.x, r.y, r.w, r.h, 3, bg);
+        char number[12], title[80];
+        snprintf(number, sizeof number, "%d", i + 1);
+        readLine(guidePages[i], title);
+        const bool portrait = ui_is_portrait();
+        const int numberY = portrait ? y - 23 : y;
+        bm_draw_string(r.x + 25, numberY, number, g_pal.primary, bg, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        ui_trace_icon(TraceIcon::Next, r.x + r.w - 18, numberY, g_pal.primary, bg);
+        if (portrait)
+            bm_hline(r.x + 50, numberY, r.w - 90, g_pal.line);
+        else
+            bm_vline(r.x + 50, y - 16, 32, g_pal.line);
+        const int left = portrait ? 6 : 64;
+        const int right = portrait ? 6 : 30;
+        const auto font = bm_text_width(title, BM_FONT_24) <= r.w - left - right ? BM_FONT_24 : BM_FONT_18;
+        bm_draw_string(r.x + (portrait ? r.w / 2 : left), portrait ? y + 18 : y, title,
+                       g_pal.text_primary, bg, font, portrait ? BM_ALIGN_MID_CENTER : BM_ALIGN_MID_LEFT);
+    }
+}
+
 void drawTopic(const UiRect& panel, const char* text) {
     char line[80];
     const int x = panel.x + 28;
@@ -274,13 +326,28 @@ void drawTopic(const UiRect& panel, const char* text) {
     const int spacing = ui_is_portrait() ? 54 : 40;
     while (*text) {
         text = readLine(text, line);
-        const BmFontId font = bm_text_width(line, BM_FONT_24) <= width ? BM_FONT_24 : BM_FONT_18;
-        bm_draw_string(x, y, line, g_pal.text_primary, g_pal.bg_panel, font, BM_ALIGN_MID_LEFT);
+        const bool highlight = pages == guidePages && !*text;
+        const int inset = highlight ? 20 : 0;
+        const auto font = bm_text_width(line, BM_FONT_24) <= width - 2 * inset ? BM_FONT_24 : BM_FONT_18;
+        if (highlight) {
+            y = panel.y + panel.h - 158;
+            bm_fill_rect(x, y - 32, width, 64, g_pal.bg_inset);
+            bm_fill_rect(x, y - 32, 4, 64, g_pal.amber);
+        }
+        bm_draw_string(x + inset, y, line, highlight ? g_pal.amber : g_pal.text_primary,
+                       highlight ? g_pal.bg_inset : g_pal.bg_panel, font, BM_ALIGN_MID_LEFT);
         y += spacing;
     }
 }
 
 } // namespace
+
+void ui_help_open_guide() {
+    pages = guidePages;
+    pageCount = sizeof guidePages / sizeof guidePages[0] - 1;
+    page = indexPage;
+    redraw = true;
+}
 
 void ui_help_open(Tab5ScreenId screen, bool review, bool running, int startPage) {
     pages = review ? nullptr : (running ? armed : topics(screen));
@@ -293,17 +360,33 @@ void ui_help_open(Tab5ScreenId screen, bool review, bool running, int startPage)
 
 bool ui_help_frame(const tab5_touch_state_t* touch, bool full) {
     const bool portrait = ui_is_portrait();
+    const bool guide = pages == guidePages;
     const int16_t width = portrait ? 680 : 860;
     const int16_t height = portrait ? 660 : 568;
     const UiRect panel = {int16_t((g_fb_w - width) / 2),
                           int16_t((g_fb_h + UI_TOPBAR_H - height) / 2), width, height};
-    const UiRect close = {int16_t(panel.x + width - 162), int16_t(panel.y + 16), 136, 60};
+    const UiRect menu = portrait ? UiRect{20, 109, 680, 1140} : UiRect{20, 96, 1240, 606};
+    auto closeButton = [](const UiRect& box) -> UiRect {
+        return {int16_t(box.x + box.w - 162), int16_t(box.y + 16), 136, 60};
+    };
+    const int16_t buttonWidth = guide ? (width - 88) / 3 : width / 2 - 36;
     const UiRect back = {int16_t(panel.x + 28), int16_t(panel.y + height - 102),
-                         int16_t(width / 2 - 36), 76};
-    const UiRect next = {int16_t(g_fb_w / 2 + 8), back.y, back.w, back.h};
+                         buttonWidth, 76};
+    const UiRect index = {int16_t(g_fb_w / 2 - buttonWidth / 2), back.y, buttonWidth, back.h};
+    const UiRect next = {int16_t(panel.x + width - 28 - buttonWidth), back.y, buttonWidth, back.h};
 
-    if (ui_rect_tapped(close, touch)) return true;
-    if (ui_rect_tapped(next, touch)) {
+    if (ui_rect_tapped(closeButton(page == indexPage ? menu : panel), touch)) return true;
+    if (page == indexPage) {
+        for (int i = 0; i < pageCount; ++i) {
+            if (!ui_rect_tapped(indexButton(menu, i), touch, 0)) continue;
+            page = i;
+            redraw = true;
+            break;
+        }
+    } else if (guide && ui_rect_tapped(index, touch)) {
+        page = indexPage;
+        redraw = true;
+    } else if (ui_rect_tapped(next, touch)) {
         if (page + 1 >= pageCount) return true;
         ++page;
         redraw = true;
@@ -313,18 +396,25 @@ bool ui_help_frame(const tab5_touch_state_t* touch, bool full) {
     }
 
     if (!full && !redraw) return false;
-    const char* text = topic(page);
-    if (!text) return true;
     redraw = false;
     const UiRect area = {0, UI_TOPBAR_H, g_fb_w, int16_t(g_fb_h - UI_TOPBAR_H)};
     bm_fill_rect(area.x, area.y, area.w, area.h, g_pal.bg_ink);
-    ui_draw_panel(panel, g_pal.primary);
+    const auto& box = page == indexPage ? menu : panel;
+    ui_draw_panel(box, g_pal.primary);
+    ui_draw_pill(closeButton(box), "Close", g_pal.primary, false, BM_FONT_24);
+    if (page == indexPage) {
+        drawIndex(menu);
+        ui_mark_rect_dirty(area);
+        return false;
+    }
+    const char* text = topic(page);
+    if (!text) return true;
     char progress[32];
-    snprintf(progress, sizeof(progress), "Help    %d / %d", page + 1, pageCount);
-    ui_trace_icon(TraceIcon::Help, panel.x + 40, panel.y + 46, g_pal.primary, g_pal.bg_panel);
+    snprintf(progress, sizeof(progress), "%s    %d / %d", guide ? "How to use" : "Help", page + 1, pageCount);
+    ui_trace_icon(guide ? TraceIcon::Grid : TraceIcon::Help, panel.x + 40, panel.y + 46,
+                  g_pal.primary, g_pal.bg_panel);
     bm_draw_string(panel.x + 68, panel.y + 46, progress, g_pal.primary, g_pal.bg_panel,
                    BM_FONT_24, BM_ALIGN_MID_LEFT);
-    ui_draw_pill(close, "Close", g_pal.primary, false, BM_FONT_24);
     for (int i = 0; i < pageCount; ++i) {
         const int left = (width - 48) * i / pageCount;
         const int right = (width - 48) * (i + 1) / pageCount;
@@ -337,6 +427,7 @@ bool ui_help_frame(const tab5_touch_state_t* touch, bool full) {
     } else {
         ui_draw_button(back, "Back", g_pal.bg_inset, g_pal.text_muted, false, BM_FONT_24);
     }
+    if (guide) ui_draw_pill(index, "Topics", g_pal.primary, false, BM_FONT_24);
     ui_draw_button(next, page + 1 < pageCount ? "Next" : "Done",
                    g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
     ui_mark_rect_dirty(area);

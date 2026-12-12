@@ -1,9 +1,12 @@
 #include "tab5_capture.h"
-#include "ui_help.h"
+#include "guide_pages.h"
 #include "ui_plots.h"
 #include "ui_review.h"
 #include "ui_trace.h"
 #include <cassert>
+#include <iterator>
+#include <map>
+#include <string>
 
 static uint32_t now;
 static int brightness, stops;
@@ -13,7 +16,12 @@ static tab5_touch_state_t touch;
 static capture::Status state{};
 static capture::Thresholds savedLimits;
 static bool failSave, saveError, photos, clips;
-static int helpPage;
+static uint32_t duration;
+struct Label {
+    int x, y;
+    uint16_t color;
+};
+static std::map<std::string, Label> labels;
 int16_t g_fb_w = 1280, g_fb_h = 720;
 uint16_t tab5_display_width() { return g_fb_w; }
 uint16_t tab5_display_height() { return g_fb_h; }
@@ -69,13 +77,13 @@ void bm_vline(int16_t, int16_t, int16_t, uint16_t) {}
 int32_t bm_sin_q14(int) { return 0; }
 int32_t bm_cos_q14(int) { return 0; }
 int16_t bm_text_width(const char *, BmFontId) { return 0; }
-void bm_draw_string(int16_t, int16_t, const char *str, uint16_t, uint16_t, BmFontId font, BmTextAlign) {
+void bm_draw_string(int16_t x, int16_t y, const char *str, uint16_t color, uint16_t, BmFontId font, BmTextAlign) {
+    labels[str] = {x, y, color};
     if (font == BM_FONT_40 && strchr(str, ':'))
         snprintf(timer, sizeof(timer), "%s", str);
     if (strstr(str, "could not save the limits")) saveError = true;
 }
-void ui_help_open(Tab5ScreenId, bool, bool, int page) { helpPage = page; }
-bool ui_help_frame(const tab5_touch_state_t *t, bool) { return t->primary_just_pressed; }
+const char *ui_review_help(int) { return nullptr; }
 bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
 void ui_review_open(bool) {}
 void ui_plots_frame(const UiRect &, bool, bool) {}
@@ -94,7 +102,8 @@ MOCK(grove)
 namespace capture {
 Status status() { return state; }
 bool active() { return state.phase == Phase::Running; }
-bool start(uint32_t, bool savePhotos, bool saveClips) {
+bool start(uint32_t seconds, bool savePhotos, bool saveClips) {
+    duration = seconds;
     photos = savePhotos;
     clips = saveClips;
     return true;
@@ -113,6 +122,7 @@ Finding live() { return {}; }
 } // namespace capture
 
 static void checkTimer(bool timed, bool night, uint32_t start) {
+    labels.clear();
     ui_set_night_red(night);
     state.phase = capture::Phase::Running;
     state.duration = timed ? 60 : 0;
@@ -125,6 +135,7 @@ static void checkTimer(bool timed, bool night, uint32_t start) {
         touch.primary_x = 1045;
         touch.primary_y = 550;
         tab5_ui_update();
+        assert(!labels.count("How to use"));
         const unsigned displayed = timed ? 60 - second : second;
         char expected[16];
         snprintf(expected, sizeof(expected), "00:%02u:%02u", displayed / 60, displayed % 60);
@@ -138,6 +149,7 @@ static void checkTimer(bool timed, bool night, uint32_t start) {
 }
 
 static void tap(int x, int y, int holdMs = 0) {
+    labels.clear();
     touch.primary_x = x;
     touch.primary_y = y;
     touch.primary_down = touch.primary_just_pressed = true;
@@ -148,6 +160,66 @@ static void tap(int x, int y, int holdMs = 0) {
         tab5_ui_update();
     }
     touch = {};
+    tab5_ui_update();
+}
+
+static void tapLabel(const std::string &text) {
+    if (!labels.count(text)) fprintf(stderr, "The screen did not show \"%s\".\n", text.c_str());
+    const auto label = labels.at(text);
+    assert(label.x >= 0 && label.x < g_fb_w && label.y >= 0 && label.y < g_fb_h);
+    tap(label.x, label.y);
+}
+
+static void checkGuide() {
+    tapLabel("Set timer");
+    tapLabel("Use timer");
+    tapLabel("How to use");
+    constexpr size_t count = std::size(guidePages) - 1;
+    static_assert(count == 15);
+    const size_t columns = ui_is_portrait() ? 2 : 3;
+    auto title = [](size_t i) { return std::string(guidePages[i], strcspn(guidePages[i], "\n")); };
+    int previous = -1;
+    for (size_t i = 0; i < count; ++i) {
+        const auto label = labels.at(title(i));
+        if (i && i % columns) assert(label.y == labels.at(title(i - 1)).y);
+        if (i >= columns) assert(label.y >= labels.at(title(i - columns)).y + 72);
+        const int position = label.y * g_fb_w + label.x;
+        assert(position > previous);
+        previous = position;
+    }
+    tapLabel(title(count - 1));
+    assert(labels.count("Done"));
+    tapLabel("Back");
+    assert(labels.count(title(count - 2)));
+    tapLabel("Topics");
+    tapLabel(title(0));
+    for (size_t i = 0; i < count; ++i) {
+        assert(labels.count(title(i)));
+        const char *last = strrchr(guidePages[i], '\n');
+        assert(last && labels.at(last + 1).color == g_pal.amber);
+        tapLabel(i + 1 == count ? "Done" : "Next");
+    }
+    assert(labels.count("ARM ALL SENSORS"));
+    tapLabel("How to use");
+    tapLabel("Close");
+    assert(labels.count("ARM ALL SENSORS"));
+}
+
+static void checkPortHelp() {
+    ui_navigate(TAB5_SCREEN_GROVE, false);
+    tab5_ui_update();
+    tapLabel("HELP");
+    assert(labels.count("Port A sensors are optional."));
+    tapLabel("Next");
+    assert(labels.count("EMF meter"));
+    tapLabel("Next");
+    assert(labels.count("The M5Stack U016 is a thermal camera."));
+    assert(labels.count("The U028 NCIR thermometer reads one spot."));
+    tapLabel("Next");
+    assert(labels.count("Connect the optional U172 ToF4M sensor."));
+    tapLabel("Done");
+    assert(ui_get_active_screen() == TAB5_SCREEN_GROVE);
+    ui_navigate(TAB5_SCREEN_TRACE, false);
     tab5_ui_update();
 }
 
@@ -175,8 +247,8 @@ static void checkLimits(bool portrait) {
     tap(minus, y + 185); // The wait time starts at the minimum.
     tap(plus, y + 185);
     tap(portrait ? 403 : 866, 38);
-    assert(helpPage == 3);
-    tap(x, y);
+    assert(labels.count("Alert limits"));
+    tapLabel("Close");
     failSave = true;
     saveError = false;
     tap(x + 216, y + 280);
@@ -197,10 +269,12 @@ static void checkLimits(bool portrait) {
     assert(savedLimits.sound == 15 && savedLimits.vibration == 45 && savedLimits.motion == 10);
     assert(savedLimits.radio == 6 && savedLimits.interval == 8);
 
-    // Changes to alert limits must preserve consent for exactly one capture.
+    // The guide and alert limits must preserve the timer and consent for one capture.
+    checkGuide();
+    checkPortHelp();
     const int armX = portrait ? 360 : 1045;
     tap(armX, optionsY + 90);
-    assert(photos && clips);
+    assert(duration == 3600 && photos && clips);
     tap(armX, optionsY + 90);
     assert(!photos && !clips);
 }
@@ -212,5 +286,5 @@ int main() {
     puts("The timer stayed current while the screen was dim.");
     checkLimits(false);
     checkLimits(true);
-    puts("The alert limits and capture options worked in both screen orientations.");
+    puts("The guide, alert limits, and capture options worked in both screen orientations.");
 }

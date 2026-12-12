@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
         root.mkdir()
         sources = [tests / (test + ".cpp")]
         if test == "timer_test":
-            sources.extend([ui / "ui_manager.cpp", ui / "ui_trace.cpp"])
+            sources.extend([ui / "ui_manager.cpp", ui / "ui_trace.cpp", ui / "ui_help.cpp"])
         subprocess.run([
             "g++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Wpedantic",
             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",

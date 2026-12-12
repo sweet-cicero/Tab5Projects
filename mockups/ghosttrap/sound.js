@@ -132,17 +132,6 @@
       tone(at + .071, hz * 1.01, length + .12, level * .23, hz, .005, 3);
     }
 
-    // Alternate two pitches within each group. A quieter echo bridges the pulses.
-    function trill(at, level) {
-      for (let i = 0; i < 8; i++) {
-        const t = at + i * .048;
-        const hz = (i < 4 ? 1334 : 1005) * (i % 2 ? 1.075 : 1);
-        tone(t, hz, .047, level, hz * .986, .003, .85);
-        tone(t, hz * 2.01, .035, level * .38, hz * 1.99, .002, 1.4);
-        tone(t + .053, hz, .12, level * .25, hz * .993, .008, 2.3);
-      }
-    }
-
     // The inharmonic sidebands give the initial impact a metallic sound.
     function metal(hz, ratio, length, level) {
       const startAt = time(.42);
@@ -161,17 +150,6 @@
       start(mod, startAt);
       mod.stop(endAt);
       mix(carrier, .42, length, level, .004, 2.6);
-    }
-
-    function chord(at, hz, length, level) {
-      const brass = profiles.brass ??= audio.createPeriodicWave(new Float32Array(11),
-        [0, .57, .86, 1, .63, .39, .22, .19, .12, .1, .05]);
-      tone(at, hz, length, level, hz * .997, .012, 2.6, brass);
-      tone(at + .009, hz * 1.495, length * .95, level * .73, hz * 1.50, .021, 2.5, brass);
-      tone(at, hz * 2, length * .87, level * .78, hz * 2.006, .02, 2.3, brass);
-      tone(at + .012, hz * 2.01, length * .81, level * .5, hz * 1.996, .015, 2.4, brass);
-      tone(at, hz * .5, length, level * .6, hz * .49, .008, 2.5);
-      noise(at, 1490, .13, level * .43, 430, .003, 1.8);
     }
 
     switch (name) {
@@ -246,13 +224,6 @@
           noise(at, hz * 1.87, .19, .047, hz * .83, .018);
         }
 
-        // The chords start when the light reaches the last letter.
-        chord(3.68, 123.47, .43, .16);
-        chord(3.88, 164.81, .32, .111);
-        chord(4.02, 146.83, 1.15, .164);
-        noise(4.4, 1550, 1.2, .056, 670, .09, 2.2);
-        trill(4.51, .054);
-        ring(5.18, 857, .012, .22);
         break;
       case 'evp':
         noise(0, 550, 5, 0.049, 1200, 0.05, 0);

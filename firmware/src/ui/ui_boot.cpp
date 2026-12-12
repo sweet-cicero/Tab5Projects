@@ -14,7 +14,7 @@ constexpr int64_t DurationUs = 3000 * 1000;
 constexpr uint16_t Background = BM_RGB565(0x08, 0x12, 0x1e);
 constexpr uint16_t Accent = BM_RGB565(0x6b, 0xd6, 0xff);
 constexpr uint16_t White = BM_RGB565(0xea, 0xff, 0xff);
-constexpr char Owner[] = "Property of Donald Lloyd Massie III";
+constexpr char Owner[] = "Property of Donald Lloyd Massey III";
 
 // GHOST TRAP uses the outlines, slant, and stroke order from mockups/ghosttrap/loss.js.
 struct Point { uint8_t x, y; };
@@ -283,6 +283,8 @@ void draw(Frame& frame, int64_t elapsed, bool full) {
         frame.clear(full);
         titlePass();
     }
+    bm_draw_string(g_fb_w / 2, g_fb_h * .25f, "Official DON-tech", Accent, Background, BM_FONT_24,
+                   BM_ALIGN_MID_CENTER);
     // Fixed character positions match the spacing of the browser's monospaced font.
     const int advance = tall ? 18 : 17;
     int x = (g_fb_w - (int)(sizeof(Owner) - 2) * advance) / 2;

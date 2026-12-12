@@ -2,7 +2,7 @@
 
 // Run with Node.js, Playwright, and Chromium after a change to the boot sound.
 const { chromium } = require('playwright');
-const { writeFileSync } = require('node:fs');
+const { writeFileSync, mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 
@@ -40,6 +40,23 @@ async function generate() {
     const pcm = Buffer.alloc(samples.length * 2);
     samples.forEach((s, i) => pcm.writeInt16LE(Math.round(s * 28000 / peak), 2 * i));
     writeFileSync(join(__dirname, 'src', 'hal', 'boot.pcm'), pcm);
+    // A local HTML page can play WAV files without access to the file system API.
+    const header = Buffer.alloc(44);
+    header.write('RIFF');
+    header.writeUInt32LE(36 + pcm.length, 4);
+    header.write('WAVEfmt ', 8);
+    header.writeUInt32LE(16, 16);
+    header.writeUInt16LE(1, 20);
+    header.writeUInt16LE(1, 22);
+    header.writeUInt32LE(rate, 24);
+    header.writeUInt32LE(rate * 2, 28);
+    header.writeUInt16LE(2, 32);
+    header.writeUInt16LE(16, 34);
+    header.write('data', 36);
+    header.writeUInt32LE(pcm.length, 40);
+    const dir = join(__dirname, '..', 'mockups', 'boots');
+    mkdirSync(dir, {recursive: true});
+    writeFileSync(join(dir, 'entry.wav'), Buffer.concat([header, pcm]));
   } finally {
     await browser.close();
   }

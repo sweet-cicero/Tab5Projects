@@ -1,92 +1,95 @@
-# DonniesTab5 — Ghostbuster PKE Meter & EVP Evidence Tablet
+# GhostTrap for the M5Stack Tab5
 
-A **bare-metal 60 FPS paranormal investigation field rig ("Donnie's PKE Meter & EVP Evidence Tablet")** built on the **M5Stack Tab5** (`ESP32-P4` + `ESP32-C6`, 5-inch `1280×720` HD capacitive touch tablet) as an unforgettable gift for an 8-year-old ghost hunter!
+[Open the interface review](mockups/index.html) · [Watch the preview with sound](docs/ghosttrap-preview.mp4) · [Research and YouTube timing](docs/ghosttrap-research.md) · [Artwork and prompts](docs/ghosttrap-art.md)
 
-Engineered with **performance and kid ergonomics as Priority #1**:
-- **50–60 FPS Bare-Metal Direct-Framebuffer Engine:** Zero runtime `M5Canvas`/`LGFX` draw overhead—custom `IRAM_ATTR` 32-bit unrolled RGB565 software rasterizer, internal-SRAM anti-aliased glyph blitter, retained static chrome, and zero-hash / zero-byteswap `32×32` dirty-tile presenter across all 4 screen orientations.
-- **4-Way Gravity Auto-Rotation + One-Tap Orientation Lock:** Automatically rearranges every tool between **`1280×720` Wide Landscape Field Console** and **`720×1280` Handheld Portrait PKE Tricorder** (with a `86 px` bottom thumb dock!), including 180° inverted Portrait & Landscape cable-relief orientations and upright live `SC2356` camera demosaic—with a flat-desk deadzone (`|az| > 0.78g`), `350 ms` hysteresis, and a chunky top-bar **`[AUTO / LOCK]`** padlock button to lock orientation before laying the tablet down for a `MUSIC BOX` seismograph stakeout.
-- **`< 5 ms` Zero-Drop Touch Response & Giant Navigation:** Dedicated Core-0 `200–250 Hz` `ST7123` touch polling with atomic tap latching, a tall **`78 px` tactical navigation bar**, chunky screen tabs / bottom Portrait thumb dock, and an unmistakable **`184×58 px` (`206×92 px` corner hit-zone) `[House + HOME]`** button on every tool screen.
-- **Zero Code Shown Anywhere:** Pure spooky-cool tactical **Phosphor-Green** and **Red Night-Watch** (dimmed-backlight) field gear—no C++ or code views on screen!
+GhostTrap gives Donnie's ghost hunting tablet four new interface concepts. Each concept includes all six tools. The concepts share one simulated investigation. The Tab5 firmware still uses the existing interface.
 
-This repository delivers **two synchronized experiences**:
-1. **Interactive Web Mockup Showcase (`mockups/`)** — Browsable at `http://127.0.0.1:8765` inside a realistic, **4-way rotatable (`1280×720` Landscape <-> `720×1280` Portrait)** M5Stack Tab5 bezel with hardware callout pins (including Grove Port A upgrades & 3.5mm EVP headphones), `3×2` gallery grid, WebAudio Geiger/Music-Box/EVP playback, and 6 responsive standalone pages.
-2. **Compilable & Live-Flashed M5Stack Tab5 Firmware (`firmware/`)** — Real ESP32-P4 + ESP32-C6 firmware driving every onboard sensor, 4-way `BMI270` auto-rotation + orientation lock, and hot-pluggable Grove Port A paranormal upgrade modules.
+![Radio Link, Echo Radar, Field Kit, and Night Watch with PKE Hub selected](docs/ghosttrap-overview.webp)
 
----
+## 1. Review the four concepts
 
-## 1. Quick Start: Browse the Interactive Mockup Website
+Open `mockups/index.html` in a current browser. Keep the `mockups/ghosttrap` folder beside the page. The page loads all fonts, images, scripts, and audio locally.
 
-Start the zero-dependency local web server:
+| Concept | Main display | Try these controls |
+| --- | --- | --- |
+| [01 Radio Link](mockups/index.html#radio/pke) | Two green radio portraits, a frequency dial, and a signal trace | Select **Scan word**. Open **Word log**. |
+| [02 Echo Radar](mockups/index.html#radar/pke) | An amber radar sweep over a sample floor plan | Select **Vibration**. Select **Test spike**. The marker positions are simulated. |
+| [03 Field Kit](mockups/index.html#kit/pke) | An equipment list and a light instrument panel | Select **Music Box**. Select **Arm music box**. After three seconds, select **Test step**. |
+| [04 Night Watch](mockups/index.html#night/pke) | A low-light camera view with a central reticle | Select **Test spike**. When the ghost appears, select **Take photo**. Open **Evidence**. |
+
+### Motion and sound
+
+Press **S** or select the speaker button to turn on sound. Select **Radio call** for a two-part guide to the selected tool. The operator uses captions, radio tones, and static.
+
+Select **Signal loss** to see the original **Signal Lost** sequence. A blue light traces the letters as a metallic tone falls in pitch. A short musical phrase marks the two choices. Select **Reconnect** to return to the tool with your evidence. If you prefer a still title, enable reduced motion in your system settings.
+
+### Review controls
+
+| Control | Key | Function |
+| --- | --- | --- |
+| Concept thumbnails | `1` to `4`, left or right arrow | Change the concept. Keep the selected tool. |
+| Compare | `C` | Show the same tool in all four concepts. Select a preview to continue. |
+| Notes | `N` | Add notes for each concept. Mark one favorite. Download all notes as text. |
+| Sound | `S` | Turn all generated audio on or off. Sound starts off. |
+| Radio call | `G` | Play the guide for the selected tool. |
+| Signal loss | `L` | Play the title animation and the sound sequence. |
+| Rotate | `R` | Turn the tablet 90°. Use the padlock on the tablet to lock the orientation. |
+| Expand | `F` | Hide the review header and the concept thumbnails. |
+| Return | `Esc` | Close the active view. |
+
+If the browser permits local storage, the browser saves notes and the favorite on the device. If the browser blocks storage, download the notes before you close the page.
+
+### Portable file and local server
+
+To make a single HTML file, run the following command from the project folder. Open `mockups/dist/GhostTrap.html`. You can copy the file to another device.
+
+```bash
+python3 mockups/export.py
+```
+
+If you prefer a local server, run the following command. Open [the local review page](http://127.0.0.1:8765/).
 
 ```bash
 python3 mockups/serve.py
 ```
 
-Open **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)** in your browser!
-*(Optional flags: `python3 mockups/serve.py --host 127.0.0.1 --port 8765`)*
+## 2. Tools and hardware
 
-- **Rotatable Bezel Stage (`Landscape 0°` / `Portrait 90°` / `Inv. Landscape 180°` / `Inv. Portrait 270°`):** Rotate the virtual Tab5 between wide `1280×720` Landscape Console mode and tall `720×1280` Handheld Portrait Tricorder mode—and test the top-bar **`[AUTO / LOCK]`** padlock button!
+The review simulates the sensors, camera, microphone, and microSD card. The browser requests no device permissions. **Evidence** shows the last four photos and the latest playable EVP clip. The total includes photos, simulated WAV files, and tripwire crossings. Reloading the page resets the investigation.
 
-### Standalone Ghost-Hunting Screens (Responsive `1280×720` Landscape & `720×1280` Portrait)
-- [`http://127.0.0.1:8765/screens/home.html`](http://127.0.0.1:8765/screens/home.html) — **`PKE HUB`**: 5-Segment K-II LED Meter, Geiger Clicks, Spirit-Box Word Sweep, Phosphor-Green / Night-Red Theme Toggle & Evidence Locker
-- [`http://127.0.0.1:8765/screens/evp-lab.html`](http://127.0.0.1:8765/screens/evp-lab.html) — **`EVP LAB`**: 60 FPS Scrolling Frequency Waterfall, Dual-Mic L/R Sound Origin Compass, 3.5mm Headphone Monitor & 5s EVP Recorder (`1x`, `0.5x Half-Speed`, `Reverse EVP`)
-- [`http://127.0.0.1:8765/screens/seismo-box.html`](http://127.0.0.1:8765/screens/seismo-box.html) — **`MUSIC BOX`**: High-Sensitivity `±2g` Micro-Vibration Footstep Seismograph, 3s Armed Watch, Haunted Music-Box Chime & Auto-Photo Trigger
-- [`http://127.0.0.1:8765/screens/trap-camera.html`](http://127.0.0.1:8765/screens/trap-camera.html) — **`TRAP CAM`**: `63×`-Gain Low-Light `SC2356` MIPI-CSI Motion-Trap Camera (Phosphor + Motion Glow, Motion Delta X-Ray, Red Night Watch, Cold-Spot IR Overlay, Raw Night Boost) + 4-Slot Evidence Strip
-- [`http://127.0.0.1:8765/screens/rf-drain.html`](http://127.0.0.1:8765/screens/rf-drain.html) — **`RF & DRAIN`**: `ESP32-C6` 2.4 GHz RF Baseline Lock & Multipath Shadow Radar, 3D/MMCX Antenna Switch, `INA226` Battery Drain Spike & `BMI270` Temp Drop Curves
-- [`http://127.0.0.1:8765/screens/grove-upgrades.html`](http://127.0.0.1:8765/screens/grove-upgrades.html) — **`PORT A`**: Snap-In Grove Port A (`GPIO 53/54`) Auto-Detect & Bench Simulator (True K-II 3-Axis EMF, `32×24` Cold-Spot Thermal Imager, 4m Invisible Laser Doorway Tripwire)
+| Tool | Mockup functions | Firmware screen | Tab5 hardware |
+| --- | --- | --- | --- |
+| [PKE Hub](mockups/index.html#radio/pke) | Five lights, Geiger clicks, spirit box, word log, baseline reset, test spike | `TAB5_SCREEN_HOME` | ESP32-P4, ST7123 touch panel, ES8388 audio codec, NS4150B speaker amplifier, RX8130CE clock |
+| [EVP Lab](mockups/index.html#radio/evp) | Stereo waterfall, sound direction, headphone monitor, five-second recording, normal, half-speed, and reverse playback | `TAB5_SCREEN_EVP` | ES7210 microphones, 3.5 mm headphone jack, ES8388 codec, microSD |
+| [Music Box](mockups/index.html#kit/music) | Vibration trace, three thresholds, three-second countdown, chime, photo trigger, peak reset | `TAB5_SCREEN_SEISMO` | BMI270 accelerometer, NS4150B amplifier, SC2356 camera |
+| [Trap Cam](mockups/index.html#night/camera) | Five filters, motion trigger, manual photos, four photo slots | `TAB5_SCREEN_CAMERA` | SC2356 camera, ESP32-P4 image processor, microSD |
+| [RF & Drain](mockups/index.html#radar/rf) | Radio baseline, antenna selection, Wi-Fi and Bluetooth scan, power and chip temperature traces | `TAB5_SCREEN_RF` | ESP32-C6, 3D and MMCX antennas, INA226 power monitor, BMI270 temperature sensor |
+| [Port A](mockups/index.html#kit/port) | Bench simulation, magnetic field, thermal map, camera overlay, doorway tripwire | `TAB5_SCREEN_GROVE` | Optional Grove sensors on GPIO 53 and 54. See the [hardware reference](docs/tab5-spec.md). |
 
----
+The tablet uses 1280 × 720 pixels in landscape mode and 720 × 1280 pixels in portrait mode. Text stays upright in all four orientations. The moon button activates red night mode.
 
-## 2. The 6 Ghost-Hunting Tools & M5Stack Tab5 Hardware Matrix
+## 3. Project files
 
-| Field Tool | Web Mockup | Firmware UI | Real M5Stack Tab5 Chips & Sensors Driven |
-| :--- | :--- | :--- | :--- |
-| **1. `PKE HUB`** | `mockups/screens/home.html` | `TAB5_SCREEN_HOME` | `ESP32-P4` (360 MHz RISC-V + 32MB PSRAM), 5" `1280×720` `ST7123` MIPI-DSI LCD + `GPIO 22` Night-Red PWM dimmer, `ES8388`/`NS4150B` Geiger & Spirit-Box synth, `RX8130CE` RTC, combined PKE / K-II 5-LED fusion |
-| **2. `EVP LAB`** | `mockups/screens/evp-lab.html` | `TAB5_SCREEN_EVP` | **`ES7210` Dual-Mic Array** (60 FPS FFT waterfall + stereo L/R sound origin compass), **`PI4IOE1 P7` 3.5mm Headphone Detect**, **`ES8388` Codec** (5s 16 kHz PCM capture + `1x` / `0.5x` / `Reverse` playback), **MicroSD (`SDMMC0`)** timestamped `.WAV` archiving |
-| **3. `MUSIC BOX`** | `mockups/screens/seismo-box.html` | `TAB5_SCREEN_SEISMO` | **Bosch `BMI270` 6-Axis IMU** (`±2g` high-pass `0.001g` micro-vibration 60 FPS circular-wiper seismograph), **`NS4150B` 1W Speaker** Haunted Music-Box chime, automatic **`SC2356`** evidence snapshot trigger |
-| **4. `TRAP CAM`** | `mockups/screens/trap-camera.html` | `TAB5_SCREEN_CAMERA` | **`SC2356` 2MP MIPI-CSI Camera** (`0x36` / `PID 0xEB52`, 24 MHz `GPIO 36` XCLK, `15 fps` gated CSI -> ESP32-P4 ISP/GDMA, up to **`63×` night gain**): real-time `|frame[t]-frame[t-1]|` motion-delta neon glow, `32×24` IR thermal overlay, armed motion auto-snap & `.BMP` SD storage |
-| **5. `RF & DRAIN`** | `mockups/screens/rf-drain.html` | `TAB5_SCREEN_RF` | **`ESP32-C6-MINI-1U`** (SDIO `GPIO 8..13, 15` + `PI4IOE1 P0` 3D/MMCX antenna switch) room RF baseline lock & multipath `|RSSI - baseline|` dB radar, **`INA226`** (`0x41`) mW/V drain surge monitor, **`BMI270`** die temperature drop tracker |
-| **6. `PORT A`** | `mockups/screens/grove-upgrades.html` | `TAB5_SCREEN_GROVE` | **Grove `HY2.0-4P` Port A (`SDA=GPIO 53, SCL=GPIO 54`, `+5V` via `PI4IOE1 P2`)** 1 Hz hot-plug I2C auto-detect + Bench Sim: **`BMM150` (`0x13`) / `MMC5603` (`0x30`)** 3-axis EMF mG meter, **`MLX90640` (`0x33`) / `MLX90614` (`0x5A`) + `SHT40` (`0x44`)** cold-spot thermal imager, **`VL53L1X`/`VL53L0X` (`0x29`)** 4m invisible laser doorway tripwire |
+| Path | Contents |
+| --- | --- |
+| [mockups/index.html](mockups/index.html) | GhostTrap review page |
+| [mockups/ghosttrap](mockups/ghosttrap) | Four layouts, shared tools, simulated readings, artwork, local fonts, animation, and Web Audio |
+| [mockups/previous.html](mockups/previous.html) | Previous viewer for the existing firmware |
+| [firmware](firmware) | Existing PlatformIO project for the M5Stack Tab5 |
 
----
+To check the simulator with Node.js, run the following command. The tests need no additional packages.
 
-## 3. Repository Layout
-
-```text
-DonniesTab5/
-├── README.md                     # Project overview, mockup server, firmware build & flash guide
-├── docs/
-│   ├── kid-coding-guide.md       # Ghost-Hunter Field Manual & Snap-In Grove Port A Shopping/Setup Guide (zero code!)
-│   └── tab5-spec.md              # Verified M5Stack Tab5 chip specs, pinouts, System I2C0 & Grove Port A I2C map
-├── mockups/
-│   ├── serve.py                  # Local HTTP server (default http://127.0.0.1:8765, no-cache headers)
-│   ├── index.html                # Showcase website: 1280x720 Tab5 Ghost-Hunter bezel viewer + 3x2 gallery grid
-│   ├── site.css                  # Showcase website & tactical hardware bezel styling
-│   ├── site.js                   # 6-screen switcher, iframe postMessage sync & hardware callout inspector
-│   ├── shared/
-│   │   ├── theme.css             # Shared 1280x720 Phosphor-Green / Night-Red tactical field-gear design system
-│   │   └── sim.js                # Shared WebAudio Geiger/Music-Box/EVP synth & telemetry helpers
-│   └── screens/                  # 6 standalone 1280x720 interactive Ghost-Hunter mockup pages
-│       ├── home.html             # PKE HUB (K-II 5-LED meter, Geiger clicks, Spirit-Box, Night-Red toggle)
-│       ├── evp-lab.html          # EVP LAB (60 FPS waterfall, L/R mic compass, 5s rec, 1x / 0.5x / Reverse)
-│       ├── seismo-box.html       # MUSIC BOX (micro-vibration seismograph, armed watch, haunted chime)
-│       ├── trap-camera.html      # TRAP CAM (63x night boost, motion-delta glow, cold-spot overlay, auto-snap)
-│       ├── rf-drain.html         # RF & DRAIN (2.4 GHz RF baseline radar, 3D/MMCX switch, battery/temp drain)
-│       └── grove-upgrades.html   # PORT A (snap-in EMF, 32x24 thermal cold-spot & 4m laser tripwire + bench sim)
-└── firmware/                     # Bare-metal 60 FPS M5Stack Tab5 (ESP32-P4 + ESP32-C6) firmware
-    ├── platformio.ini            # PlatformIO build config targeting m5stack-tab5-p4 (ESP32-P4 rev v1.3)
-    ├── flash.sh                  # Safe USB-JTAG auto-detecting flash helper (--yes for non-interactive)
-    ├── include/
-    │   └── tab5_hal.h            # Bare-metal 4-orientation dirty-tile FB, 250 Hz touch, orientation lock, EVP, Ghost synth & Port A contract
-    └── src/
-        ├── main.cpp              # 60 Hz main loop + non-blocking serial QA commands (screens, 4-way rotation, lock, EVP & camera)
-        ├── hal/                  # Core-0 touch/IMU auto-rotate/Grove/EVP/synth workers, upright 4-way SC2356 63x CSI, dirty-tile presenter
-        └── ui/                   # Dynamic-stride IRAM_ATTR RGB565 rasterizer + 6 responsive Landscape/Portrait 60 FPS Ghost-Hunter screens
+```bash
+node tests/ghosttrap.test.js
 ```
 
 ---
 
 ## 4. Building & Flashing the M5Stack Tab5 Firmware
+
+The following steps apply to the existing firmware. The HTML review requires no firmware changes.
+
+The firmware uses an RGB565 framebuffer and a 60 Hz main loop. The display driver updates changed 32 × 32 pixel tiles. A separate task polls the ST7123 touch panel. The BMI270 supplies orientation data. When the tablet lies flat, the firmware keeps the current orientation. A change in orientation must persist for 350 ms.
 
 ### 4.1 Attached Hardware & Toolchain Notes
 - **Target Board:** M5Stack Tab5 (`ESP32-P4` revision `v1.3`, 16 MB QIO Flash, 32 MB PSRAM + `ESP32-C6` SDIO wireless co-processor).

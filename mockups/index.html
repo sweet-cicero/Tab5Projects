@@ -1,194 +1,102 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Donnie's PKE Meter & EVP Evidence Tablet | M5Stack Tab5 Field Rig</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d1612' stroke='%2328e882' stroke-width='2'/%3E%3Ccircle cx='16' cy='17' r='8' fill='none' stroke='%2328e882' stroke-width='2'/%3E%3Ccircle cx='16' cy='17' r='3' fill='%23ff4d3d'/%3E%3Cpath d='M16 4v5M9 8l3 3M23 8l-3 3' stroke='%2328e882' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="site.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111315">
+  <title>GhostTrap | Interface review</title>
+  <link rel="icon" href="ghosttrap/assets/ghost.svg">
+  <link rel="stylesheet" href="ghosttrap/review.css">
+  <link rel="stylesheet" href="ghosttrap/tablet.css">
+  <link rel="stylesheet" href="ghosttrap/concepts.css">
+  <link rel="stylesheet" href="ghosttrap/tools.css">
+  <link rel="stylesheet" href="ghosttrap/portrait.css">
+  <script defer src="ghosttrap/icons.js"></script>
+  <script defer src="ghosttrap/sound.js"></script>
+  <script defer src="ghosttrap/plots.js"></script>
+  <script defer src="ghosttrap/signals.js"></script>
+  <script defer src="ghosttrap/loss.js"></script>
+  <script defer src="ghosttrap/views.js"></script>
+  <script defer src="ghosttrap/session.js"></script>
+  <script defer src="ghosttrap/review.js"></script>
 </head>
 <body>
-  <!-- Single-line ghost-hunting field rig masthead -->
-  <header class="masthead">
-    <div class="brand-group">
-      <h1 class="brand-mark">
-        <svg class="brand-cube" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="2" y="4" width="20" height="16" rx="4" fill="#12241B" stroke="#28E882" stroke-width="1.8"/>
-          <circle cx="12" cy="13" r="4.2" stroke="#28E882" stroke-width="1.6"/>
-          <circle cx="12" cy="13" r="1.7" fill="#FF4D3D"/>
-          <path d="M12 5v2.5M6.8 7.5l1.8 1.5M17.2 7.5l-1.8 1.5" stroke="#28E882" stroke-width="1.5" stroke-linecap="round"/>
-        </svg>
-        <span>Donnie's PKE &amp; EVP Field Tablet</span>
-      </h1>
-      <span class="brand-subtitle">60 FPS M5Stack Tab5 ghost-hunting gear showcase</span>
+  <header class="mast">
+    <div class="identity">
+      <img src="ghosttrap/assets/ghost.svg" width="36" height="36" alt="">
+      <h1>GhostTrap</h1>
+      <span class="mast-sub">Interface review</span>
     </div>
-
-    <div class="masthead-controls">
-      <!-- View toggle: Interactive device view vs All 6 tools grid -->
-      <div class="segmented-control" role="tablist" aria-label="Field rig view mode">
-        <button type="button" class="segmented-option" role="tab" data-view-option="device" aria-selected="true">
-          Interactive device view
-        </button>
-        <button type="button" class="segmented-option" role="tab" data-view-option="grid" aria-selected="false">
-          All 6 tools grid
-        </button>
-      </div>
-
-      <!-- Scale mode toggle: Fit stage vs 1:1 Native 1280x720 / 720x1280 -->
-      <div class="segmented-control" id="scale-control-group" role="radiogroup" aria-label="Bezel display scale">
-        <button type="button" class="segmented-option" role="radio" data-scale-option="fit" aria-checked="true">
-          Fit stage
-        </button>
-        <button type="button" class="segmented-option" id="native-scale-option" role="radio" data-scale-option="native" aria-checked="false">
-          1:1 native 1280×720
-        </button>
-      </div>
-
-      <!-- Hardware callout pins toggle switch -->
-      <button type="button" class="pin-switch" id="pin-visibility-switch" role="switch" aria-checked="true">
-        <span class="pin-switch-track" aria-hidden="true">
-          <span class="pin-switch-thumb"></span>
-        </span>
-        <span>Hardware pins</span>
+    <nav class="review-actions" aria-label="Review controls">
+      <button data-review="sound" aria-label="Sound" aria-pressed="false" title="Turn on sound (S)">
+        <span data-icon="muted"></span><span id="sound-label">Sound off</span>
       </button>
-
-      <!-- Direct standalone page link -->
-      <a class="standalone-link" id="active-standalone-link" href="screens/home.html" target="_blank" rel="noopener">
-        <span>Open standalone page</span>
-        <span aria-hidden="true">↗</span>
-      </a>
-    </div>
+      <button data-review="compare" aria-label="Compare concepts" aria-pressed="false" title="Compare the four concepts (C)">
+        <span data-icon="grid"></span><span>Compare</span>
+      </button>
+      <button data-review="notes" title="Review notes (N)" aria-label="Review notes">
+        <span data-icon="notes"></span><span>Notes</span>
+      </button>
+    </nav>
   </header>
 
-  <!-- 6-screen paranormal gear switcher & tour bar -->
-  <nav class="tour-bar" id="tour-bar" aria-label="Ghost-hunting tool tour">
-    <div class="screen-tabs" id="screen-tabs" role="tablist" aria-label="Field rig tools"></div>
-    <div class="tour-stepper">
-      <button type="button" class="step-btn" id="tour-prev-btn" aria-label="Previous tool">
-        <span aria-hidden="true">←</span>
-        <span>Previous</span>
-      </button>
-      <span class="tour-count" id="tour-counter">1 of 6</span>
-      <button type="button" class="step-btn" id="tour-next-btn" aria-label="Next tool">
-        <span>Next</span>
-        <span aria-hidden="true">→</span>
-      </button>
+  <main>
+    <div id="workbench">
+      <div class="stage-area">
+        <button data-review="prev" class="pager prev" aria-label="Previous concept" title="Previous concept (Left arrow)"><span data-icon="left"></span></button>
+        <div id="stage">
+          <div id="tablet" class="tablet" role="region" aria-label="Tab5 simulation"></div>
+          <div id="transmission" hidden></div>
+        </div>
+        <button data-review="next" class="pager next" aria-label="Next concept" title="Next concept (Right arrow)"><span data-icon="right"></span></button>
+      </div>
+      <div class="transport">
+        <div class="dimensions"><span data-icon="tablet"></span><span>Tab5</span><span id="dimensions"></span><span class="demo">Simulation</span></div>
+        <div class="display-actions">
+          <button data-review="call" title="Play a radio call about the selected tool (G)"><span data-icon="radio"></span><span>Radio call</span></button>
+          <button data-review="loss" title="Preview the signal loss animation (L)"><span data-icon="play"></span><span>Signal loss</span></button>
+          <button data-review="rotate" title="Rotate the display (R)" aria-label="Rotate the display"><span data-icon="rotate"></span><span>Rotate</span></button>
+          <button data-review="expand" title="Expand the display (F)" aria-label="Expand the display"><span data-icon="expand"></span></button>
+        </div>
+      </div>
     </div>
-  </nav>
-
-  <!-- View 1: Interactive M5Stack Tab5 Hardware Bezel + Field Gear Inspector -->
-  <main class="device-workspace" id="device-workspace" data-scale-mode="fit">
-    <section class="bezel-stage" id="bezel-stage" aria-label="Interactive M5Stack Tab5 PKE field tablet bezel">
-      <div class="bezel-stage-center">
-        <!-- Physical 4-Way BMI270 Device Orientation & Lock Controls -->
-        <div class="orientation-toolbar" id="orientation-toolbar" aria-label="Tab5 physical orientation and rotation lock">
-          <div class="segmented-control" role="radiogroup" aria-label="Physical Tab5 tilt orientation">
-            <button type="button" class="segmented-option" role="radio" data-orient-angle="0" aria-checked="true">
-              Landscape 0°
-            </button>
-            <button type="button" class="segmented-option" role="radio" data-orient-angle="90" aria-checked="false">
-              Portrait 90°
-            </button>
-            <button type="button" class="segmented-option" role="radio" data-orient-angle="180" aria-checked="false">
-              Inv. Landscape 180°
-            </button>
-            <button type="button" class="segmented-option" role="radio" data-orient-angle="270" aria-checked="false">
-              Inv. Portrait 270°
-            </button>
-          </div>
-
-          <button type="button" class="orient-lock-switch" id="orientation-lock-switch" role="switch" aria-checked="false">
-            <svg class="lock-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="3.2" y="7.2" width="9.6" height="6.8" rx="1.8" stroke="currentColor" stroke-width="1.5"/>
-              <path id="lock-shackle-path" d="M5.4 7.2V5.1a2.6 2.6 0 0 1 5.0-1.0" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-            </svg>
-            <span id="orientation-lock-label">Auto-rotate</span>
-          </button>
-        </div>
-
-        <div class="bezel-pin-frame" id="bezel-pin-frame" data-pins-visible="true" data-physical-orient="landscape">
-          <div class="tab5-scale-shell" id="tab5-scale-shell">
-            <!-- Physical M5Stack Tab5 5-inch tactical chassis (1352x784 native hardware frame) -->
-            <div class="tab5-chassis" id="tab5-chassis">
-              <span class="chassis-hw-detail chassis-btn-power" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-btn-reset" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-usbc" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-usba" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-grove" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-sd" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-tripod" aria-hidden="true"></span>
-              <span class="chassis-hw-detail chassis-port-speaker" aria-hidden="true"></span>
-
-              <div class="tab5-glass-bezel">
-                <div class="bezel-top-optics" aria-hidden="true">
-                  <span class="mic-aperture"></span>
-                  <span class="camera-lens"></span>
-                  <span class="mic-aperture"></span>
-                </div>
-                <div class="tab5-display-viewport">
-                  <iframe
-                    id="tab5-screen-frame"
-                    src="screens/home.html"
-                    title="Donnie's M5Stack Tab5 PKE and EVP interactive screen"
-                  ></iframe>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Unscaled crisp toggleable hardware callout pins around the bezel -->
-          <div class="hardware-pins-layer" id="hardware-pins-layer" aria-label="M5Stack Tab5 ghost-hunting hardware callouts"></div>
-        </div>
-
-        <div class="stage-caption-bar">
-          <span id="scale-readout">1280×720 MIPI-DSI touch viewport</span>
-          <span id="active-file-readout">Active tool: mockups/screens/home.html</span>
-        </div>
-      </div>
+    <section id="comparison" aria-label="Compare the four concepts" hidden>
+      <div class="compare-head"><h2>Compare concepts</h2><label>Tool <select id="compare-tool" aria-label="Tool to compare"></select></label></div>
+      <div id="comparison-grid"></div>
     </section>
-
-    <!-- Concise Field Mission & Tab5 Sensor Inspector -->
-    <aside class="inspector-panel" aria-label="Active ghost-hunting tool inspector">
-      <div class="inspector-section">
-        <h2 class="inspector-heading" id="inspector-screen-title">PKE meter and spirit-box command hub</h2>
-        <p class="inspector-copy" id="inspector-try-copy"></p>
-
-        <!-- Dynamic spotlight drawer when user clicks any bezel hardware pin -->
-        <div class="pin-spotlight" id="pin-spotlight" hidden>
-          <h3 class="pin-spotlight-title" id="pin-spotlight-title"></h3>
-          <p class="pin-spotlight-desc" id="pin-spotlight-desc"></p>
-          <button type="button" class="pin-jump-btn" id="pin-jump-btn"></button>
-        </div>
-      </div>
-
-      <div class="inspector-section">
-        <h3 class="inspector-subheading">Ghost-hunting field mission</h3>
-        <p class="inspector-copy" id="inspector-ideas-copy"></p>
-      </div>
-
-      <div class="inspector-section">
-        <h3 class="inspector-subheading">Real Tab5 sensors powering this tool</h3>
-        <ul class="chip-spec-list" id="chip-spec-list"></ul>
-      </div>
-    </aside>
+    <nav id="concepts" aria-label="Interface concepts"></nav>
   </main>
 
-  <!-- View 2: All 6 Ghost-Hunting Tools Gallery Grid View -->
-  <section class="gallery-workspace" id="gallery-workspace" aria-label="All 6 M5Stack Tab5 ghost-hunting tools" hidden>
-    <div class="gallery-header">
-      <div>
-        <h2 class="gallery-title">All six 1280×720 PKE &amp; EVP ghost-hunting tools</h2>
-        <p class="gallery-lead">
-          Inspect every 60 FPS paranormal investigation screen side by side, load any tool directly into the rotatable M5Stack Tab5 hardware bezel, or open a full-tab standalone view.
-        </p>
-      </div>
+  <dialog id="notes" aria-labelledby="notes-title">
+    <div class="sheet-head">
+      <h2 id="notes-title">Review notes</h2>
+      <button class="sheet-close" data-review="close" aria-label="Close notes"><span data-icon="close"></span></button>
     </div>
-    <div class="mockups-grid" id="mockups-grid"></div>
-  </section>
-
-  <script src="site.js"></script>
+    <div class="sheet-content">
+      <div id="note-concept"></div>
+      <button data-review="favorite" class="favorite" aria-pressed="false"><span data-icon="star"></span><span>Mark as favorite</span></button>
+      <label for="feedback">Your notes</label>
+      <textarea id="feedback" rows="5" maxlength="5000" placeholder="Which features work well?"></textarea>
+      <p id="save-status" role="status"></p>
+      <button class="export" data-review="export"><span data-icon="download"></span>Download all notes</button>
+      <details>
+        <summary>Controls and references</summary>
+        <p>Use the arrow keys or keys 1 to 4 to switch concepts. Select a tool on the tablet.</p>
+        <p>The demo uses simulated sensors, photos, and audio. The demo keeps evidence until you reload the page.</p>
+        <p>Select Radio call for a short guide to the selected tool. Turn on sound to hear the radio and signal loss cues.</p>
+        <div class="key-list">
+          <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>C</kbd>Compare <kbd>G</kbd>Radio call <kbd>L</kbd>Signal loss <kbd>N</kbd>Notes <kbd>F</kbd>Expand <kbd>Esc</kbd>Return
+        </div>
+        <p>The designs use original art and sounds. See the
+          <a href="https://metalgear.konami.net/manual/mc1/mgs1/pc/en/page05.html" target="_blank" rel="noopener noreferrer">Codec manual</a>,
+          <a href="https://metalgear.konami.net/manual/mc1/mgs3/pc/en/page15.html" target="_blank" rel="noopener noreferrer">Survival Viewer</a>, and
+          <a href="https://www.youtube.com/watch?v=MS8OawQegYE" target="_blank" rel="noopener noreferrer">Game Over sequence</a>.
+        </p>
+      </details>
+    </div>
+  </dialog>
+  <div class="notice" id="notice" role="status" hidden></div>
+  <div class="sr-only" id="announce" aria-live="polite"></div>
+  <noscript>Enable JavaScript to review the four interactive concepts.</noscript>
 </body>
 </html>

@@ -1,0 +1,76 @@
+#pragma once
+
+#include <stdint.h>
+
+namespace capture {
+
+constexpr int MaxFindings = 3600;
+
+enum class Phase : uint8_t { Idle, Starting, Running, Stopping, Done, Error };
+enum Source : uint16_t {
+    Sound = 1, Vibration = 2, Motion = 4, Wifi = 8, Ble = 16
+};
+
+struct Status {
+    Phase phase;
+    // Timers count seconds across all eight-hour files. Only a successful card flush advances saved.
+    uint32_t id, elapsed, duration, saved, findings;
+    uint16_t available;
+    bool loading, mediaFull, temporary;
+    uint32_t selected;
+    char error[64];
+};
+
+struct Session {
+    uint32_t id, elapsed, duration, findings;
+    char start[20];  // Local YYYY-MM-DD HH:MM:SS. An empty string indicates an unavailable clock.
+    bool interrupted;
+};
+
+struct Finding {
+    uint32_t at;  // Seconds from the start of this file.
+    // A source bit identifies a trigger. An availability bit identifies a fresh reading.
+    uint16_t sources, available;
+    // Relative sound level, vibration, percent of changed cells, and absolute radio changes in dB.
+    float db, mg, motion, wifiDelta, bleDelta;
+    uint8_t peak, light, wifiCount, bleCount;
+    bool trail, photo, audio;
+};
+
+struct Frame {
+    uint8_t cells[24 * 14];  // Change from 0 to 255, in row order from the top left.
+    uint8_t level, light;    // Percent.
+};
+
+// Call init after HAL startup. Call update after each HAL update.
+void init();
+void update();
+// Zero selects continuous capture. A true return value means the card task accepted the request.
+bool start(uint32_t seconds, bool photos = false, bool audio = false);
+// A one-minute sensor test uses memory only. Review shows the results once.
+bool testSensors();
+void stop();
+bool active();
+Status status();
+Finding live();
+
+// Card operations run in the background. Wait until status().loading is false.
+void refresh();
+bool open(uint32_t id);
+int sessionCount();
+bool session(int index, Session &out);
+int findingCount();
+bool finding(int index, Finding &out);
+bool reading(uint32_t at, Finding &out);
+bool timeline(uint8_t out[320]);  // Each bin contains the peak score or 255 for a gap.
+bool frame(int index, int step, Frame &out);  // Steps 0 through 14.
+void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]);
+
+// Only the hardware workers supply samples. Never pass simulated or repeated data.
+void microphone(const int16_t *stereo, uint32_t frames);
+void acceleration(float x, float y, float z);
+bool needsPhoto();
+void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0);
+void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
+
+} // namespace capture

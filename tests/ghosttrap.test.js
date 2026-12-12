@@ -57,28 +57,33 @@ test('Manual tuning stops the sweep. Sensor spikes do not add words.', () => {
   assert.deepEqual(cues, []);
 });
 
-test('Each tool has a two-part radio call. Closing a call cancels the response.', () => {
-  const { s, press, advance, cues, tools } = simulation();
-  s.sound = true;
-  assert.equal(tools.length, 7);
-  for (const { id } of tools) {
-    press('tool', id);
-    press('call');
-    assert.equal(cues.at(-1), 'calling');
-    advance(1079);
-    assert.ok(s.callAt);
-    advance(1);
-    assert.equal(s.callAt, 0);
-    assert.equal(cues.at(-1), 'received');
-    press('continue');
-    assert.equal(s.page, 1);
-    press('call');
-    assert.equal(s.page, 0);
-    press('close');
-    advance(1100);
-    assert.equal(cues.at(-1), 'back');
-    assert.equal(s.panel, '');
-    assert.equal(s.tool, id);
+test('The boot screen lasts three seconds in both orientations, including with reduced motion.', () => {
+  const { api, s } = simulation();
+  const file = join(__dirname, '..', 'mockups', 'ghosttrap', 'loss.js');
+  vm.runInNewContext(readFileSync(file, 'utf8'), { Ghost: api }, { filename: file });
+  let strokes = 0;
+  const ctx = {
+    clearRect() { strokes = 0; },
+    stroke() { strokes++; },
+    save() {}, restore() {}, translate() {}, scale() {}, fillRect() {},
+    beginPath() {}, moveTo() {}, lineTo() {},
+  };
+  const canvas = { getContext: () => ctx };
+  for (const portrait of [false, true]) {
+    s.portrait = portrait;
+    assert.equal(api.boot.draw(canvas, s, 0, false), true);
+    assert.equal(strokes, 0);
+    assert.equal(canvas.width, portrait ? 720 : 1280);
+    assert.equal(api.boot.draw(canvas, s, 2000, false), true);
+    const title = strokes;
+    assert.ok(title > 0);
+    assert.equal(api.boot.draw(canvas, s, 0, true), true);
+    assert.equal(strokes, title);
+    for (const reduced of [false, true]) {
+      assert.equal(api.boot.draw(canvas, s, 2999, reduced), true);
+      assert.equal(strokes, title);
+      assert.equal(api.boot.draw(canvas, s, 3000, reduced), false);
+    }
   }
 });
 

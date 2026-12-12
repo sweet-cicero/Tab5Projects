@@ -46,7 +46,8 @@
 .space-check strong { font: 500 37px var(--mono); color: var(--a); }
 .space-check span { font-size: 19px; text-transform: none; color: var(--dim); }
 
-.page-live .capture-title h2 .ic { color: var(--alert); animation: call-pulse 1.55s ease-in-out infinite; }
+@keyframes capture-pulse { 50% { opacity: .33; } }
+.page-live .capture-title h2 .ic { color: var(--alert); animation: capture-pulse 1.55s ease-in-out infinite; }
 .live-detail { display: grid; grid-template-columns: minmax(0,1.52fr) minmax(0,1fr); gap: 50px; }
 .live-summary { gap: 0; }
 .elapsed { gap: 8px; }

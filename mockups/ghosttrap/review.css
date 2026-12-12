@@ -158,9 +158,8 @@ main {
 .display-actions { gap: 4px; }
 .display-actions button { padding: 0 11px; color: #cacfd2; }
 .display-actions button:last-child { min-width: 40px; }
-.display-actions [data-review="call"] .ic { color: var(--highlight); }
-.display-actions [data-review="loss"] { margin-right: 4px; }
-.display-actions [data-review="loss"] .ic { color: var(--highlight); fill: currentColor; width: 16px; }
+.display-actions [data-review="boot"] { margin-right: 4px; }
+.display-actions [data-review="boot"] .ic { color: var(--highlight); fill: currentColor; width: 16px; }
 #concepts {
   container-type: inline-size;
   display: grid;
@@ -310,7 +309,7 @@ dialog::backdrop { background: #070a0bd6; backdrop-filter: blur(5px); }
   .transport { height: 42px; }
   .display-actions button { font-size: 15px; padding-inline: 8px; }
   .display-actions { gap: 0; }
-  .display-actions [data-review="loss"] { margin: 0; }
+  .display-actions [data-review="boot"] { margin: 0; }
   .dimensions > span:first-child { display: none; }
   .display-actions button:last-child { padding: 0; min-width: 32px; }
   .notice { width: max-content; white-space: normal; }
@@ -352,7 +351,6 @@ dialog::backdrop { background: #070a0bd6; backdrop-filter: blur(5px); }
 
 .guide-key { min-width: 73px; min-height: 42px; color: var(--highlight); gap: 8px; }
 .guide-key .ic { width: 20px; height: 20px; }
-#transmission .guide-key { position: absolute; top: 2%; left: 2%; color: var(--loss-color); }
 .sheet-head .guide-key, .compare-head .guide-key { margin-left: auto; margin-right: 15px; }
 @media (max-width: 580px) {
   .compare-head h2 { font-size: 19px; }

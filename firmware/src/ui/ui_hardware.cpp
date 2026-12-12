@@ -1,52 +1,10 @@
-/**
- * @file ui_hardware.cpp
- * @brief Screen 6 (`PORT A` / `TAB5_SCREEN_GROVE`): Bare-Metal 60 FPS Auto-Rotating
- *        Snap-In Grove Port A Paranormal Upgrade Suite (Honest Real-Default + Bench Sim Toggle)
- *
- * Orientation & Honest Sensor Architecture:
- *  - Bench-Sim defaults to OFF when Port A (`GPIO 53/54`) is empty, showing a clear
- *    `PORT A: UNPLUGGED (TAP SIM TO PREVIEW)` badge until a real I2C unit is hot-plugged
- *    or the user explicitly taps `[BENCH SIM: OFF / ON]` or `[TEST SPIKE!]`.
- *  - Landscape (`1280x720`): 3-Tab Module Selector (`1. K-II EMF`, `2. COLD-SPOT IR`, `3. 4m TRIPWIRE`).
- *  - Portrait (`720x1280`): Status Banner + All 3 Grove Port A Modules Stacked Vertically!
- *  - Quantized sensor-change gating + split K-II LED / readout dirty rects -> sustained 57-60+ FPS!
+/** @file ui_hardware.cpp
+ * Port A shows readings from the selected sensor or from Bench sim.
  */
 
 #include "ui_common.h"
 
-static tab5_grove_module_t s_active_mod        = TAB5_GROVE_MODULE_EMF;
-static uint32_t            s_prev_breaches     = 0;
-
-/* Timing throttles (ms) */
-static uint32_t            s_last_emf_ms       = 0;
-static uint32_t            s_last_therm_ms     = 0;
-static uint32_t            s_last_tof_ms       = 0;
-
-/* Cached dirty-state trackers */
-static int                 s_drawn_mod         = -1;
-static int                 s_drawn_sim         = -1;
-static int                 s_drawn_hw          = -1;
-static uint8_t             s_drawn_mask        = 255u;
-static bool                s_force_refresh     = true;
-
-static int                 s_drawn_bx_q        = -99999;
-static int                 s_drawn_by_q        = -99999;
-static int                 s_drawn_bz_q        = -99999;
-static int                 s_drawn_mg_q        = -99999;
-static int                 s_drawn_emf_kii     = -1;
-static int                 s_drawn_emf_active  = -1;
-
-static int                 s_drawn_spot_q      = -99999;
-static int                 s_drawn_amb_q       = -99999;
-static int                 s_drawn_alert       = -1;
-static int                 s_drawn_ov          = -1;
-
-static int                 s_drawn_dist_q      = -99999;
-static int                 s_drawn_base_q      = -99999;
-static int                 s_drawn_trip_arm    = -1;
-static int                 s_drawn_trip_brch   = -1;
-static uint32_t            s_drawn_bcnt        = 999999u;
-
+namespace {
 /* Landscape (1280x720) Geometry */
 static const UiRect kLandStatusBadge = { 464,  84,  384, 52  };
 static const UiRect kLandSimBtn      = { 856,  84,  204, 52  };
@@ -73,7 +31,7 @@ static const UiRect kLandLaserStat   = { 40,   476, 740, 210 };
 static const UiRect kLandTripArmBtn  = { 800,  476, 438, 120 };
 static const UiRect kLandTripNote    = { 800,  610, 438, 76  };
 
-/* Portrait (720x1280) Status Banner + 3-Stacked Simultaneous Panels Geometry */
+/* Portrait shows all three sensors at the same time. */
 static const UiRect kPortSimBtn      = { 316,  84,  198, 52  };
 static const UiRect kPortSpikeBtn    = { 522,  84,  182, 52  };
 static const UiRect kPortStatusBadge = { 16,   142, 688, 38  };
@@ -95,705 +53,344 @@ static const UiRect kPortLaserBeam   = { 32,   896, 656, 120 };
 static const UiRect kPortLaserStat   = { 32,   1024,376, 146 };
 static const UiRect kPortTripArmBtn  = { 420,  1024,268, 146 };
 
-static uint16_t temp_c_to_coldspot_rgb565(float tc) {
-    float t = ui_clampf((tc - 13.0f) / 20.0f, 0.0f, 1.0f);
-    if (t < 0.30f) {
-        float k = t / 0.30f;
-        uint8_t r = (uint8_t)(180.0f * (1.0f - k));
-        uint8_t g = (uint8_t)(255.0f - 110.0f * k);
-        return BM_RGB565(r, g, 255);
-    } else if (t < 0.62f) {
-        float k = (t - 0.30f) / 0.32f;
-        return BM_RGB565(6, (uint8_t)(45.0f + 90.0f * k), (uint8_t)(160.0f * (1.0f - k) + 25.0f));
-    } else {
-        float k = (t - 0.62f) / 0.38f;
-        return BM_RGB565((uint8_t)(40.0f + 215.0f * k), (uint8_t)(160.0f - 90.0f * k), 16);
+constexpr const char* kNames[] = {"EMF meter", "Thermal sensor", "Tripwire"};
+
+struct PortState {
+    tab5_grove_module_t selected;
+    bool sim, overlay, armed, crossed, canArm;
+    uint8_t mask;
+    uint32_t sampleTime, thermalTime;
+    int field[4], level, change;
+    unsigned distance, count;
+};
+
+PortState state;
+
+void text(int x, int y, const char* value, uint16_t color, BmFontId font = BM_FONT_18,
+          BmTextAlign align = BM_ALIGN_MID_LEFT, bool inset = true) {
+    bm_draw_string(x, y, value, color, inset ? g_pal.bg_inset : g_pal.bg_panel, font, align);
+}
+
+void action(const UiRect& area, const char* label, bool enabled, bool armed = false) {
+    ui_draw_button(area, label, enabled ? (armed ? g_pal.amber : g_pal.primary) : g_pal.bg_track,
+                   enabled ? g_pal.text_dark : g_pal.text_muted, false, BM_FONT_18, 6);
+    ui_mark_rect_dirty(area);
+}
+
+void controls(bool portrait) {
+    const UiRect& badge = portrait ? kPortStatusBadge : kLandStatusBadge;
+    const UiRect& sim = portrait ? kPortSimBtn : kLandSimBtn;
+    const UiRect& spike = portrait ? kPortSpikeBtn : kLandSpikeBtn;
+    ui_draw_inset(badge);
+    const char* source = state.sim ? "Test readings" : (state.mask ? "Sensor connected" : "No sensor");
+    text(badge.x + badge.w / 2, badge.y + badge.h / 2, source,
+         state.sim ? g_pal.amber : (state.mask ? g_pal.secondary : g_pal.text_muted),
+         BM_FONT_18, BM_ALIGN_MID_CENTER);
+    ui_draw_pill(sim, "Bench sim", g_pal.amber, state.sim);
+    action(spike, "Test spike", state.sim);
+    ui_mark_rect_dirty(sim);
+    ui_mark_rect_dirty(badge);
+    if (!portrait) {
+        for (int i = 0; i < 3; ++i) {
+            ui_draw_pill(kLandModTabs[i], kNames[i], g_pal.primary, i == state.selected);
+            ui_mark_rect_dirty(kLandModTabs[i]);
+        }
     }
 }
 
-static void reset_sensor_caches(void) {
-    s_drawn_bx_q       = -99999;
-    s_drawn_by_q       = -99999;
-    s_drawn_bz_q       = -99999;
-    s_drawn_mg_q       = -99999;
-    s_drawn_emf_kii    = -1;
-    s_drawn_emf_active = -1;
-    s_drawn_spot_q     = -99999;
-    s_drawn_amb_q      = -99999;
-    s_drawn_alert      = -1;
-    s_drawn_ov         = -1;
-    s_drawn_dist_q     = -99999;
-    s_drawn_base_q     = -99999;
-    s_drawn_trip_arm   = -1;
-    s_drawn_trip_brch  = -1;
-    s_drawn_bcnt       = 999999u;
+void panel(const UiRect& box, int index, bool connected) {
+    ui_draw_panel(box, g_pal.primary);
+    text(box.x + 18, box.y + 24, kNames[index], g_pal.text_primary, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+    const char* status = state.sim ? "Bench sim" : (connected ? "Connected" : "No sensor");
+    text(box.x + box.w - 18, box.y + 24, status, state.sim ? g_pal.amber :
+         (connected ? g_pal.secondary : g_pal.text_muted), BM_FONT_18, BM_ALIGN_MID_RIGHT, false);
+    ui_mark_rect_dirty(box);
 }
+
+void empty(const UiRect& box, const char* sensor) {
+    ui_draw_inset(box);
+    text(box.x + box.w / 2, box.y + box.h / 2 - 18, sensor, g_pal.text_primary, BM_FONT_18, BM_ALIGN_MID_CENTER);
+    text(box.x + box.w / 2, box.y + box.h / 2 + 18, "Or select Bench sim.", g_pal.text_muted,
+         BM_FONT_18, BM_ALIGN_MID_CENTER);
+}
+
+void magnetic(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
+    const UiRect& axes = portrait ? kPortEmfAxes : kLandEmfAxes;
+    const UiRect& meter = portrait ? kPortEmfKiiBox : kLandEmfKiiBox;
+    const UiRect& number = portrait ? kPortEmfMgRect : kLandEmfMgRect;
+    const bool connected = state.sim || (state.mask & 1u);
+    if (full) {
+        panel(portrait ? kPortEmfPanel : kLandWorkPanel, 0, connected);
+        action(portrait ? kPortEmfTareBtn : kLandEmfTareBtn, "Zero magnetic field", connected);
+        ui_draw_inset(meter);
+        ui_draw_inset(axes);
+        if (!portrait) text(meter.x + 20, meter.y + 26, "Change from zero", g_pal.text_muted);
+        if (!connected) empty(axes, "Connect a magnetic sensor.");
+    }
+    if (!connected && !full) return;
+    const float field[] = {g.emf_bx_ut, g.emf_by_ut, g.emf_bz_ut, g.emf_mag_ut};
+    const char* axis[] = {"X", "Y", "Z"};
+    char buffer[48];
+    if (connected) {
+        for (int i = 0; i < 4; ++i) {
+            int value = (int)lroundf(field[i] * 10);
+            if (!full && state.field[i] == value) continue;
+            state.field[i] = value;
+            int y = axes.y + (portrait ? 20 : 34) + i * (portrait ? 56 : 82);
+            bm_fill_rect(axes.x + 8, y - 14, axes.w - 16, 32, g_pal.bg_inset);
+            if (i < 3) {
+                text(axes.x + 16, y, axis[i], g_pal.text_muted);
+                snprintf(buffer, sizeof(buffer), "%+.1f uT", field[i]);
+                text(axes.x + axes.w - 16, y, buffer, g_pal.text_primary, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+                ui_draw_bipolar_bar(axes.x + 16, y + 20, axes.w - 32, portrait ? 10 : 16,
+                                    field[i] / 120, g_pal.primary, g_pal.secondary);
+            } else {
+                snprintf(buffer, sizeof(buffer), "Field  %.1f uT", field[i]);
+                text(axes.x + 16, y, buffer, g_pal.secondary);
+            }
+            tab5_fb_mark_dirty(axes.x + 8, y - 14, axes.w - 16, i == 3 ? 32 : 52);
+        }
+    }
+
+    const float mg = g.emf_delta_mg;
+    const int level = !connected ? 0 : mg >= 75 ? 5 : mg >= 40 ? 4 : mg >= 18 ? 3 : mg >= 7 ? 2 : 1;
+    const uint16_t colors[] = {g_pal.secondary, g_pal.secondary, g_pal.primary, g_pal.amber, g_pal.alert};
+    int change = (int)lroundf(mg * 10);
+    if (!full && level == state.level && change == state.change) return;
+    state.change = change;
+    bm_fill_rect(number.x, number.y, number.w, number.h, g_pal.bg_inset);
+    snprintf(buffer, sizeof(buffer), "%.1f mG", mg);
+    text(number.x + 4, number.y + number.h / 2, connected ? buffer : "-- mG",
+         connected ? colors[level - 1] : g_pal.text_muted, BM_FONT_40);
+    ui_mark_rect_dirty(number);
+
+    if (!full && state.level == level) return;
+    state.level = level;
+    const int step = (meter.w - 26) / 5;
+    const int height = portrait ? 128 : 174;
+    const int y = meter.y + (portrait ? 80 : 140);
+    for (int i = 0; i < 5; ++i) {
+        int x = meter.x + 16 + i * step;
+        uint16_t fill = i < level ? colors[i] : g_pal.bg_track;
+        bm_fill_round_rect(x, y, step - 6, height, 3, fill);
+        snprintf(buffer, sizeof(buffer), "%d", i + 1);
+        bm_draw_string(x + (step - 6) / 2, y + height / 2, buffer,
+                       i < level ? g_pal.text_dark : g_pal.text_muted, fill, BM_FONT_18, BM_ALIGN_MID_CENTER);
+    }
+    const int caption = meter.y + meter.h - 30;
+    bm_fill_rect(meter.x + 8, caption - 15, meter.w - 16, 30, g_pal.bg_inset);
+    text(meter.x + 16, caption, level >= 4 ? "Large field change" : "Magnetic field change",
+         level >= 4 ? g_pal.amber : g_pal.text_muted);
+    ui_mark_rect_dirty(meter);
+}
+
+uint16_t heat_color(float delta) {
+    const float fraction = ui_clampf(fabsf(delta) / 5, 0, 1);
+    const uint16_t color = delta < 0 ? g_pal.primary : g_pal.amber;
+    return bm_blend565(color, g_pal.bg_track, (uint8_t)(fraction * 255));
+}
+
+void thermal(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
+    const UiRect& grid = portrait ? kPortThermGrid : kLandThermGrid;
+    const UiRect& info = portrait ? kPortThermInfo : kLandThermInfo;
+    const UiRect& overlay = portrait ? kPortOverlayBtn : kLandOverlayBtn;
+    const bool connected = state.sim || (state.mask & 2u);
+    if (full) {
+        panel(portrait ? kPortThermPanel : kLandWorkPanel, 1, connected);
+        ui_draw_pill(overlay, state.overlay ? "Overlay on" : "Overlay off",
+                     connected ? g_pal.secondary : g_pal.line, state.overlay);
+        action(portrait ? kPortGoCamBtn : kLandGoCamBtn, "Trap Cam", connected);
+        ui_draw_inset(info);
+        if (!connected) {
+            empty(grid, "Connect a thermal sensor.");
+            text(info.x + 18, info.y + 36, "Temperature  --", g_pal.text_muted);
+            return;
+        }
+        ui_draw_inset(grid);
+        int x = portrait ? grid.x : info.x, y = portrait ? 826 : 642;
+        text(x, y, "Cooler", g_pal.primary, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+        for (int i = 0; i < 32; ++i) bm_fill_rect(x + 76 + i * 5, y - 5, 5, 10, heat_color((i - 16) / 3.1f));
+        text(x + 248, y, "Warmer", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+    }
+    if (!connected) return;
+    const int size = portrait ? 10 : 16;
+    const float base = g.ambient_temp_c;
+    bool varied = false;
+    for (int i = 1; i < 768 && !varied; ++i) varied = g.thermal_grid_c[i] != g.thermal_grid_c[0];
+    if (varied) {
+        for (int i = 0; i < 768; ++i) {
+            bm_fill_rect(grid.x + 4 + i % 32 * size, grid.y + 4 + i / 32 * size, size - 1, size - 1,
+                         heat_color(g.thermal_grid_c[i] - base));
+        }
+    } else {
+        // A humidity sensor can report air temperature without a thermal grid.
+        ui_draw_inset(grid);
+        text(grid.x + grid.w / 2, grid.y + grid.h / 2, "No thermal map", g_pal.text_muted,
+             BM_FONT_18, BM_ALIGN_MID_CENTER);
+    }
+    ui_mark_rect_dirty(grid);
+    ui_draw_inset(info);
+    char buffer[56];
+    const int x = info.x + 16, y = info.y + (portrait ? 24 : 44), step = portrait ? 34 : 56;
+    const float spot = g.spot_temp_c;
+    snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", spot, spot * 1.8 + 32);
+    text(x, y, varied ? buffer : "Temperature", g_pal.primary, portrait ? BM_FONT_24 : BM_FONT_40);
+    if (varied) snprintf(buffer, sizeof(buffer), "Reference  %.1f C", base);
+    else if (g.humidity_pct > 0) snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", base, base * 1.8 + 32);
+    else snprintf(buffer, sizeof(buffer), "Waiting for data");
+    text(x, y + step, buffer, g_pal.text_primary);
+    if (varied) {
+        snprintf(buffer, sizeof(buffer), "Drop  %.1f C", g.cold_drop_c);
+        text(x, y + 2 * step, buffer, g.cold_spot_alert ? g_pal.amber : g_pal.text_muted);
+    }
+    if (g.humidity_pct > 0) {
+        snprintf(buffer, sizeof(buffer), "Humidity  %.0f%%", g.humidity_pct);
+        text(x, y + 3 * step, buffer, g_pal.text_muted);
+    }
+    ui_mark_rect_dirty(info);
+}
+
+void tripwire(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
+    const UiRect& beam = portrait ? kPortLaserBeam : kLandLaserBeam;
+    const UiRect& info = portrait ? kPortLaserStat : kLandLaserStat;
+    const bool connected = state.sim || (state.mask & 4u);
+    const bool crossed = connected && g.tripwire_breached;
+    const unsigned distance = connected ? g.tof_distance_mm : 0;
+    const bool canArm = distance >= 400;
+    if (full) {
+        panel(portrait ? kPortTripPanel : kLandWorkPanel, 2, connected);
+        if (!portrait) {
+            ui_draw_inset(kLandTripNote);
+            text(1019, 648, "Start at least 400 mm from the wall.", g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        }
+    }
+    if (full || state.canArm != canArm || state.armed != g.tripwire_armed) {
+        state.armed = g.tripwire_armed;
+        state.canArm = canArm;
+        action(portrait ? kPortTripArmBtn : kLandTripArmBtn, state.armed ? "Disarm tripwire" : "Arm tripwire",
+               state.armed || canArm, state.armed);
+    } else if (distance == state.distance && crossed == state.crossed && state.count == g.tripwire_breach_count) return;
+    state.distance = distance;
+    state.count = g.tripwire_breach_count;
+    state.crossed = crossed;
+    const uint16_t color = crossed ? g_pal.amber : g_pal.primary;
+    char buffer[56];
+    if (!connected) empty(beam, "Connect a distance sensor.");
+    else {
+        ui_draw_inset(beam);
+        const int left = beam.x + 40, span = beam.w - 80, mid = beam.y + beam.h / 2;
+        for (int i = 0; i <= 4; ++i) {
+            const int x = left + i * span / 4;
+            bm_vline(x, beam.y + 34, beam.h - 68, g_pal.line);
+            snprintf(buffer, sizeof(buffer), "%d m", i);
+            text(x, beam.y + beam.h - 18, buffer, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        }
+        bm_hline(left, mid, span, g_pal.line);
+        if (state.armed) {
+            const int x = left + span * ui_clampf(g.tof_baseline_mm / 4000.f, 0, 1);
+            bm_fill_rect(x - 1, beam.y + 34, 3, beam.h - 68, g_pal.amber);
+            text(x, beam.y + 18, "Base", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        }
+        if (distance) {
+            const int width = span * ui_clampf(distance / 4000.f, 0, 1);
+            bm_fill_rect(left, mid - 2, width, 4, color);
+            bm_fill_circle(left + width, mid, 9, color);
+        }
+    }
+    ui_mark_rect_dirty(beam);
+    ui_draw_inset(info);
+    const int x = info.x + 16, y = info.y + (portrait ? 24 : 36), step = portrait ? 34 : 48;
+    snprintf(buffer, sizeof(buffer), "%u mm   %.1f ft", distance, distance * 0.00328084);
+    text(x, y, distance ? buffer : "No distance reading", distance ? color : g_pal.text_muted,
+         portrait ? BM_FONT_24 : BM_FONT_40);
+    snprintf(buffer, sizeof(buffer), "Base  %u mm", (unsigned)g.tof_baseline_mm);
+    text(x, y + step, state.armed ? buffer : "Base  --", g_pal.text_primary);
+    snprintf(buffer, sizeof(buffer), "Crossings  %u", state.count);
+    text(x, y + 2 * step, buffer, g_pal.text_primary);
+    const char* status = crossed ? "Crossing detected" : (state.armed ? "Armed" :
+                         (canArm ? "Ready" : "Start at 400 mm or more."));
+    text(x, y + 3 * step, status, crossed ? g_pal.amber : g_pal.text_muted);
+    ui_mark_rect_dirty(info);
+}
+} // namespace
 
 void ui_grove_init(void) {
-    s_active_mod    = TAB5_GROVE_MODULE_EMF;
-    s_prev_breaches = 0;
-    s_last_emf_ms   = 0;
-    s_last_therm_ms = 0;
-    s_last_tof_ms   = 0;
-    s_drawn_mod     = -1;
-    s_drawn_sim     = -1;
-    s_drawn_hw      = -1;
-    s_drawn_mask    = 255u;
-    s_force_refresh = true;
-    reset_sensor_caches();
-}
-
-static void draw_port_status_badge(const UiRect& badge, bool hw_on, bool sim_on) {
-    ui_draw_inset(badge, 10);
-    uint16_t border_col = hw_on ? g_pal.primary : (sim_on ? g_pal.secondary : g_pal.amber);
-    bm_stroke_round_rect2(badge.x, badge.y, badge.w, badge.h, 10, border_col);
-
-    const char* txt = "PORT A: UNPLUGGED (TAP SIM TO PREVIEW)";
-    if (hw_on) {
-        txt = "PORT A: LIVE GROVE I2C SENSOR ONLINE!";
-    } else if (sim_on) {
-        txt = "PORT A: BENCH SIM PREVIEW (TAP SIM FOR REAL)";
-    }
-    bm_draw_string(badge.x + badge.w / 2, badge.y + badge.h / 2,
-                   txt, border_col, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_CENTER);
-    ui_mark_rect_dirty(badge);
-}
-
-static void draw_module_tabs_land(uint8_t i2c_mask) {
-    char lbl0[36], lbl1[36], lbl2[36];
-    snprintf(lbl0, sizeof(lbl0), "1. K-II EMF%s",     (i2c_mask & 1u) ? " [LIVE]" : "");
-    snprintf(lbl1, sizeof(lbl1), "2. COLD-SPOT IR%s", (i2c_mask & 2u) ? " [LIVE]" : "");
-    snprintf(lbl2, sizeof(lbl2), "3. 4m TRIPWIRE%s",  (i2c_mask & 4u) ? " [LIVE]" : "");
-
-    ui_draw_pill(kLandModTabs[0], lbl0, g_pal.primary,   s_active_mod == TAB5_GROVE_MODULE_EMF,      BM_FONT_18, 12);
-    ui_draw_pill(kLandModTabs[1], lbl1, g_pal.secondary, s_active_mod == TAB5_GROVE_MODULE_THERMAL,  BM_FONT_18, 12);
-    ui_draw_pill(kLandModTabs[2], lbl2, KII_LED_5_RED,   s_active_mod == TAB5_GROVE_MODULE_TRIPWIRE, BM_FONT_18, 12);
-    tab5_fb_mark_dirty(16, 144, 1248, 62);
-}
-
-/* ==========================================================================
- * MODULE 1: K-II 3-AXIS EMF MILLIGAUSS METER (Landscape & Portrait)
- * ========================================================================== */
-static void update_emf_panel(const tab5_grove_ghost_state_t* gr, bool port, bool full_chrome, uint32_t now, uint8_t mask) {
-    const UiRect& axes_box = port ? kPortEmfAxes    : kLandEmfAxes;
-    const UiRect& tare_btn = port ? kPortEmfTareBtn : kLandEmfTareBtn;
-    const UiRect& kii_box  = port ? kPortEmfKiiBox  : kLandEmfKiiBox;
-    const UiRect& mg_rect  = port ? kPortEmfMgRect  : kLandEmfMgRect;
-
-    bool  hw_on  = gr && gr->live_hw_connected;
-    bool  sim_on = gr && gr->sim_enabled;
-    float bx     = gr ? gr->emf_bx_ut    : 0.0f;
-    float by     = gr ? gr->emf_by_ut    : 0.0f;
-    float bz     = gr ? gr->emf_bz_ut    : 0.0f;
-    float mg     = gr ? gr->emf_delta_mg : 0.0f;
-    float ut     = gr ? gr->emf_mag_ut   : 0.0f;
-    bool  active = hw_on || sim_on || (mg > 0.05f) || (ut > 0.05f);
-
-    int kii = active ? 1 : 0;
-    if (mg >= 75.0f)      kii = 5;
-    else if (mg >= 40.0f) kii = 4;
-    else if (mg >= 18.0f) kii = 3;
-    else if (mg >= 7.0f)  kii = 2;
-
-    static const uint16_t kCols[5] = {
-        KII_LED_1_GREEN, KII_LED_2_LIME, KII_LED_3_YELLOW, KII_LED_4_ORANGE, KII_LED_5_RED
-    };
-
-    if (full_chrome) {
-        if (port) {
-            ui_draw_panel(kPortEmfPanel, g_pal.primary);
-            bm_draw_string(kPortEmfPanel.x + 16, kPortEmfPanel.y + 14,
-                           (mask & 1u) ? "1. K-II 3-AXIS EMF METER [LIVE]" : "1. K-II 3-AXIS EMF MILLIGAUSS METER",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-            ui_draw_button(tare_btn, "TARE EARTH FIELD", g_pal.amber, g_pal.text_dark, false, BM_FONT_14, 11);
-        } else {
-            ui_draw_panel(kLandWorkPanel, g_pal.primary);
-            bm_draw_string(kLandWorkPanel.x + 22, kLandWorkPanel.y + 18,
-                           "SNAP-IN K-II 3-AXIS EMF MILLIGAUSS METER (TILT-INVARIANT |B| TARE)",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-            ui_draw_button(tare_btn, "ZERO / TARE EARTH MAGNETIC FIELD",
-                           g_pal.amber, g_pal.text_dark, false, BM_FONT_18, 13);
-        }
-        ui_draw_inset(kii_box, 12);
-        if (!port) {
-            bm_draw_string(kii_box.x + 22, kii_box.y + 18, "SCALAR |B| EMF SPIKE ABOVE TARE:",
-                           g_pal.text_muted, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        }
-        s_drawn_bx_q       = -99999;
-        s_drawn_mg_q       = -99999;
-        s_drawn_emf_kii    = -1;
-        s_drawn_emf_active = -1;
-    }
-
-    int bx_q  = (int)(bx * 2.0f);
-    int by_q  = (int)(by * 2.0f);
-    int bz_q  = (int)(bz * 2.0f);
-    int mg_q  = (int)(mg * 2.0f);
-    int act_i = active ? 1 : 0;
-
-    bool tick_due = full_chrome || (now - s_last_emf_ms >= 90u);
-    if (!tick_due && kii == s_drawn_emf_kii && act_i == s_drawn_emf_active) return;
-    s_last_emf_ms = now;
-
-    /* 1. Redraw 3-axis bars ONLY when quantized uT or active state changes */
-    if (full_chrome || act_i != s_drawn_emf_active || bx_q != s_drawn_bx_q || by_q != s_drawn_by_q || bz_q != s_drawn_bz_q) {
-        s_drawn_bx_q = bx_q;
-        s_drawn_by_q = by_q;
-        s_drawn_bz_q = bz_q;
-
-        ui_draw_inset(axes_box, 10);
-        const char* anames[3] = { "Bx (uT)", "By (uT)", "Bz (uT)" };
-        const float avals[3]  = { bx, by, bz };
-        char buf[52];
-        int16_t step_y = port ? 62 : 82;
-        for (int a = 0; a < 3; ++a) {
-            int16_t ry = axes_box.y + (port ? 12 : 22) + a * step_y;
-            bm_draw_string(axes_box.x + 14, ry, anames[a], g_pal.text_muted, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-            if (active) snprintf(buf, sizeof(buf), "%+.1f", avals[a]);
-            else        snprintf(buf, sizeof(buf), "---");
-            bm_draw_string(axes_box.x + axes_box.w - 14, ry, buf,
-                           active ? g_pal.primary : g_pal.text_muted, g_pal.bg_inset,
-                           port ? BM_FONT_14 : BM_FONT_18, BM_ALIGN_TOP_RIGHT);
-            ui_draw_bipolar_bar(axes_box.x + 14, ry + (port ? 22 : 30), axes_box.w - 28, port ? 16 : 22,
-                                active ? (avals[a] / 120.0f) : 0.0f, g_pal.primary, g_pal.secondary);
-        }
-        if (!port) {
-            if (active) snprintf(buf, sizeof(buf), "Scalar Field |B|: %.1f uT (Tilt-Proof!)", ut);
-            else        snprintf(buf, sizeof(buf), "Port A Unplugged - Tap BENCH SIM to preview");
-            bm_draw_string(axes_box.x + 14, axes_box.y + 282, buf, g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        } else {
-            if (active) snprintf(buf, sizeof(buf), "|B|: %.1f uT (Tilt-Proof)", ut);
-            else        snprintf(buf, sizeof(buf), "No Magnetometer Plugged In");
-            bm_draw_string(axes_box.x + 14, axes_box.y + 190, buf, g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        }
-        ui_mark_rect_dirty(axes_box);
-    }
-
-    /* 2. Redraw small mG numeric rect ONLY when quantized mG or active state changes */
-    if (full_chrome || act_i != s_drawn_emf_active || mg_q != s_drawn_mg_q || kii != s_drawn_emf_kii) {
-        s_drawn_mg_q = mg_q;
-        bm_fill_rect(mg_rect.x, mg_rect.y, mg_rect.w, mg_rect.h, g_pal.bg_inset);
-        char buf[32];
-        uint16_t mcol = g_pal.text_muted;
-        if (active) {
-            snprintf(buf, sizeof(buf), "%.1f mG", mg);
-            mcol = kCols[(kii > 0 ? kii : 1) - 1];
-        } else {
-            snprintf(buf, sizeof(buf), "--- mG");
-        }
-        bm_draw_string(mg_rect.x + 4, mg_rect.y + mg_rect.h / 2, buf,
-                       mcol, g_pal.bg_inset, BM_FONT_40, BM_ALIGN_MID_LEFT);
-        ui_mark_rect_dirty(mg_rect);
-    }
-
-    /* 3. Redraw 5 K-II LED blocks ONLY when kii level (0..5) or active state changes! */
-    if (full_chrome || kii != s_drawn_emf_kii || act_i != s_drawn_emf_active) {
-        s_drawn_emf_kii    = kii;
-        s_drawn_emf_active = act_i;
-        int16_t lx0  = kii_box.x + (port ? 16 : 22);
-        int16_t ly   = kii_box.y + (port ? 76 : 148);
-        int16_t lw   = port ? 53 : 106;
-        int16_t lh   = port ? 132 : 170;
-        int16_t step = port ? 59 : 116;
-
-        for (int i = 0; i < 5; ++i) {
-            int16_t lx = (int16_t)(lx0 + i * step);
-            bool lit = (kii >= (i + 1));
-            uint16_t fill = lit ? kCols[i] : bm_blend565(kCols[i], g_pal.bg_inset, 24);
-            bm_fill_round_rect(lx, ly, lw, lh, 10, fill);
-            bm_stroke_round_rect2(lx, ly, lw, lh, 10, lit ? UI_WHITE : g_pal.line);
-            char lnum[8];
-            snprintf(lnum, sizeof(lnum), "L%d", i + 1);
-            bm_draw_string(lx + lw / 2, ly + lh / 2, lnum,
-                           lit ? g_pal.text_dark : g_pal.text_muted, fill,
-                           port ? BM_FONT_18 : BM_FONT_24, BM_ALIGN_MID_CENTER);
-        }
-
-        UiRect cap = { (int16_t)(kii_box.x + 12), (int16_t)(kii_box.y + kii_box.h - (port ? 42 : 54)),
-                       (int16_t)(kii_box.w - 24), 30 };
-        bm_fill_rect(cap.x, cap.y, cap.w, cap.h, g_pal.bg_inset);
-        const char* cstr = "PORT A UNPLUGGED (TAP SIM TO PREVIEW)";
-        uint16_t    ccol = g_pal.amber;
-        if (kii >= 4) {
-            cstr = "RED SPIKE! MAGNETIC ANOMALY!";
-            ccol = KII_LED_5_RED;
-        } else if (active) {
-            cstr = hw_on ? "Live Magnetometer Active (Tilt-Proof)" : "Bench Sim EMF Active (Tilt-Proof)";
-            ccol = g_pal.text_muted;
-        }
-        bm_draw_string(cap.x + 4, cap.y + 15, cstr, ccol, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_LEFT);
-        ui_mark_rect_dirty(kii_box);
-    }
-}
-
-/* ==========================================================================
- * MODULE 2: 32x24 COLD-SPOT IR THERMAL ARRAY (Landscape & Portrait)
- * ========================================================================== */
-static void update_thermal_panel(const tab5_grove_ghost_state_t* gr, bool port, bool full_chrome, uint32_t now, uint8_t mask) {
-    const UiRect& grid_box = port ? kPortThermGrid  : kLandThermGrid;
-    const UiRect& info_box = port ? kPortThermInfo  : kLandThermInfo;
-    const UiRect& ov_btn   = port ? kPortOverlayBtn : kLandOverlayBtn;
-    const UiRect& cam_btn  = port ? kPortGoCamBtn   : kLandGoCamBtn;
-
-    bool ov     = gr && gr->overlay_on_camera;
-    bool hw_on  = gr && gr->live_hw_connected;
-    bool sim_on = gr && gr->sim_enabled;
-
-    if (full_chrome) {
-        if (port) {
-            ui_draw_panel(kPortThermPanel, g_pal.secondary);
-            bm_draw_string(kPortThermPanel.x + 16, kPortThermPanel.y + 14,
-                           (mask & 2u) ? "2. 32x24 COLD-SPOT IR ARRAY [LIVE]" : "2. 32x24 COLD-SPOT IR THERMAL ARRAY",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-            bm_draw_string(kPortThermGrid.x + 4, kPortThermGrid.y + kPortThermGrid.h + 8,
-                           "Blue/Cyan = Cold-Spot Drop!", g_pal.text_muted, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        } else {
-            ui_draw_panel(kLandWorkPanel, g_pal.secondary);
-            bm_draw_string(kLandWorkPanel.x + 22, kLandWorkPanel.y + 18,
-                           "32x24 COLD-SPOT INFRARED THERMAL ARRAY & ROOM HUMIDITY WATCH",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-            bm_draw_string(586, 634, "Blue/Cyan cells mark cold-spot pockets below room temperature!",
-                           g_pal.text_muted, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-        }
-        ui_draw_inset(grid_box, 6);
-        ui_draw_button(cam_btn, "OPEN TRAP CAM ->", g_pal.amber, g_pal.text_dark, false, BM_FONT_18, 12);
-        s_drawn_ov     = -1;
-        s_drawn_spot_q = -99999;
-    }
-
-    if (full_chrome || (ov ? 1 : 0) != s_drawn_ov) {
-        s_drawn_ov = ov ? 1 : 0;
-        ui_draw_pill(ov_btn,
-                     port ? (ov ? "CAM OVERLAY: ON" : "CAM OVERLAY: OFF") :
-                            (ov ? "TRAP CAM OVERLAY: ON" : "TRAP CAM OVERLAY: OFF"),
-                     g_pal.secondary, ov, BM_FONT_18, 12);
-        ui_mark_rect_dirty(ov_btn);
-    }
-
-    /* 6 Hz Thermal Grid Refresh (matches MLX90640 hardware frame rate -> 60 FPS UI!) */
-    if (full_chrome || (now - s_last_therm_ms >= 165u)) {
-        s_last_therm_ms = now;
-        const int16_t cell = port ? 10 : 16;
-        const int16_t gx0  = grid_box.x + 4;
-        const int16_t gy0  = grid_box.y + 4;
-        for (int ry = 0; ry < 24; ++ry) {
-            int16_t py = (int16_t)(gy0 + ry * cell);
-            for (int rx = 0; rx < 32; ++rx) {
-                float tc = gr ? gr->thermal_grid_c[ry * 32 + rx] : 24.0f;
-                uint16_t c = temp_c_to_coldspot_rgb565(tc);
-                bm_fill_rect((int16_t)(gx0 + rx * cell), py, (int16_t)(cell - 1), (int16_t)(cell - 1), c);
-            }
-        }
-        bm_draw_circle(gx0 + 16 * cell, gy0 + 12 * cell, port ? 12 : 18, UI_WHITE);
-        ui_mark_rect_dirty(grid_box);
-
-        float amb_c  = gr ? gr->ambient_temp_c : 24.0f;
-        float spot_c = gr ? gr->spot_temp_c    : 24.0f;
-        float drop_c = gr ? gr->cold_drop_c    : 0.0f;
-        float hum    = gr ? gr->humidity_pct   : 45.0f;
-        bool  alert  = gr && gr->cold_spot_alert;
-
-        int spot_q = (int)(spot_c * 5.0f);
-        int amb_q  = (int)(amb_c * 5.0f);
-        if (full_chrome || spot_q != s_drawn_spot_q || amb_q != s_drawn_amb_q || (alert ? 1 : 0) != s_drawn_alert) {
-            s_drawn_spot_q = spot_q;
-            s_drawn_amb_q  = amb_q;
-            s_drawn_alert  = alert ? 1 : 0;
-
-            ui_draw_inset(info_box, 10);
-            char buf[60];
-            if (!port) {
-                snprintf(buf, sizeof(buf), "Spot: %.1f F (%.1f C)", spot_c * 1.8f + 32.0f, spot_c);
-                bm_draw_string(info_box.x + 20, info_box.y + 20, buf,
-                               alert ? g_pal.secondary : g_pal.primary, g_pal.bg_inset, BM_FONT_40, BM_ALIGN_TOP_LEFT);
-
-                if (hw_on || sim_on) {
-                    snprintf(buf, sizeof(buf), "Room Baseline: %.1f F (%.1f C)  |  Humidity: %.0f%%",
-                             amb_c * 1.8f + 32.0f, amb_c, hum);
-                } else {
-                    snprintf(buf, sizeof(buf), "Real Onboard IMU Temp: %.1f F (%.1f C)",
-                             amb_c * 1.8f + 32.0f, amb_c);
-                }
-                bm_draw_string(info_box.x + 20, info_box.y + 92, buf,
-                               g_pal.text_primary, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-                snprintf(buf, sizeof(buf), "Cold-Spot Drop: %.1f F (%.1f C)", drop_c * 1.8f, drop_c);
-                bm_draw_string(info_box.x + 20, info_box.y + 136, buf,
-                               alert ? KII_LED_5_RED : g_pal.amber, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_TOP_LEFT);
-
-                bm_draw_string(info_box.x + 20, info_box.y + 198,
-                               alert ? "SHARP COLD SPOT DETECTED IN FRAME!" :
-                               ((hw_on || sim_on) ? "Scanning for localized temperature drops..." :
-                                                    "IR Array unplugged - tap BENCH SIM to preview!"),
-                               alert ? g_pal.secondary : ((hw_on || sim_on) ? g_pal.text_muted : g_pal.amber),
-                               g_pal.bg_inset, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-            } else {
-                snprintf(buf, sizeof(buf), "Spot: %.1f F (%.1f C)", spot_c * 1.8f + 32.0f, spot_c);
-                bm_draw_string(info_box.x + 14, info_box.y + 12, buf,
-                               alert ? g_pal.secondary : g_pal.primary, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_TOP_LEFT);
-
-                if (hw_on || sim_on) {
-                    snprintf(buf, sizeof(buf), "Room: %.1f F  |  Hum: %.0f%%", amb_c * 1.8f + 32.0f, hum);
-                } else {
-                    snprintf(buf, sizeof(buf), "Onboard IMU Die: %.1f F", amb_c * 1.8f + 32.0f);
-                }
-                bm_draw_string(info_box.x + 14, info_box.y + 52, buf,
-                               g_pal.text_primary, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-                snprintf(buf, sizeof(buf), "Drop: %.1f F (%.1f C)", drop_c * 1.8f, drop_c);
-                bm_draw_string(info_box.x + 14, info_box.y + 82, buf,
-                               alert ? KII_LED_5_RED : g_pal.amber, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-                bm_draw_string(info_box.x + 14, info_box.y + 118,
-                               alert ? "COLD SPOT DETECTED!" :
-                               ((hw_on || sim_on) ? "Scanning room field..." : "Unplugged - tap BENCH SIM"),
-                               alert ? g_pal.secondary : ((hw_on || sim_on) ? g_pal.text_muted : g_pal.amber),
-                               g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-            }
-            ui_mark_rect_dirty(info_box);
-        }
-    }
-}
-
-/* ==========================================================================
- * MODULE 3: 4m INVISIBLE HALLWAY LASER TRIPWIRE (Landscape & Portrait)
- * ========================================================================== */
-static void update_tripwire_panel(const tab5_grove_ghost_state_t* gr, bool port, bool full_chrome, uint32_t now, uint8_t mask) {
-    const UiRect& beam_box = port ? kPortLaserBeam  : kLandLaserBeam;
-    const UiRect& stat_box = port ? kPortLaserStat  : kLandLaserStat;
-    const UiRect& arm_btn  = port ? kPortTripArmBtn : kLandTripArmBtn;
-
-    bool     hw_on   = gr && gr->live_hw_connected;
-    bool     sim_on  = gr && gr->sim_enabled;
-    uint16_t dist_mm = gr ? gr->tof_distance_mm : 0u;
-    uint16_t base_mm = (gr && gr->tof_baseline_mm > 0) ? gr->tof_baseline_mm : 3200u;
-    bool     armed   = gr && gr->tripwire_armed;
-    bool     breach  = gr && gr->tripwire_breached;
-    uint32_t bcnt    = gr ? gr->tripwire_breach_count : 0u;
-    bool     active  = hw_on || sim_on || (dist_mm > 0u);
-
-    if (full_chrome) {
-        if (port) {
-            ui_draw_panel(kPortTripPanel, KII_LED_5_RED);
-            bm_draw_string(kPortTripPanel.x + 16, kPortTripPanel.y + 14,
-                           (mask & 4u) ? "3. 4m HALLWAY LASER TRIPWIRE [LIVE]" : "3. 4m INVISIBLE HALLWAY LASER TRIPWIRE",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-        } else {
-            ui_draw_panel(kLandWorkPanel, KII_LED_5_RED);
-            bm_draw_string(kLandWorkPanel.x + 22, kLandWorkPanel.y + 18,
-                           "4-METER INVISIBLE HALLWAY LASER TRIPWIRE (TIME-OF-FLIGHT SENSOR)",
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-            ui_draw_inset(kLandTripNote, 10);
-            bm_draw_string(kLandTripNote.x + kLandTripNote.w / 2, kLandTripNote.y + 24,
-                           "Breaking the beam sounds alarm &",
-                           g_pal.text_primary, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_CENTER);
-            bm_draw_string(kLandTripNote.x + kLandTripNote.w / 2, kLandTripNote.y + 52,
-                           "auto-snaps a TRAP CAM evidence photo!",
-                           g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_CENTER);
-        }
-        s_drawn_trip_arm  = -1;
-        s_drawn_trip_brch = -1;
-        s_drawn_dist_q    = -99999;
-    }
-
-    if (full_chrome || (armed ? 1 : 0) != s_drawn_trip_arm || (breach ? 1 : 0) != s_drawn_trip_brch) {
-        s_drawn_trip_arm  = armed ? 1 : 0;
-        s_drawn_trip_brch = breach ? 1 : 0;
-        ui_draw_button(arm_btn,
-                       port ? (armed ? "DISARM" : "ARM TRIPWIRE") :
-                              (armed ? "DISARM TRIPWIRE" : "ARM DOORWAY TRIPWIRE"),
-                       armed ? KII_LED_5_RED : g_pal.primary,
-                       armed ? UI_WHITE : g_pal.text_dark, breach, BM_FONT_24, 14);
-        ui_mark_rect_dirty(arm_btn);
-        s_drawn_dist_q = -99999;
-    }
-
-    int dist_q = active ? (int)(dist_mm / 12u) : -1;
-    int base_q = (int)(base_mm / 12u);
-
-    if (!full_chrome && dist_q == s_drawn_dist_q && base_q == s_drawn_base_q && bcnt == s_drawn_bcnt) {
-        return;
-    }
-    if (!full_chrome && (now - s_last_tof_ms < 85u) && bcnt == s_drawn_bcnt && (dist_q >= 0) == (s_drawn_dist_q >= 0)) {
-        return;
-    }
-    s_last_tof_ms  = now;
-    s_drawn_dist_q = dist_q;
-    s_drawn_base_q = base_q;
-    s_drawn_bcnt   = bcnt;
-
-    /* Full-Width 0..4000mm Tactical Laser Beam Visualizer */
-    ui_draw_inset(beam_box, 12);
-    int16_t emitter_x = beam_box.x + (port ? 68 : 76);
-    int16_t beam_y    = beam_box.y + beam_box.h / 2;
-    int16_t max_span  = beam_box.w - (port ? 104 : 130);
-
-    bm_fill_round_rect(beam_box.x + 14, beam_y - 22, 52, 44, 8, active ? g_pal.primary : g_pal.bg_track);
-    bm_draw_string(beam_box.x + 40, beam_y, "TOF",
-                   active ? g_pal.text_dark : g_pal.text_muted,
-                   active ? g_pal.primary : g_pal.bg_track, BM_FONT_14, BM_ALIGN_MID_CENTER);
-
-    for (int m = 1; m <= 4; ++m) {
-        int16_t mx = emitter_x + (int16_t)((max_span * m) / 4);
-        bm_vline(mx, beam_box.y + 14, beam_box.h - 36, g_pal.line);
-        char ml[8];
-        snprintf(ml, sizeof(ml), "%dm", m);
-        bm_draw_string(mx, beam_box.y + beam_box.h - 12, ml,
-                       g_pal.text_muted, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_CENTER);
-    }
-
-    int16_t base_x = emitter_x + (int16_t)(ui_clampf((float)base_mm / 4000.0f, 0.05f, 1.0f) * (float)max_span);
-    bm_fill_rect(base_x - 3, beam_y - (port ? 34 : 50), 6, port ? 68 : 100, g_pal.amber);
-    bm_draw_string(base_x, beam_box.y + 10, "WALL", g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_CENTER);
-
-    if (active) {
-        int16_t hit_x = emitter_x + (int16_t)(ui_clampf((float)dist_mm / 4000.0f, 0.02f, 1.0f) * (float)max_span);
-        uint16_t lcol = breach ? KII_LED_5_RED : g_pal.primary;
-        bm_fill_rect(emitter_x, beam_y - 4, hit_x - emitter_x, 8, lcol);
-        bm_hline(emitter_x, beam_y, hit_x - emitter_x, UI_WHITE);
-        bm_fill_circle(hit_x, beam_y, 12, lcol);
-        bm_fill_circle(hit_x, beam_y, 5, UI_WHITE);
-    } else {
-        bm_draw_string(beam_box.x + beam_box.w / 2, beam_y,
-                       "TOF LASER UNPLUGGED - TAP BENCH SIM TO PREVIEW",
-                       g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_CENTER);
-    }
-    ui_mark_rect_dirty(beam_box);
-
-    /* Distance & Breach Readout */
-    ui_draw_inset(stat_box, 12);
-    float feet = (float)dist_mm * 0.00328084f;
-    char dbuf[56];
-    if (!port) {
-        if (active) snprintf(dbuf, sizeof(dbuf), "%u mm (%.1f ft)", (unsigned)dist_mm, feet);
-        else        snprintf(dbuf, sizeof(dbuf), "NO TOF PROBE");
-        bm_draw_string(stat_box.x + 22, stat_box.y + 24, dbuf,
-                       breach ? KII_LED_5_RED : (active ? g_pal.primary : g_pal.text_muted),
-                       g_pal.bg_inset, BM_FONT_40, BM_ALIGN_TOP_LEFT);
-
-        snprintf(dbuf, sizeof(dbuf), "Wall Baseline: %u mm  |  Breaches Caught: %u",
-                 (unsigned)base_mm, (unsigned)bcnt);
-        bm_draw_string(stat_box.x + 22, stat_box.y + 104, dbuf,
-                       g_pal.amber, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-
-        bm_draw_string(stat_box.x + 22, stat_box.y + 156,
-                       breach ? "BEAM BROKEN! ALARM + TRAP PHOTO TRIGGERED!" :
-                       (!active ? "Plug VL53L0X/L1X into Port A or tap BENCH SIM!" :
-                        (armed ? "TRIPWIRE ARMED - WATCHING DOORWAY BEAM..." : "Aim across doorway and tap ARM DOORWAY TRIPWIRE!")),
-                       breach ? KII_LED_5_RED : (!active ? g_pal.amber : g_pal.text_muted),
-                       g_pal.bg_inset, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-    } else {
-        if (active) snprintf(dbuf, sizeof(dbuf), "%u mm (%.1f ft)", (unsigned)dist_mm, feet);
-        else        snprintf(dbuf, sizeof(dbuf), "NO TOF PROBE");
-        bm_draw_string(stat_box.x + 14, stat_box.y + 12, dbuf,
-                       breach ? KII_LED_5_RED : (active ? g_pal.primary : g_pal.text_muted),
-                       g_pal.bg_inset, BM_FONT_24, BM_ALIGN_TOP_LEFT);
-
-        snprintf(dbuf, sizeof(dbuf), "Wall: %u mm  |  Breaches: %u", (unsigned)base_mm, (unsigned)bcnt);
-        bm_draw_string(stat_box.x + 14, stat_box.y + 52, dbuf,
-                       g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-        bm_draw_string(stat_box.x + 14, stat_box.y + 84,
-                       breach ? "BEAM BROKEN! PHOTO SAVED!" :
-                       (!active ? "Unplugged - tap BENCH SIM!" :
-                        (armed ? "ARMED - WATCHING DOORWAY!" : "Aim across doorway & tap ARM!")),
-                       breach ? KII_LED_5_RED : (!active ? g_pal.amber : g_pal.text_muted),
-                       g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-        bm_draw_string(stat_box.x + 14, stat_box.y + 114,
-                       "Auto-snaps TRAP CAM evidence!",
-                       g_pal.secondary, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-    }
-    ui_mark_rect_dirty(stat_box);
+    state = {};
 }
 
 void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw) {
     (void)dt_sec;
-    const bool                      port   = ui_is_portrait();
-    const tab5_grove_ghost_state_t* gr     = tab5_grove_ghost_get_state();
-    bool                            sim_on = gr ? gr->sim_enabled       : false;
-    bool                            hw_on  = gr ? gr->live_hw_connected : false;
-    uint8_t                         mask   = gr ? gr->detected_i2c_mask : 0u;
-
-    const UiRect& status_badge = port ? kPortStatusBadge : kLandStatusBadge;
-    const UiRect& sim_btn      = port ? kPortSimBtn      : kLandSimBtn;
-    const UiRect& spike_btn    = port ? kPortSpikeBtn    : kLandSpikeBtn;
-
-    /* 1. Header Bench-Sim Toggle & Test Spike Touches */
-    if (ui_rect_tapped(sim_btn, touch, 6) || (!hw_on && ui_rect_tapped(status_badge, touch, 4))) {
-        tab5_grove_module_t focus = port ? (gr ? gr->active_module : s_active_mod) : s_active_mod;
-        sim_on = !sim_on;
-        tab5_grove_ghost_set_sim(sim_on, focus);
-        s_force_refresh = true;
-        tab5_audio_play_sfx(TAB5_SFX_CLICK);
-    }
-    if (ui_rect_tapped(spike_btn, touch, 6)) {
+    const bool portrait = ui_is_portrait();
+    const auto* g = tab5_grove_ghost_get_state();
+    if (!g) return;
+    bool changed = false;
+    const auto tapped = [&](const UiRect& area) { return ui_rect_tapped(area, touch, 4); };
+    if (tapped(portrait ? kPortSimBtn : kLandSimBtn)) {
+        if (g->tripwire_armed) tab5_grove_ghost_arm_tripwire(false);
+        tab5_grove_ghost_set_sim(!g->sim_enabled, state.selected);
+        changed = true;
+    } else if (g->sim_enabled && tapped(portrait ? kPortSpikeBtn : kLandSpikeBtn)) {
         tab5_grove_ghost_trigger_sim_spike();
-        s_force_refresh = true;
         tab5_ghost_play_geiger_click(5);
+    } else if (!portrait) {
+        for (int i = 0; i < 3; ++i) {
+            if (!tapped(kLandModTabs[i])) continue;
+            state.selected = (tab5_grove_module_t)i;
+            tab5_grove_ghost_set_sim(g->sim_enabled, state.selected);
+            changed = true;
+            break;
+        }
     }
-
-    /* 2. Module Tab & Per-Module Touches */
-    if (!port) {
-        for (int m = 0; m < 3; ++m) {
-            if (ui_rect_tapped(kLandModTabs[m], touch, 4)) {
-                s_active_mod = (tab5_grove_module_t)m;
-                tab5_grove_ghost_set_sim(sim_on, s_active_mod);
-                s_force_refresh = true;
-                tab5_audio_play_sfx(TAB5_SFX_CLICK);
-            }
+    const uint8_t active = g->sim_enabled ? 7u : g->detected_i2c_mask;
+    if (!(active & 2u) && g->overlay_on_camera) {
+        tab5_grove_ghost_set_cam_overlay(false);
+        if (tab5_camera_get_filter() == TAB5_CAM_FILTER_THERMAL) tab5_camera_set_filter(TAB5_CAM_FILTER_NORMAL);
+    }
+    if (!(active & 4u) && g->tripwire_armed) tab5_grove_ghost_arm_tripwire(false);
+    if ((portrait || state.selected == TAB5_GROVE_MODULE_EMF) && (active & 1u) &&
+        tapped(portrait ? kPortEmfTareBtn : kLandEmfTareBtn)) {
+        tab5_grove_ghost_tare_emf();
+        tab5_audio_play_tone(784, 65);
+    }
+    if ((portrait || state.selected == TAB5_GROVE_MODULE_THERMAL) && (active & 2u)) {
+        if (tapped(portrait ? kPortOverlayBtn : kLandOverlayBtn)) {
+            bool show = !g->overlay_on_camera;
+            tab5_grove_ghost_set_cam_overlay(show);
+            tab5_camera_set_filter(show ? TAB5_CAM_FILTER_THERMAL : TAB5_CAM_FILTER_NORMAL);
+            changed = true;
         }
-        if (s_active_mod == TAB5_GROVE_MODULE_EMF) {
-            if (ui_rect_tapped(kLandEmfTareBtn, touch, 6)) {
-                tab5_grove_ghost_tare_emf();
-                s_force_refresh = true;
-                tab5_audio_play_tone(784, 65);
-            }
-        } else if (s_active_mod == TAB5_GROVE_MODULE_THERMAL) {
-            if (ui_rect_tapped(kLandOverlayBtn, touch, 6)) {
-                bool cur_ov = gr && gr->overlay_on_camera;
-                tab5_grove_ghost_set_cam_overlay(!cur_ov);
-                s_force_refresh = true;
-                tab5_audio_play_tone(!cur_ov ? 880 : 440, 55);
-            }
-            if (ui_rect_tapped(kLandGoCamBtn, touch, 6)) {
-                tab5_grove_ghost_set_cam_overlay(true);
-                tab5_camera_set_filter((tab5_cam_filter_t)3);
-                ui_navigate(TAB5_SCREEN_CAMERA, true);
-                return;
-            }
-        } else {
-            if (ui_rect_tapped(kLandTripArmBtn, touch, 6)) {
-                bool cur_arm = gr && gr->tripwire_armed;
-                tab5_grove_ghost_arm_tripwire(!cur_arm);
-                s_force_refresh = true;
-                tab5_audio_play_tone(!cur_arm ? 880 : 392, 70);
-            }
-        }
-    } else {
-        /* Portrait: ALL 3 Stacked Panels Are Live & Interactive Simultaneously! */
-        if (ui_rect_tapped(kPortEmfTareBtn, touch, 6)) {
-            s_active_mod = TAB5_GROVE_MODULE_EMF;
-            tab5_grove_ghost_tare_emf();
-            s_force_refresh = true;
-            tab5_audio_play_tone(784, 65);
-        }
-        if (ui_rect_tapped(kPortOverlayBtn, touch, 6)) {
-            s_active_mod = TAB5_GROVE_MODULE_THERMAL;
-            bool cur_ov = gr && gr->overlay_on_camera;
-            tab5_grove_ghost_set_cam_overlay(!cur_ov);
-            s_force_refresh = true;
-            tab5_audio_play_tone(!cur_ov ? 880 : 440, 55);
-        }
-        if (ui_rect_tapped(kPortGoCamBtn, touch, 6)) {
+        if (tapped(portrait ? kPortGoCamBtn : kLandGoCamBtn)) {
             tab5_grove_ghost_set_cam_overlay(true);
-            tab5_camera_set_filter((tab5_cam_filter_t)3);
+            tab5_camera_set_filter(TAB5_CAM_FILTER_THERMAL);
             ui_navigate(TAB5_SCREEN_CAMERA, true);
             return;
         }
-        if (ui_rect_tapped(kPortTripArmBtn, touch, 6)) {
-            s_active_mod = TAB5_GROVE_MODULE_TRIPWIRE;
-            bool cur_arm = gr && gr->tripwire_armed;
-            tab5_grove_ghost_arm_tripwire(!cur_arm);
-            s_force_refresh = true;
-            tab5_audio_play_tone(!cur_arm ? 880 : 392, 70);
-        }
     }
-
-    gr     = tab5_grove_ghost_get_state();
-    sim_on = gr ? gr->sim_enabled       : sim_on;
-    hw_on  = gr ? gr->live_hw_connected : hw_on;
-    mask   = gr ? gr->detected_i2c_mask : mask;
-
-    uint32_t breaches = gr ? gr->tripwire_breach_count : 0u;
-    if (breaches > s_prev_breaches) {
-        s_prev_breaches = breaches;
-        tab5_ghost_play_tripwire_alarm();
-        tab5_camera_trigger_evidence_snap("TRIPWIRE");
-        s_force_refresh = true;
+    if ((portrait || state.selected == TAB5_GROVE_MODULE_TRIPWIRE) &&
+        tapped(portrait ? kPortTripArmBtn : kLandTripArmBtn) &&
+        (g->tripwire_armed || ((active & 4u) && g->tof_distance_mm >= 400))) {
+        // The sensor task already sounds the alarm and requests the photo.
+        tab5_grove_ghost_arm_tripwire(!g->tripwire_armed);
+        tab5_audio_play_tone(g->tripwire_armed ? 880 : 392, 70);
     }
-
-    uint32_t now = tab5_hal_millis();
-    const char* sim_lbl = sim_on ? "BENCH SIM: ON" : "BENCH SIM: OFF";
-
-    if (full_redraw) {
-        reset_sensor_caches();
-        ui_draw_lab_header(port ? "PORT A GEAR" : "PORT A SNAP-IN UPGRADES",
-                           port ? "Grove GPIO 53/54 I2C" :
-                                  "Real I2C auto-detect on GPIO 53/54 (Bench Sim OFF by default)",
-                           g_pal.primary);
-        draw_port_status_badge(status_badge, hw_on, sim_on);
-        ui_draw_pill(sim_btn, sim_lbl, g_pal.amber, sim_on, BM_FONT_18, 12);
-        ui_draw_button(spike_btn, "TEST SPIKE!", KII_LED_5_RED, UI_WHITE, false, BM_FONT_18, 12);
-
-        if (!port) {
-            draw_module_tabs_land(mask);
-            if (s_active_mod == TAB5_GROVE_MODULE_EMF)          update_emf_panel(gr, false, true, now, mask);
-            else if (s_active_mod == TAB5_GROVE_MODULE_THERMAL) update_thermal_panel(gr, false, true, now, mask);
-            else                                                update_tripwire_panel(gr, false, true, now, mask);
-        } else {
-            update_emf_panel(gr, true, true, now, mask);
-            update_thermal_panel(gr, true, true, now, mask);
-            update_tripwire_panel(gr, true, true, now, mask);
-        }
-
-        s_drawn_mod     = (int)s_active_mod;
-        s_drawn_sim     = sim_on ? 1 : 0;
-        s_drawn_hw      = hw_on  ? 1 : 0;
-        s_drawn_mask    = mask;
-        s_force_refresh = false;
-        return;
+    if (changed) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+    const bool full = full_redraw || changed || state.mask != g->detected_i2c_mask ||
+                      state.sim != g->sim_enabled || state.overlay != g->overlay_on_camera;
+    const uint32_t now = tab5_hal_millis();
+    if (full_redraw) ui_draw_lab_header("Grove Port A", "External sensors", g_pal.primary);
+    if (full) {
+        state.mask = g->detected_i2c_mask;
+        state.sim = g->sim_enabled;
+        state.overlay = g->overlay_on_camera;
+        controls(portrait);
     }
-
-    if ((sim_on ? 1 : 0) != s_drawn_sim || (hw_on ? 1 : 0) != s_drawn_hw) {
-        s_drawn_sim     = sim_on ? 1 : 0;
-        s_drawn_hw      = hw_on  ? 1 : 0;
-        s_force_refresh = true;
-        draw_port_status_badge(status_badge, hw_on, sim_on);
-        ui_draw_pill(sim_btn, sim_lbl, g_pal.amber, sim_on, BM_FONT_18, 12);
-        ui_mark_rect_dirty(sim_btn);
+    if (full || now - state.sampleTime >= 100 || state.armed != g->tripwire_armed) {
+        state.sampleTime = now;
+        if (portrait || state.selected == TAB5_GROVE_MODULE_EMF) magnetic(*g, portrait, full);
+        if (portrait || state.selected == TAB5_GROVE_MODULE_TRIPWIRE) tripwire(*g, portrait, full);
     }
-
-    if (!port) {
-        if ((int)s_active_mod != s_drawn_mod || mask != s_drawn_mask) {
-            bool mod_switched = ((int)s_active_mod != s_drawn_mod);
-            s_drawn_mod       = (int)s_active_mod;
-            s_drawn_mask      = mask;
-            draw_module_tabs_land(mask);
-            if (mod_switched) {
-                reset_sensor_caches();
-                if (s_active_mod == TAB5_GROVE_MODULE_EMF)          update_emf_panel(gr, false, true, now, mask);
-                else if (s_active_mod == TAB5_GROVE_MODULE_THERMAL) update_thermal_panel(gr, false, true, now, mask);
-                else                                                update_tripwire_panel(gr, false, true, now, mask);
-                ui_mark_rect_dirty(kLandWorkPanel);
-                s_force_refresh = false;
-                return;
-            }
-        }
-
-        if (s_force_refresh) {
-            reset_sensor_caches();
-            s_force_refresh = false;
-        }
-        if (s_active_mod == TAB5_GROVE_MODULE_EMF)          update_emf_panel(gr, false, false, now, mask);
-        else if (s_active_mod == TAB5_GROVE_MODULE_THERMAL) update_thermal_panel(gr, false, false, now, mask);
-        else                                                update_tripwire_panel(gr, false, false, now, mask);
-    } else {
-        /* Portrait: Keep all 3 stacked modules updating smoothly with quantized dirty-rect gating! */
-        bool mask_changed = (mask != s_drawn_mask);
-        s_drawn_mask      = mask;
-        if (s_force_refresh) {
-            reset_sensor_caches();
-            s_force_refresh = false;
-        }
-        update_emf_panel(gr, true, mask_changed, now, mask);
-        update_thermal_panel(gr, true, mask_changed, now, mask);
-        update_tripwire_panel(gr, true, mask_changed, now, mask);
-        if (mask_changed) {
-            ui_mark_rect_dirty(kPortEmfPanel);
-            ui_mark_rect_dirty(kPortThermPanel);
-            ui_mark_rect_dirty(kPortTripPanel);
-        }
+    if ((portrait || state.selected == TAB5_GROVE_MODULE_THERMAL) && (full || now - state.thermalTime >= 166)) {
+        state.thermalTime = now;
+        thermal(*g, portrait, full);
     }
 }

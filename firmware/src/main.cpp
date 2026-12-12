@@ -11,8 +11,9 @@
 #include "tab5_hal.h"
 #include "hal/hal_internal.h"
 #include "ui/ui_common.h"
+#include "tab5_capture.h"
+#include "ui/ui_boot.h"
 
-extern uint32_t g_prof_hal_us;
 extern uint32_t g_prof_pres_us;
 extern uint32_t g_prof_pres_c0_us;
 extern "C" void tab5_display_log_fb_health(uint32_t frame_num);
@@ -23,7 +24,8 @@ static uint64_t s_win_hal_us        = 0;
 static uint64_t s_win_ui_us         = 0;
 static uint64_t s_win_pres_us       = 0;
 
-/* Non-blocking single-byte serial test commands for automated 6-screen & 4-orientation Ghost-Hunter QA:
+/* Serial commands for the seven screens and four orientations.
+ *   '6'      : Home
  *   '0'..'5' : navigate to PKE HUB, EVP LAB, MUSIC BOX, TRAP CAM, RF & DRAIN, PORT A
  *   'R'      : cycle display orientation 0 (Portrait 720x1280) -> 1 (Landscape 1280x720) -> 2 (Inv Portrait) -> 3 (Inv Landscape)
  *   'L'      : toggle 1-tap orientation lock (AUTO <-> LOCKED)
@@ -37,7 +39,8 @@ static uint64_t s_win_pres_us       = 0;
 static void poll_serial_diag_commands(void) {
     while (Serial.available() > 0) {
         int ch = Serial.read();
-        if (ch >= '0' && ch <= '5') {
+        if (capture::active()) continue;
+        if (ch >= '0' && ch <= '6') {
             Tab5ScreenId target = (Tab5ScreenId)(ch - '0');
             ui_navigate(target, true);
             Serial.printf("[TAB5-DIAG] Navigated to screen=%d\n", (int)ui_get_active_screen());
@@ -111,26 +114,21 @@ void setup() {
 
     Serial.println();
     Serial.println("============================================================");
-    Serial.println("  Donnie's PKE Meter & EVP Evidence Tablet (Bare-Metal 60Hz)");
-    Serial.println("  K-II EMF | 60FPS EVP Waterfall | MusicBox | 63x Trap Cam  ");
+    Serial.println("  Ghost Trap  /  Trace View  /  M5Stack Tab5");
     Serial.println("============================================================");
 
     tab5_hal_init();
     Serial.setTxTimeoutMs(0);
 
-    tab5_ui_init();
-
-    /* Render & present UI Frame #1 immediately, then play cheerful boot power-up chime */
+    capture::init();
+    ui_boot_run(ui_prepare_home);
     tab5_hal_update();
+    capture::update();
     tab5_ui_update();
-    tab5_audio_play_sfx(TAB5_SFX_POWERUP);
 
-    /* Render & present UI Frame #2 and verify live MIPI-DSI framebuffer pixel scanout */
-    tab5_hal_update();
-    tab5_ui_update();
     tab5_display_log_fb_health(2);
 
-    Serial.printf("[TAB5-BOOT] Explorer Lab UI ready! rst=%d | Free PSRAM: %u KB | Free SRAM: %u KB\n",
+    Serial.printf("[TAB5-BOOT] Home ready. rst=%d | Free PSRAM: %u KB | Free SRAM: %u KB\n",
                   (int)esp_reset_reason(),
                   (unsigned)tab5_hal_free_psram_kb(),
                   (unsigned)tab5_hal_free_sram_kb());
@@ -142,14 +140,16 @@ void loop() {
 
     poll_serial_diag_commands();
     tab5_hal_update();
+    capture::update();
 
     const int64_t t_ui0 = esp_timer_get_time();
+    g_prof_pres_us = 0;
     tab5_ui_update();
     const uint32_t tot_ui_us  = (uint32_t)(esp_timer_get_time() - t_ui0);
     const uint32_t draw_ui_us = (tot_ui_us > g_prof_pres_us) ? (tot_ui_us - g_prof_pres_us) : 0u;
 
     s_win_frames++;
-    s_win_hal_us  += g_prof_hal_us;
+    s_win_hal_us  += t_ui0 - frame_start_us;
     s_win_ui_us   += draw_ui_us;
     s_win_pres_us += g_prof_pres_us;
 
@@ -214,6 +214,11 @@ void loop() {
                       (unsigned)tab5_hal_free_psram_kb(),
                       (unsigned)tab5_hal_free_sram_kb());
         (void)imu;
+        const auto log = capture::status();
+        Serial.printf("[TRACE] phase=%u run=%u saved=%u findings=%u sources=%x sd=%u sessions=%d error=%s\n",
+                      (unsigned)log.phase, (unsigned)log.elapsed, (unsigned)log.saved,
+                      (unsigned)log.findings, (unsigned)log.available,
+                      (unsigned)tab5_storage_get_state()->sd_mounted, capture::sessionCount(), log.error);
     }
 
     /* Smooth 60 Hz (16,667 us) frame pacing with guaranteed >= 1 tick yield for WDT & Panel_DSI */

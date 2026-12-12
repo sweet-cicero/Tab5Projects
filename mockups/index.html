@@ -55,15 +55,17 @@
         <button data-review="prev" class="pager prev" aria-label="Previous concept" title="Previous concept (Left arrow)"><span data-icon="left"></span></button>
         <div id="stage">
           <div id="tablet" class="tablet" role="region" aria-label="Tab5 simulation"></div>
-          <div id="transmission" hidden></div>
+          <div id="boot" hidden>
+            <canvas role="img" aria-label="Ghost Trap"></canvas>
+            <p>Property of Donald Lloyd Massie III</p>
+          </div>
         </div>
         <button data-review="next" class="pager next" aria-label="Next concept" title="Next concept (Right arrow)"><span data-icon="right"></span></button>
       </div>
       <div class="transport">
         <div class="dimensions"><span data-icon="tablet"></span><span>Tab5</span><span id="dimensions"></span><span class="demo">Simulation</span></div>
         <div class="display-actions">
-          <button data-review="call" title="Play a radio call about the selected tool (G)"><span data-icon="radio"></span><span>Radio call</span></button>
-          <button data-review="loss" title="Preview the signal loss animation (L)"><span data-icon="play"></span><span>Signal loss</span></button>
+          <button data-review="boot" title="Replay the boot screen with sound (B)"><span data-icon="play"></span><span>Replay boot with sound</span></button>
           <button data-review="rotate" title="Rotate the display (R)" aria-label="Rotate the display"><span data-icon="rotate"></span><span>Rotate</span></button>
           <button data-review="expand" title="Expand the display (F)" aria-label="Expand the display"><span data-icon="expand"></span></button>
         </div>
@@ -98,9 +100,9 @@
         <p>The browser stores simulated sessions locally. Select Export to keep a copy. Tool files clear on reload.</p>
         <p>In Trap Cam, select Use camera for a local test. Select Capture to save motion grids and brightness levels.</p>
         <p>Open Review. Select Open log to load an exported ZIP file or session.json.</p>
-        <p>Select Radio call for a short guide to the selected tool. Turn on sound to hear the radio and signal loss cues.</p>
+        <p>Select Replay boot with sound to hear the boot sound. Home opens after three seconds.</p>
         <div class="key-list">
-          <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>C</kbd>Compare <kbd>G</kbd>Radio call <kbd>L</kbd>Signal loss <kbd>N</kbd>Notes <kbd>F</kbd>Expand <kbd>Esc</kbd>Return
+          <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>C</kbd>Compare <kbd>B</kbd>Replay boot with sound <kbd>N</kbd>Notes <kbd>F</kbd>Expand <kbd>Esc</kbd>Return
         </div>
         <p>The graphs, animation, and sounds are original. See the
           <a href="https://metalgear.konami.net/manual/mc1/mgs1/pc/en/page05.html" target="_blank" rel="noopener noreferrer">Codec manual</a>,
@@ -125,11 +127,6 @@
         <p>Select Mark as favorite to choose one design. Select Favorite to clear the choice.</p>
         <p>Enter notes for the current design. Select Download all notes to save your notes for all four designs.</p>
         <p>Open Help and references for the shortcuts and sources.</p>
-      </section>
-      <section data-view="loss">
-        <h3>Signal loss test</h3>
-        <p>The animation shows a connection test. Your saved findings stay in place.</p>
-        <p>Select Reconnect to return to the tablet. Select Replay to repeat the test. Select the X to exit early.</p>
       </section>
     </div>
   </dialog>

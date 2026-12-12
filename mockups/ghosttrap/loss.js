@@ -1,20 +1,26 @@
 'use strict';
 
 (() => {
-  // These points form the outline of each letter. Each line travels along its own axis.
+  // Scale the 5.6-second animation and its sound by the same factor.
+  const duration = 3000;
+  const timeScale = duration / 5600;
+
+  // Each line travels along its own axis to form a letter.
   const letters = {
-    S: [[80,0],[14,0],[0,14],[0,45],[12,56],[59,56],[59,73],[0,73],[0,92],[66,92],[80,78],[80,49],[68,37],[21,37],[21,19],[80,19]],
-    I: [[0,0],[23,0],[23,92],[0,92]],
     G: [[81,0],[16,0],[0,16],[0,76],[16,92],[81,92],[81,38],[39,38],[39,56],[60,56],[60,73],[21,73],[21,19],[81,19]],
-    N: [[0,92],[0,0],[22,0],[61,56],[61,0],[82,0],[82,92],[60,92],[21,36],[21,92]],
-    A: [[0,92],[0,16],[16,0],[66,0],[82,16],[82,92],[61,92],[61,62],[21,62],[21,92]],
-    L: [[0,0],[22,0],[22,73],[73,73],[73,92],[0,92]],
+    H: [[0,0],[21,0],[21,36],[61,36],[61,0],[82,0],[82,92],[61,92],[61,55],[21,55],[21,92],[0,92]],
     O: [[0,16],[16,0],[66,0],[82,16],[82,76],[66,92],[16,92],[0,76]],
+    S: [[80,0],[14,0],[0,14],[0,45],[12,56],[59,56],[59,73],[0,73],[0,92],[66,92],[80,78],[80,49],[68,37],[21,37],[21,19],[80,19]],
     T: [[0,0],[84,0],[84,19],[53,19],[53,92],[31,92],[31,19],[0,19]],
+    R: [[0,0],[66,0],[82,16],[82,45],[68,59],[61,59],[84,92],[59,92],[37,60],[21,60],[21,92],[0,92]],
+    A: [[0,92],[0,16],[16,0],[66,0],[82,16],[82,92],[61,92],[61,62],[21,62],[21,92]],
+    P: [[0,0],[66,0],[82,16],[82,46],[66,62],[21,62],[21,92],[0,92]],
   };
   const holes = {
     O: [[22,19],[60,19],[60,73],[22,73]],
+    R: [[21,19],[61,19],[61,41],[21,41]],
     A: [[21,19],[61,19],[61,44],[21,44]],
+    P: [[21,19],[61,19],[61,43],[21,43]],
   };
 
   function compose(text, y) {
@@ -31,11 +37,11 @@
       }
       x += Math.max(...letters[letter].map(([u]) => u)) + 12;
     }
-    return { strokes, width: x + 3 };
+    return { strokes, width: x + 3, y };
   }
 
-  let frame, isActive;
-  const box = document.getElementById('transmission');
+  const landscape = [compose('GHOST TRAP', -94)];
+  const portrait = [compose('GHOST', -146), compose('TRAP', -27)];
 
   function drawLine(ctx, label, elapsed, color) {
     const { strokes, width } = label;
@@ -43,7 +49,6 @@
     ctx.save();
     ctx.translate(-width / 2, 0);
     ctx.lineJoin = 'bevel';
-    ctx.lineWidth = 1.9;
     ctx.lineCap = 'square';
     for (const [i, line] of strokes.entries()) {
       const { x1, y1, x2, y2 } = line;
@@ -90,73 +95,43 @@
     ctx.restore();
   }
 
-  function stopLoss() {
-    isActive = false;
-    cancelAnimationFrame(frame);
-    GhostSound.stop();
-    box.hidden = true;
-    box.replaceChildren();
-    document.getElementById('tablet').inert = false;
-  }
-
-  function startLoss(state, reduced) {
-    stopLoss();
-    isActive = true;
-    document.getElementById('tablet').inert = true;
-    box.hidden = false;
+  function draw(canvas, state, elapsed, reduced) {
+    if (elapsed >= duration) return false;
     const tall = state.portrait;
-    const labels = tall ? [compose('SIGNAL', -146), compose('LOST', -27)] : [compose('SIGNAL LOST', -94)];
-    labels.forEach(label => { label.y = Math.min(...label.strokes.map(line => line.y1)); });
-    box.innerHTML = `
-      <canvas width="${tall ? 720 : 1280}" height="${tall ? 1280 : 720}" role="img" aria-label="Signal lost"></canvas>
-      <button class="guide-key" data-review="guide" aria-label="Help for signal loss">${Ghost.icon('help')}Help</button>
-      <button class="exit-loss" data-review="restore" aria-label="Exit signal loss">${Ghost.icon('close')}</button>
-      <div class="loss-choices" hidden>
-        <button data-review="restore">${Ghost.icon('radio')} Reconnect</button>
-        <button data-review="replay">${Ghost.icon(state.sound ? 'reset' : 'sound')} ${state.sound ? 'Replay' : 'Replay with sound'}</button>
-      </div>`;
-    box.style.setProperty('--loss-color', Ghost.concepts[state.design].color);
-    box.querySelector('.exit-loss').focus({ preventScroll: true });
-    const choices = box.querySelector('.loss-choices');
-    const canvas = box.querySelector('canvas');
-    const ctx = canvas.getContext('2d');
-    const start = performance.now();
-    GhostSound.cue('loss', state.design);
-
-    function tick(now) {
-      if (!isActive) return;
-      const t = reduced ? 4.5 : (now - start) / 1000;
-      const { width: w, height: h } = canvas;
-      ctx.clearRect(0, 0, w, h);
-      if (t < .42) {
-        ctx.fillStyle = '#b8ffed';
-        ctx.globalAlpha = .24 * (1 - t / .42);
-        for (let i = 0; i < 70; i++) {
-          ctx.fillRect(Math.random() * w, h / 2 + (Math.random() - .5) * h * (1 - t / .42), Math.random() * 265, 1 + Math.random() * 3);
-        }
-        ctx.fillRect(0, h / 2, w, 3);
-        ctx.globalAlpha = 1;
-      } else {
-        const progress = (t - .42) / 3.2;
-        ctx.save();
-        ctx.translate(w / 2, h / 2);
-        const scale = (w * (tall ? .74 : .66)) / labels[0].width;
-        ctx.scale(scale, scale);
-        for (const [i, label] of labels.entries()) {
-          const phase = tall ? (i ? (progress - .58) / .42 : progress / .58) : progress;
-          drawLine(ctx, label, phase * 1.12 - .06, Ghost.concepts[state.design].color);
-        }
-        ctx.restore();
-      }
-      if (t >= 3.68) {
-        choices.hidden = false;
-        if (document.activeElement === box.querySelector('.exit-loss')) choices.firstElementChild.focus({ preventScroll: true });
-      } else {
-        frame = requestAnimationFrame(tick);
-      }
+    const w = tall ? 720 : 1280;
+    const h = tall ? 1280 : 720;
+    if (canvas.width !== w) {
+      canvas.width = w;
+      canvas.height = h;
     }
-    frame = requestAnimationFrame(tick);
+    const ctx = canvas.getContext('2d');
+    const t = reduced ? 5.6 : Math.max(0, elapsed) / (1000 * timeScale);
+    ctx.clearRect(0, 0, w, h);
+    if (t < .42) {
+      ctx.fillStyle = '#b8ffed';
+      ctx.globalAlpha = .24 * (1 - t / .42);
+      for (let i = 0; i < 70; i++) {
+        ctx.fillRect(Math.random() * w, h / 2 + (Math.random() - .5) * h * (1 - t / .42), Math.random() * 265, 1 + Math.random() * 3);
+      }
+      ctx.fillRect(0, h / 2, w, 3);
+      ctx.globalAlpha = 1;
+    } else {
+      const labels = tall ? portrait : landscape;
+      const progress = (t - .42) / 3.2;
+      ctx.save();
+      ctx.translate(w / 2, h / 2);
+      const scale = (w * (tall ? .74 : .66)) / labels[0].width;
+      ctx.scale(scale, scale);
+      // Keep thin outlines visible when the browser scales down the tablet.
+      ctx.lineWidth = Math.max(1.9, 1.25 * w / (scale * (canvas.clientWidth || w)));
+      for (const [i, label] of labels.entries()) {
+        const phase = tall ? (i ? (progress - .58) / .42 : progress / .58) : progress;
+        drawLine(ctx, label, phase * 1.12 - .06, Ghost.concepts[state.design].color);
+      }
+      ctx.restore();
+    }
+    return true;
   }
 
-  Object.assign(Ghost, { startLoss, stopLoss });
+  Ghost.boot = { draw, timeScale };
 })();

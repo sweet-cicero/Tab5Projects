@@ -63,13 +63,16 @@
 
   function schedule(audio, name, variant) {
     const startTime = audio.currentTime;
+    // Keep the pitch of each tone when the boot screen shortens the sound.
+    const scale = name === 'boot' ? Ghost.boot.timeScale : 1;
+    const time = seconds => startTime + seconds * scale;
     let output = audio.destination;
-    if (name === 'loss' && audio.createStereoPanner) {
+    if (name === 'boot' && audio.createStereoPanner) {
       const sweep = audio.createStereoPanner();
       sweep.pan.setValueAtTime(0, startTime);
-      sweep.pan.linearRampToValueAtTime(-0.42, startTime + 0.42);
-      sweep.pan.linearRampToValueAtTime(0.42, startTime + 3.62);
-      sweep.pan.linearRampToValueAtTime(0, startTime + 3.68);
+      sweep.pan.linearRampToValueAtTime(-0.42, time(0.42));
+      sweep.pan.linearRampToValueAtTime(0.42, time(3.62));
+      sweep.pan.linearRampToValueAtTime(0, time(3.68));
       sweep.connect(output);
       output = sweep;
     }
@@ -83,11 +86,11 @@
 
     function mix(source, at, duration, level, attack = 0.002, decay = 4, input = source) {
       const gain = audio.createGain();
-      const begin = startTime + at;
-      const end = begin + duration;
-      const release = Math.min(duration / 3, Math.max(attack, 0.008));
+      const begin = time(at);
+      const end = time(at + duration);
+      const release = scale * Math.min(duration / 3, Math.max(attack, 0.008));
       gain.gain.setValueAtTime(0, begin);
-      gain.gain.linearRampToValueAtTime(level, begin + attack);
+      gain.gain.linearRampToValueAtTime(level, time(at + attack));
       gain.gain.exponentialRampToValueAtTime(level * Math.exp(-decay), end - release);
       gain.gain.linearRampToValueAtTime(0, end);
       input.connect(gain).connect(output);
@@ -98,8 +101,8 @@
     function tone(at, hz, duration, level, end = hz, attack, decay, timbre = wave) {
       const source = audio.createOscillator();
       source.setPeriodicWave(timbre);
-      source.frequency.setValueAtTime(hz * pitch, startTime + at);
-      source.frequency.linearRampToValueAtTime(end * pitch, startTime + at + duration);
+      source.frequency.setValueAtTime(hz * pitch, time(at));
+      source.frequency.linearRampToValueAtTime(end * pitch, time(at + duration));
       mix(source, at, duration, level, attack, decay);
     }
 
@@ -109,8 +112,8 @@
       source.loop = true;
       const filter = audio.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(hz * pitch, startTime + at);
-      filter.frequency.linearRampToValueAtTime(end * pitch, startTime + at + duration);
+      filter.frequency.setValueAtTime(hz * pitch, time(at));
+      filter.frequency.linearRampToValueAtTime(end * pitch, time(at + duration));
       source.connect(filter);
       mix(source, at, duration, level, attack, decay, filter);
     }
@@ -142,20 +145,21 @@
 
     // The inharmonic sidebands give the initial impact a metallic sound.
     function metal(hz, ratio, length, level) {
-      const startAt = startTime + .42;
+      const startAt = time(.42);
+      const endAt = time(.42 + length);
       const f = hz * pitch;
       const carrier = audio.createOscillator();
       const mod = audio.createOscillator();
       const depth = audio.createGain();
       carrier.frequency.setValueAtTime(f, startAt);
-      carrier.frequency.linearRampToValueAtTime(f * .865, startAt + length);
+      carrier.frequency.linearRampToValueAtTime(f * .865, endAt);
       mod.frequency.setValueAtTime(f * ratio, startAt);
-      mod.frequency.linearRampToValueAtTime(f * ratio * .83, startAt + length);
+      mod.frequency.linearRampToValueAtTime(f * ratio * .83, endAt);
       depth.gain.setValueAtTime(f * 3.3, startAt);
-      depth.gain.exponentialRampToValueAtTime(f * .93, startAt + length);
+      depth.gain.exponentialRampToValueAtTime(f * .93, endAt);
       mod.connect(depth).connect(carrier.frequency);
       start(mod, startAt);
-      mod.stop(startAt + length);
+      mod.stop(endAt);
       mix(carrier, .42, length, level, .004, 2.6);
     }
 
@@ -181,15 +185,6 @@
         noise(0, 1900, .105, .09, 780);
         ring(.014, 1140, .049, .105);
         ring(.172, 857, .048, .12);
-        break;
-      case 'calling':
-        trill(0, .095);
-        trill(.55, .095);
-        break;
-      case 'received':
-        noise(0, 2080, .19, .094, 930);
-        tone(.04, 737, .045, .09, 510);
-        noise(.12, 1430, .91, .036, 1840, .08, 1.8);
         break;
       case 'scan':
         noise(0, 460, 0.43, 0.073, 3300, 0.08, 0.3);
@@ -223,13 +218,7 @@
       case 'mark':
         tone(0, 320, 0.11, 0.13, 320, 0.004, 2.2);
         break;
-      case 'restore':
-        noise(0, 670, 0.145, 0.08, 2100);
-        tone(0.025, 392, 0.18, 0.1);
-        tone(0.12, 588, 0.21, 0.09);
-        tone(0.23, 784, 0.26, 0.075);
-        break;
-      case 'loss':
+      case 'boot':
         noise(0, 3200, 0.41, 0.135, 320);
         tone(0, 185, 0.26, 0.16, 48);
         tone(0, 93, 0.74, 0.16, 55);
@@ -257,7 +246,7 @@
           noise(at, hz * 1.87, .19, .047, hz * .83, .018);
         }
 
-        // The cadence starts when the controls appear. The last call fades into static.
+        // The chords start when the light reaches the last letter.
         chord(3.68, 123.47, .43, .16);
         chord(3.88, 164.81, .32, .111);
         chord(4.02, 146.83, 1.15, .164);

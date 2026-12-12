@@ -21,6 +21,7 @@
 #include <esp_heap_caps.h>
 #include <esp_cache.h>
 #include <esp_timer.h>
+#include <driver/ppa.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/semphr.h>
@@ -75,6 +76,8 @@ static constexpr int kTileSize    = 32;
 static constexpr int kMaxTiles    = 40; /* 1280 / 32 == 40 */
 
 static DRAM_ATTR uint64_t s_dirty_col_rows[kMaxTiles];
+static ppa_client_handle_t s_rotation;
+static bool s_full_frame;
 static DRAM_ATTR uint16_t s_col_out[kTileSize][kDsiW]; /* 32 x 720 = 46,080 B in fast SRAM */
 
 extern "C" uint16_t* tab5_fb_get_backbuffer(void) {
@@ -110,6 +113,7 @@ extern "C" void tab5_display_set_orientation_lock(bool locked) {
 }
 
 extern "C" void IRAM_ATTR tab5_fb_mark_all_dirty(void) {
+    s_full_frame = true;
     const int tiles_x = ((int)s_fb_w + kTileSize - 1) >> 5;
     const int tiles_y = ((int)s_fb_h + kTileSize - 1) >> 5;
     const uint64_t mask = (tiles_y >= 64) ? ~0ULL : ((1ULL << tiles_y) - 1ULL);
@@ -201,6 +205,30 @@ static void IRAM_ATTR flush_dsi_dirty_bands(uint16_t* dsi_fb, uint64_t band_mask
     }
 }
 
+// Use a single hardware transfer for a screen change. Small updates use the tile map.
+static bool present_full(uint8_t rotation) {
+    if (!s_rotation) return false;
+    ppa_srm_oper_config_t op{};
+    op.in.buffer = s_work_fb;
+    op.in.pic_w = op.in.block_w = s_fb_w;
+    op.in.pic_h = op.in.block_h = s_fb_h;
+    op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    op.out.buffer = s_dsi_fb;
+    op.out.buffer_size = kDsiW * kDsiH * sizeof(uint16_t);
+    op.out.pic_w = kDsiW;
+    op.out.pic_h = kDsiH;
+    op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    // The panel rotation counts clockwise. The accelerator counts counterclockwise.
+    op.rotation_angle = (ppa_srm_rotation_angle_t)((4 - rotation) & 3);
+    op.scale_x = op.scale_y = 1.0f;
+    op.mode = PPA_TRANS_MODE_BLOCKING;
+    if (ppa_do_scale_rotate_mirror(s_rotation, &op) == ESP_OK) return true;
+    ppa_unregister_client(s_rotation);
+    s_rotation = nullptr;
+    Serial.println("[TAB5-FB] The display will use the tile renderer.");
+    return false;
+}
+
 extern "C" void IRAM_ATTR tab5_fb_present_dirty(void) {
     int64_t t0 = esp_timer_get_time();
     const uint16_t* __restrict__ src = s_work_fb;
@@ -212,6 +240,14 @@ extern "C" void IRAM_ATTR tab5_fb_present_dirty(void) {
 
     const uint8_t ir = s_dsi_ir;
     uint64_t dirty_py_bands = 0;
+    if (s_full_frame) {
+        s_full_frame = false;
+        if (present_full(ir)) {
+            memset(s_dirty_col_rows,0,sizeof(s_dirty_col_rows));
+            g_prof_pres_us = esp_timer_get_time() - t0;
+            return;
+        }
+    }
 
     if (ir == 0) {
         /* Portrait 720x1280: s_work_fb stride 720 == s_dsi_fb stride 720 -> direct row/band memcpy! */
@@ -812,6 +848,10 @@ extern "C" bool tab5_hal_init(void) {
     }
     memset(s_dirty_col_rows, 0, sizeof(s_dirty_col_rows));
 
+    ppa_client_config_t client{};
+    client.oper_type = PPA_OPERATION_SRM;
+    if (ppa_register_client(&client, &s_rotation) != ESP_OK) s_rotation = nullptr;
+    Serial.printf("[TAB5-FB] Hardware rotation=%d\n", (int)(s_rotation!=nullptr));
     Serial.printf("[TAB5-HAL] CPU=%uMHz, Board=%d, Display=%dx%d (80MHz Native ST7123 DSI), Engine=BareMetal-DirtyTile32 + 250Hz-TouchLatch, FreePSRAM=%u KB\n",
                   (unsigned)getCpuFrequencyMhz(),
                   (int)M5.getBoard(),

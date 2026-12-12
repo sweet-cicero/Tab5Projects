@@ -7,6 +7,8 @@
 #include "hal_internal.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
+#include <ff.h>
+#include <driver/usb_serial_jtag.h>
 #include <esp_log.h>
 #include <math.h>
 #include <stdio.h>
@@ -20,37 +22,17 @@ static tab5_expansion_state_t s_exp;
 static uint32_t s_last_power_poll_ms = 0;
 static uint32_t s_last_rtc_poll_ms   = 0;
 static uint32_t s_last_exp_poll_ms   = 0;
-static uint32_t s_boot_rtc_sec       = 0;
 static bool     s_grove_i2c_active   = false;
 
 void hal_power_set_grove_i2c_active(bool active) {
     s_grove_i2c_active = active;
 }
 
-/* Parse __DATE__ ("Mmm dd yyyy") and __TIME__ ("hh:mm:ss") to seed RX8130CE if unset (<2025) */
-static void seed_rtc_from_compile_time_if_needed(void) {
-    if (!M5.Rtc.isEnabled()) return;
-
-    m5::rtc_datetime_t dt;
-    if (M5.Rtc.getDateTime(&dt) && dt.date.year >= 2025 && dt.time.isValid()) {
-        return;
-    }
-
-    const char* d_str = __DATE__;
-    const char* t_str = __TIME__;
-    char mon_s[4] = {0};
-    int day = 1, year = 2026, hh = 12, mm = 0, ss = 0;
-    sscanf(d_str, "%3s %d %d", mon_s, &day, &year);
-    sscanf(t_str, "%d:%d:%d", &hh, &mm, &ss);
-
-    static const char* kMonths = "JanFebMarAprMayJunJulAugSepOctNovDec";
-    const char* found = strstr(kMonths, mon_s);
-    int month = found ? (int)((found - kMonths) / 3) + 1 : 1;
-    if (year < 2025) year = 2026;
-
-    m5::rtc_date_t new_date((int16_t)year, (int8_t)month, (int8_t)day, -1);
-    m5::rtc_time_t new_time((int8_t)hh, (int8_t)mm, (int8_t)ss);
-    M5.Rtc.setDateTime(&new_date, &new_time);
+// RX8130CE register 1D bit 1 indicates possible clock data loss.
+static bool clock_valid(void) {
+    uint8_t flags = 0;
+    return M5.Rtc.isEnabled() && M5.In_I2C.readRegister(0x32, 0x1D, &flags, 1, 400000)
+        && !(flags & 0x02);
 }
 
 static void refresh_power_telemetry(void) {
@@ -58,72 +40,38 @@ static void refresh_power_telemetry(void) {
     int32_t ma = M5.Power.getBatteryCurrent();
     int32_t lv = M5.Power.getBatteryLevel();
 
-    /* Fall back to direct INA226 reading if M5.Power sentinel returns <= 0 */
-    if (mv <= 0) {
-        float bus_v = M5.Power.Ina226.getBusVoltage();
-        if (bus_v > 0.5f) {
-            mv = (int16_t)(bus_v * 1000.0f);
-            ma = (int32_t)(M5.Power.Ina226.getShuntCurrent() * 1000.0f);
-            s_power.ina226_available = true;
-        }
-    } else {
-        s_power.ina226_available = true;
-    }
-
-    if (mv > 0) {
-        s_power.battery_voltage_v  = (float)mv * 0.001f;
-        s_power.battery_current_ma = (float)ma;
-        s_power.power_mw           = fabsf(s_power.battery_voltage_v * s_power.battery_current_ma);
-    } else {
-        s_power.battery_voltage_v  = 5.05f;
-        s_power.battery_current_ma = 240.0f;
-        s_power.power_mw           = 1212.0f;
-    }
-
-    if (lv >= 0 && lv <= 100) {
-        s_power.battery_percent = lv;
-    } else {
-        /* 2S NP-F550 curve (6.4V..8.4V) or 5V USB rail (100%) */
-        if (s_power.battery_voltage_v < 5.6f) {
-            s_power.battery_percent = 100;
-        } else {
-            int32_t pct = (int32_t)((s_power.battery_voltage_v - 6.4f) * 50.0f);
-            if (pct < 0) pct = 0;
-            if (pct > 100) pct = 100;
-            s_power.battery_percent = pct;
-        }
-    }
-
-    s_power.is_charging    = M5.Power.isCharging();
-    s_power.usbc_connected = M5.getIOExpander(1).digitalRead(6) || (s_power.battery_voltage_v >= 4.5f);
+    s_power.ina226_available = mv > 0;
+    s_power.battery_voltage_v = mv > 0 ? mv * .001f : 0;
+    s_power.battery_current_ma = mv > 0 ? ma : 0;
+    s_power.power_mw = fabsf(s_power.battery_voltage_v * s_power.battery_current_ma);
+    s_power.battery_percent = (mv > 0 && lv >= 0 && lv <= 100) ? lv : -1;
+    s_power.is_charging = M5.Power.isCharging();
+    // E2.P6 reports charge status. Only a USB host sends USB start-of-frame packets.
+    s_power.usbc_connected = usb_serial_jtag_is_connected();
     s_power.qc_fast_charge = !M5.getIOExpander(1).getWriteValue(5);
 }
 
 static void refresh_rtc_time(void) {
-    if (M5.Rtc.isEnabled()) {
-        m5::rtc_datetime_t dt;
-        if (M5.Rtc.getDateTime(&dt) && dt.time.isValid()) {
-            s_rtc.available = true;
-            s_rtc.year      = (dt.date.year >= 2000) ? (uint16_t)dt.date.year : 2026;
-            s_rtc.month     = (dt.date.month >= 1 && dt.date.month <= 12) ? (uint8_t)dt.date.month : 1;
-            s_rtc.day       = (dt.date.date >= 1 && dt.date.date <= 31) ? (uint8_t)dt.date.date : 1;
-            s_rtc.weekday   = (dt.date.weekDay >= 0 && dt.date.weekDay <= 6) ? (uint8_t)dt.date.weekDay : 0;
-            s_rtc.hour      = (uint8_t)dt.time.hours;
-            s_rtc.minute    = (uint8_t)dt.time.minutes;
-            s_rtc.second    = (uint8_t)dt.time.seconds;
-            return;
-        }
+    m5::rtc_datetime_t dt;
+    if (!clock_valid() || !M5.Rtc.getDateTime(&dt) || !dt.isValid() || dt.date.year < 2025) {
+        s_rtc = {};
+        return;
     }
-
-    /* Software uptime fallback clock if RTC I2C read missed */
-    uint32_t up_s = s_boot_rtc_sec + (millis() / 1000u);
-    s_rtc.year    = 2026;
-    s_rtc.month   = 12;
-    s_rtc.day     = 10;
-    s_rtc.weekday = 4;
-    s_rtc.hour    = (uint8_t)((up_s / 3600u) % 24u);
-    s_rtc.minute  = (uint8_t)((up_s / 60u) % 60u);
-    s_rtc.second  = (uint8_t)(up_s % 60u);
+    static constexpr int days[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    // The RX8130CE stores years from 2000 to 2099.
+    bool leap = dt.date.month == 2 && dt.date.year % 4 == 0;
+    if (dt.date.date > days[dt.date.month - 1] + leap) {
+        s_rtc = {};
+        return;
+    }
+    s_rtc.year = dt.date.year;
+    s_rtc.month = dt.date.month;
+    s_rtc.day = dt.date.date;
+    s_rtc.weekday = dt.date.weekDay;
+    s_rtc.hour = dt.time.hours;
+    s_rtc.minute = dt.time.minutes;
+    s_rtc.second = dt.time.seconds;
+    s_rtc.available = true;
 }
 
 static void refresh_expansion_pins(void) {
@@ -189,24 +137,35 @@ extern "C" bool tab5_storage_remount_sd(void) {
     memset(&s_storage, 0, sizeof(s_storage));
 
     /* M5Stack Tab5 4-bit SDMMC0 pinout: CLK=43, CMD=44, D0=39, D1=40, D2=41, D3=42 */
-    esp_log_level_set("sdmmc_common", ESP_LOG_NONE);
-    esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);
+    // The Tab5 supplies the SDMMC pins from LDO channel 4.
+    SD_MMC.setPowerChannel(4);
     SD_MMC.setPins(43, 44, 39, 40, 41, 42);
-    if (SD_MMC.begin("/sdcard", false /* 4-bit mode */, false /* never format */)) {
+    bool mounted = SD_MMC.begin("/sdcard", false, false);
+    if (!mounted) {
+        // A slower one-bit transfer can recover a card with a marginal data line.
+        delay(100);
+        mounted = SD_MMC.begin("/sdcard", true, false, 10000);
+    }
+    if (mounted) {
         uint8_t ctype = SD_MMC.cardType();
         if (ctype != CARD_NONE) {
-            s_storage.sd_mounted = true;
-            if (ctype == CARD_SDHC)      strncpy(s_storage.card_type, "SDHC 4-Bit", sizeof(s_storage.card_type) - 1);
-            else if (ctype == CARD_SD)   strncpy(s_storage.card_type, "SDSC 4-Bit", sizeof(s_storage.card_type) - 1);
-            else if (ctype == CARD_MMC)  strncpy(s_storage.card_type, "MMC 4-Bit",  sizeof(s_storage.card_type) - 1);
-            else                         strncpy(s_storage.card_type, "MicroSD",    sizeof(s_storage.card_type) - 1);
-
+            DWORD clusters;
+            FATFS* fs;
+            if (f_getfree("0:", &clusters, &fs) != FR_OK || !fs) {
+                SD_MMC.end();
+                Serial.println("[TAB5-SD] Cannot read the free space on the card.");
+                return false;
+            }
+            snprintf(s_storage.card_type, sizeof(s_storage.card_type), "%s %s",
+                     ctype == CARD_SDHC ? "SDHC" : ctype == CARD_SD ? "SDSC" : "Card",
+                     fs->fs_type == FS_EXFAT ? "exFAT" : fs->fs_type == FS_FAT32 ? "FAT32" : "FAT");
             uint64_t total_b = SD_MMC.totalBytes();
             uint64_t used_b  = SD_MMC.usedBytes();
             s_storage.total_mb = (uint32_t)(total_b / (1024ULL * 1024ULL));
             s_storage.used_mb  = (uint32_t)(used_b  / (1024ULL * 1024ULL));
             s_storage.free_mb  = (s_storage.total_mb >= s_storage.used_mb) ? (s_storage.total_mb - s_storage.used_mb) : 0;
             s_storage.snapshot_files = count_sd_snapshots();
+            s_storage.sd_mounted = true;
             Serial.printf("[TAB5-SD] Mounted %s: %u MB free / %u MB total (%u snapshots)\n",
                           s_storage.card_type,
                           (unsigned)s_storage.free_mb,
@@ -219,7 +178,7 @@ extern "C" bool tab5_storage_remount_sd(void) {
 
     s_storage.sd_mounted = false;
     strncpy(s_storage.card_type, "No SD Card", sizeof(s_storage.card_type) - 1);
-    Serial.println("[TAB5-SD] MicroSD slot empty (ready for hot-remount)");
+    Serial.println("[TAB5-SD] Cannot mount the microSD card. Check the card and file system.");
     return false;
 }
 
@@ -230,7 +189,6 @@ void hal_power_storage_init(void) {
     memset(&s_exp,     0, sizeof(s_exp));
 
     s_power.charge_enabled = true;
-    s_boot_rtc_sec         = 12u * 3600u;
 
     /* Count live chips on System I2C0 (GPIO 31/32) */
     bool i2c_map[120] = {false};
@@ -260,11 +218,10 @@ void hal_power_storage_init(void) {
     pinMode(34, OUTPUT);
     digitalWrite(34, LOW);
 
-    seed_rtc_from_compile_time_if_needed();
     refresh_power_telemetry();
     refresh_rtc_time();
     refresh_expansion_pins();
-    tab5_storage_remount_sd();
+    // The card worker mounts the card during the title animation.
 
     Serial.printf("[TAB5-PWR] INA226=%.2fV %.0fmA (%d%%, charging=%d) | RX8130CE=%04u-%02u-%02u %02u:%02u:%02u\n",
                   s_power.battery_voltage_v,
@@ -308,13 +265,15 @@ extern "C" const tab5_rtc_time_t* tab5_rtc_get_time(void) {
 
 extern "C" bool tab5_rtc_set_time(const tab5_rtc_time_t* new_time) {
     if (!new_time) return false;
-    s_rtc = *new_time;
     bool ok = false;
     hal_i2c_lock();
     if (M5.Rtc.isEnabled()) {
         m5::rtc_date_t d((int16_t)new_time->year, (int8_t)new_time->month, (int8_t)new_time->day, -1);
         m5::rtc_time_t t((int8_t)new_time->hour, (int8_t)new_time->minute, (int8_t)new_time->second);
-        ok = M5.Rtc.setDateTime(&d, &t);
+        // Clear only VLF after the user sets the clock. Other flag bits clear on zero.
+        ok = M5.Rtc.setDateTime(&d, &t) && M5.In_I2C.writeRegister8(0x32, 0x1D, 0xFD, 400000);
+        refresh_rtc_time();
+        ok = ok && s_rtc.available;
     }
     hal_i2c_unlock();
     return ok;

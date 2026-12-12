@@ -167,59 +167,23 @@
   }
   .tablet .pad.primary:hover:not(:disabled) { color: var(--bg); background: var(--text); border-color: var(--text); }
 }
-#transmission {
-  z-index: 5;
+#boot {
   position: absolute;
   inset: 0;
   background: #020506;
-  color: var(--loss-color);
   container-type: size;
 }
-#transmission canvas { position: absolute; width: 100%; height: 100%; }
-.exit-loss { position: absolute; top: 2%; right: 2%; width: 44px; height: 44px; font-size: 18px; color: #a9c1c3; }
-.loss-choices {
+#boot canvas { position: absolute; width: 100%; height: 100%; }
+#boot p {
   position: absolute;
-  left: 19%;
-  right: 19%;
-  top: 55%;
-  display: flex;
-  gap: 4%;
-  animation: reveal .28s ease-out;
+  top: 58%;
+  width: 100%;
+  color: #e2f1fb;
+  text-align: center;
+  font: 500 min(4cqw, max(12px, 2.15cqw)) var(--mono);
+  letter-spacing: .035em;
+  text-shadow: 0 1px 4px #020506;
 }
-.loss-choices::after {
-  content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
-  background: #b6fcff;
-  box-shadow: 0 0 14px 5px #367eff;
-  pointer-events: none;
-  opacity: 0;
-  animation: return-signal .48s ease-out;
-}
-.loss-choices button {
-  width: 48%;
-  font-size: clamp(13px, 1.95cqw, 32px);
-  text-transform: uppercase;
-  letter-spacing: .11em;
-  border-block: 1px solid currentColor;
-  min-height: max(38px, 5.2cqw);
-}
-.loss-choices button:hover, .loss-choices button:focus-visible, .loss-choices button:first-child {
-  background: var(--loss-color);
-  color: #061214;
-  outline: 0;
-}
-.loss-choices button:focus-visible { outline: 2px solid white; outline-offset: 4px; }
 @container (aspect-ratio < 1) {
-  .loss-choices { top: 62%; left: 11%; right: 11%; flex-direction: column; gap: 15px; }
-  .loss-choices button { width: 100%; font-size: 5.5cqw; min-height: 14cqw; }
-}
-@keyframes reveal {
-  from { clip-path: inset(0 49%); opacity: .1; }
-  to { clip-path: inset(0 0); opacity: 1; }
-}
-@keyframes return-signal {
-  0%, 45% { opacity: 1; }
-  100% { opacity: 0; }
+  #boot p { top: 62%; font-size: 4.1cqw; }
 }

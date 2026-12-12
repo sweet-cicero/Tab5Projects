@@ -212,47 +212,5 @@
 .log-panel li strong { font: 700 32px var(--sans); letter-spacing: .055em; color: var(--text); }
 .log-panel li:first-child strong { color: var(--a); }
 
-/* A radio call explains the controls of the selected tool. */
-.radio-call { background: #000c; }
-.call-body {
-  width: 1040px;
-  display: grid;
-  grid-template-columns: 288px 1fr;
-  grid-template-rows: 67px 317px 92px;
-  align-items: center;
-  column-gap: 46px;
-  row-gap: 24px;
-  padding: 8px 40px;
-  background: linear-gradient(120deg,var(--weak), transparent),var(--bg);
-  border-block: 2px solid var(--a);
-}
-.call-status, .call-controls, .brief-title { display: flex; align-items: center; gap: 15px; color: var(--a); }
-.call-status, .call-controls { grid-column: 1 / -1; }
-.call-status { font-size: 25px; letter-spacing: .09em; border-bottom: 1px solid var(--line); height: 100%; }
-.call-status span { text-transform: none; font: 500 23px var(--mono); margin-left: auto; }
-.radio-monitor { width: 100%; height: 100%; display: grid; align-items: center; }
-.radio-monitor canvas { width: 100%; height: 270px; }
-.calling .radio-monitor { opacity: .6; }
-.calling .call-status .ic { animation: call-pulse .55s 2; }
-.dispatch { display: flex; flex-direction: column; gap: 22px; align-self: stretch; padding: 9px 0; }
-.brief-title { font-size: 34px; letter-spacing: .045em; font-weight: 800; }
-.dispatch canvas { border-block: 1px solid var(--line); width: 100%; height: 85px; }
-.dispatch p { font: 600 31px/1.24 var(--sans); color: var(--text); text-wrap: pretty; }
-.connected .dispatch p { animation: receive-message .34s steps(8); }
-.call-controls { justify-content: space-between; border-top: 1px solid var(--line); height: 100%; }
-.call-controls > span { font: 500 19px var(--mono); }
-.call-controls .pad { width: 223px; min-height: 60px; font-size: 22px; }
-.portrait .call-body {
-  width: 672px;
-  padding: 12px 26px;
-  grid-template-columns: 1fr;
-  grid-template-rows: 80px 378px 354px 103px;
-  row-gap: 22px;
-}
-.portrait .radio-monitor canvas { width: 363px; height: 350px; margin: auto; }
-.portrait .call-body .dispatch p { font-size: 34px; }
-.portrait .call-body .call-controls .pad { min-height: 82px; width: 242px; font-size: 27px; }
-@keyframes call-pulse { 50% { opacity: .33; } }
-@keyframes receive-message { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
 .workspace.changed { animation: switch-tool .18s ease-out; }
 @keyframes switch-tool { from { opacity: .5; transform: translateY(5px); } to { opacity: 1; transform: none; } }

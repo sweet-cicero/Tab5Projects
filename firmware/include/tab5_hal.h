@@ -230,7 +230,7 @@ typedef struct {
     bool    is_charging;        /* Charging active flag */
     bool    charge_enabled;     /* PI4IOE2 P7 CHG_EN */
     bool    qc_fast_charge;     /* PI4IOE2 P5 CHG_QC_EN (active low) */
-    bool    usbc_connected;     /* PI4IOE2 P6 USBC_DET */
+    bool    usbc_connected;     /* A USB data connection is active. */
 } tab5_power_state_t;
 
 typedef struct {

@@ -43,9 +43,15 @@ Home puts **Arm all sensors** beside the measurements. Select **Until I stop** f
 
 The [display notes](ghosttrap-art.md) describe the graphs and camera grids. The [hardware review](ghosttrap-hardware.md) identifies the remaining work on the tablet.
 
-## Original timing and sound
+## Current startup sequence
 
-The [33-second walkthrough](ghosttrap-preview.mp4) shows Trace View on a 1280 × 720 display.
+The new startup sequence uses the line collapse, light sweep, and original synthesized sound from the earlier connection test. The lines trace **Ghost Trap**. The owner line stays visible throughout the three seconds. Home opens automatically. Help replaces the two-part guide.
+
+Press **B** in the browser to replay the animation with sound. The device plays the [PCM file](../firmware/src/hal/boot.pcm) at startup.
+
+## Earlier prototype timing and sound
+
+The [33-second walkthrough](ghosttrap-preview.mp4) shows the earlier Trace View prototype. The following controls and times apply to the video.
 
 | Time | Action |
 | --- | --- |

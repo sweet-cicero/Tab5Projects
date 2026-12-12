@@ -496,7 +496,7 @@ void IRAM_ATTR bm_draw_line(int16_t x0, int16_t y0, int16_t x1, int16_t y1, uint
     while (true) {
         put_px(x0, y0, col);
         if (x0 == x1 && y0 == y1) break;
-        int32_t e2 = err << 1;
+        int32_t e2 = err * 2;
         if (e2 >= dy) { err += dy; x0 = (int16_t)(x0 + sx); }
         if (e2 <= dx) { err += dx; y0 = (int16_t)(y0 + sy); }
     }

@@ -4,6 +4,7 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_capture.h"
 #include <Arduino.h>
 #include <math.h>
 #include <string.h>
@@ -69,10 +70,13 @@ void hal_imu_update(uint32_t dt_ms) {
     }
 
     if (s_imu.available) {
-        M5.Imu.update();
+        const auto sensors = M5.Imu.update();
         m5::imu_data_t d;
         M5.Imu.getImuData(&d);
 
+        if (sensors & m5::IMU_Class::sensor_mask_accel) {
+            capture::acceleration(d.accel.x, d.accel.y, d.accel.z);
+        }
         s_imu.accel_x = d.accel.x;
         s_imu.accel_y = d.accel.y;
         s_imu.accel_z = d.accel.z;

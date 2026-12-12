@@ -13,7 +13,7 @@
   function createSession() {
     const s = {
       design: 3, tool: 'home', portrait: false, locked: false, night: false, sound: false,
-      clock: stamp().slice(0,5), panel: '', photo: 0, breaches: 0, wavs: 0, callAt: 0, page: 0,
+      clock: stamp().slice(0,5), panel: '', photo: 0, breaches: 0, wavs: 0,
       photos: [], words: [], webcam: false, cameraReading: null, cameraLabel: 'Test grid', hold: false, maxPke: 0,
       pke: 47, rank: 3, sweep: false, clicks: false, freq: 103.7, scan: 0, found: 0, spike: 0,
       mode: 'idle', progress: 0, clip: 0, clipTime: '', headphones: true, boost: false, balance: 0,
@@ -86,7 +86,6 @@
 
     function closePanel() {
       if (!s.panel) return;
-      if (s.panel === 'call') GhostSound.stop();
       if (s.panel === 'tuner' || s.panel === 'log') {
         s.sweep = false;
         s.scan = 0;
@@ -94,7 +93,6 @@
       }
       stopTape();
       s.panel = '';
-      s.callAt = 0;
       dirty = true;
     }
 
@@ -197,18 +195,6 @@
           s.photo = n || 0;
           s.panel = name === 'log' ? 'log' : 'evidence';
           cue('open');
-          break;
-        case 'call':
-          stopTape();
-          GhostSound.stop();
-          s.panel = 'call';
-          s.page = 0;
-          s.callAt = now + 1080;
-          cue('calling');
-          break;
-        case 'continue':
-          s.page = 1;
-          cue('received');
           break;
         case 'close':
           closePanel();
@@ -365,11 +351,6 @@
       now += elapsed;
       if (s.spike && s.spike <= now) s.spike = 0;
       if (s.found && s.found <= now) s.found = 0;
-      if (s.panel === 'call' && s.callAt && now >= s.callAt) {
-        s.callAt = 0;
-        cue('received');
-        dirty = true;
-      }
       if (s.tool === 'pke' && (!s.panel || s.panel === 'tuner') && !s.captureView) {
         if (s.sweep && now >= nextSweep) startScan();
         if (s.clicks && now >= nextClick) {

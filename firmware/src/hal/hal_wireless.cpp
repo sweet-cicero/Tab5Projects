@@ -8,6 +8,7 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_capture.h"
 #include <Arduino.h>
 #include <WiFi.h>
 #include <BLEDevice.h>
@@ -168,6 +169,8 @@ static void run_wifi_scan_job(void) {
     }
 
     s_wireless_work.wifi_scanning = false;
+    const uint8_t n = s_wireless_work.wifi_count;
+    capture::radio(false, !s_wireless_work.using_fallback_demo, n, n ? s_wireless_work.wifi_list[0].rssi : 0);
     s_wireless_work.last_scan_ms  = millis();
     s_wireless_work.scan_generation++;
     snprintf(s_wireless_work.status_msg, sizeof(s_wireless_work.status_msg),
@@ -206,10 +209,12 @@ static void run_ble_scan_job(void) {
         }
     }
 
+    bool valid = false;
     if (s_ble_ready) {
         BLEScan* pScan = BLEDevice::getScan();
         BLEScanResults* res = pScan ? pScan->start(2 /* seconds */, false) : nullptr;
         if (res) {
+            valid = true;
             int total = res->getCount();
             uint8_t count = 0;
             for (int i = 0; i < total && count < TAB5_MAX_BLE_DEVICES; ++i) {
@@ -254,6 +259,8 @@ static void run_ble_scan_job(void) {
     }
 
     s_wireless_work.ble_scanning = false;
+    const uint8_t n = s_wireless_work.ble_count;
+    capture::radio(true, valid, n, n ? s_wireless_work.ble_list[0].rssi : 0);
     s_wireless_work.last_scan_ms = millis();
     s_wireless_work.scan_generation++;
     snprintf(s_wireless_work.status_msg, sizeof(s_wireless_work.status_msg),

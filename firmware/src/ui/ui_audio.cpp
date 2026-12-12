@@ -1,109 +1,50 @@
 /**
  * @file ui_audio.cpp
- * @brief Screen 2 (`EVP LAB` / `TAB5_SCREEN_EVP`): 60 FPS Auto-Rotating EVP Voiceprint & Reverse Deck
- *
- * Performance Upgrade:
- *  - Uses a 60 FPS 2-pixel circular phosphor waterfall wiper (`<0.12 ms/frame`, only 12px vertical
- *    strip marked dirty!) + threshold-gated stereo whisper compass -> locked 58-60+ FPS in both
- *    Landscape (`1280x720`) and Portrait (`720x1280` with giant 2x2 tape deck)!
+ * @brief EVP Lab sound spectrum, microphone balance, and clip controls.
  */
 
-#include "ui_common.h"
+#include "ui_trace.h"
 
-static uint16_t s_wf_lut_green[256];
-static uint16_t s_wf_lut_red[256];
-static int16_t  s_wf_wiper_x    = 0;
-
-static int      s_drawn_mode    = -1;
-static int      s_drawn_hasclip = -1;
-static int      s_drawn_hpmon   = -1;
-static int      s_drawn_hpjack  = -1;
-static int      s_drawn_prog_px = -1;
-static int      s_drawn_db_int  = -999;
-static int      s_drawn_bal_q   = -999;
-static uint32_t s_drawn_wav_cnt = 999999u;
+static uint16_t s_spectrum[256];
+static int16_t s_wf_wiper_x;
 
 struct EvpLayout {
-    UiRect hp_mon_btn;
-    UiRect wf_panel;
-    UiRect wf_well;
-    UiRect compass_panel;
-    UiRect compass_box;
-    UiRect level_box;
-    UiRect deck_panel;
-    UiRect prog_box;
-    UiRect rec_btn;
-    UiRect play1x_btn;
-    UiRect half_btn;
-    UiRect rev_btn;
+    UiRect display, plot, recorder;
+    UiRect record, play[3], boost;
 };
 
-static EvpLayout get_evp_layout(bool port) {
-    if (!port) {
-        return EvpLayout{
-            { 1018, 84,  244, 52 },
-            { 18,   144, 772, 336 },
-            { 34,   192, 740, 240 },
-            { 804,  144, 458, 336 },
-            { 820,  196, 426, 128 },
-            { 820,  338, 426, 126 },
-            { 18,   492, 1244,216 },
-            { 36,   540, 1208,44  },
-            { 36,   600, 290, 90  },
-            { 342,  600, 286, 90  },
-            { 644,  600, 294, 90  },
-            { 954,  600, 290, 90  }
+static EvpLayout get_evp_layout() {
+    if (ui_is_portrait()) {
+        return {
+            {16, 96, 688, 524}, {36, 158, 648, 280}, {16, 636, 688, 540},
+            {36, 872, 648, 94},
+            {{36, 980, 208, 80}, {256, 980, 208, 80}, {476, 980, 208, 80}},
+            {36, 1074, 648, 80}
         };
     }
-    /* Portrait 720x1280: Full-width Waterfall -> Full-width Compass -> Giant 2x2 Tape Deck */
-    return EvpLayout{
-        { 486, 84,  218, 52  },
-        { 16,  144, 688, 308 },
-        { 32,  190, 656, 222 },
-        { 16,  464, 688, 254 },
-        { 32,  512, 322, 190 },
-        { 366, 512, 322, 190 },
-        { 16,  730, 688, 450 },
-        { 32,  778, 656, 48  },
-        { 32,  842, 320, 152 },
-        { 368, 842, 320, 152 },
-        { 32,  1010,320, 152 },
-        { 368, 1010,320, 152 }
+    return {
+        {18, 96, 772, 606}, {38, 158, 732, 362}, {806, 96, 456, 606},
+        {826, 374, 416, 102},
+        {{826, 490, 130, 88}, {968, 490, 132, 88}, {1112, 490, 130, 88}},
+        {826, 592, 416, 88}
     };
 }
 
 void ui_evp_init(void) {
     s_wf_wiper_x = 0;
-
-    for (int i = 0; i < 256; ++i) {
-        if (i < 48) {
-            uint8_t g = (uint8_t)((i * 70) / 48);
-            s_wf_lut_green[i] = BM_RGB565(2, (uint8_t)(8 + g), (uint8_t)(4 + g / 3));
-            s_wf_lut_red[i]   = BM_RGB565((uint8_t)(10 + g), 1, 3);
-        } else if (i < 160) {
-            int t = i - 48;
-            uint8_t g = (uint8_t)(78 + (t * 177) / 112);
-            uint8_t b = (uint8_t)(28 + (t * 90) / 112);
-            s_wf_lut_green[i] = BM_RGB565((uint8_t)(t / 2), g, b);
-            s_wf_lut_red[i]   = BM_RGB565(g, (uint8_t)(t / 2), 18);
-        } else {
-            int t = i - 160;
-            uint8_t r = (uint8_t)(56 + (t * 199) / 95);
-            s_wf_lut_green[i] = BM_RGB565(r, 255, (uint8_t)(118 + (t * 120) / 95));
-            s_wf_lut_red[i]   = BM_RGB565(255, (uint8_t)(60 + (t * 185) / 95), (uint8_t)(30 + t));
-        }
-    }
-
-    s_drawn_mode    = -1;
-    s_drawn_hasclip = -1;
-    s_drawn_hpmon   = -1;
-    s_drawn_prog_px = -1;
-    s_drawn_db_int  = -999;
-    s_drawn_bal_q   = -999;
-    s_drawn_wav_cnt = 999999u;
 }
 
-/* 60 FPS 2-Pixel Circular Phosphor Spectrogram Wiper (<0.12 ms/frame, 12px dirty strip!) */
+// Rebuild the palette only when the screen or the theme changes.
+static void set_spectrum_colors() {
+    const uint16_t stops[] = {
+        g_pal.bg_inset, bm_blend565(g_pal.primary, g_pal.bg_inset, 96),
+        g_pal.primary, g_pal.secondary, g_pal.text_primary
+    };
+    for (int i = 0; i < 256; ++i) {
+        s_spectrum[i] = bm_blend565(stops[i / 64 + 1], stops[i / 64], (i % 64) * 4);
+    }
+}
+
 static void step_waterfall_wiper(const UiRect& well, const tab5_audio_state_t* aud) {
     uint16_t* fb = bm_gfx_fb();
     if (!fb) return;
@@ -116,26 +57,20 @@ static void step_waterfall_wiper(const UiRect& well, const tab5_audio_state_t* a
 
     if (s_wf_wiper_x >= iw) s_wf_wiper_x = 0;
     const int16_t wx = ix + s_wf_wiper_x;
-    const uint16_t* lut = ui_is_night_red() ? s_wf_lut_red : s_wf_lut_green;
+    const uint16_t* lut = s_spectrum;
 
-    /* Write 2 vertical spectrogram columns (bottom = low 100 Hz, top = high 8 kHz) */
+    // Frequency increases from the bottom to the top.
     int16_t write_w = (s_wf_wiper_x + 2 <= iw) ? 2 : 1;
     for (int16_t dy = 0; dy < ih; ++dy) {
-        /* Map vertical row (ih-1-dy) across 32 FFT bands with linear interpolation */
         int inv_y   = (ih - 1) - dy;
         int band_fp = (inv_y * ((TAB5_AUDIO_FFT_BANDS - 1) << 8)) / (ih - 1);
         int b0      = band_fp >> 8;
         int frac    = band_fp & 0xFF;
         int b1      = (b0 + 1 < TAB5_AUDIO_FFT_BANDS) ? (b0 + 1) : b0;
-        float v     = 0.04f;
-        if (aud) {
-            float v0 = ui_clampf(aud->fft_bands[b0], 0.0f, 1.0f);
-            float v1 = ui_clampf(aud->fft_bands[b1], 0.0f, 1.0f);
-            v = v0 + (v1 - v0) * ((float)frac * (1.0f / 256.0f));
-        }
-        int cidx = (int)(v * 255.0f);
-        if (cidx < 0) cidx = 0;
-        if (cidx > 255) cidx = 255;
+        float v0 = aud->fft_bands[b0];
+        float v1 = aud->fft_bands[b1];
+        float v = v0 + (v1 - v0) * ((float)frac * (1.0f / 256.0f));
+        int cidx = (int)(ui_clampf(v, 0, 1) * 255.f);
         uint16_t col = lut[cidx];
 
         uint16_t* row = fb + (size_t)(iy + dy) * g_fb_w + wx;
@@ -143,7 +78,7 @@ static void step_waterfall_wiper(const UiRect& well, const tab5_audio_state_t* a
         if (write_w > 1) row[1] = col;
     }
 
-    /* Leading dark wiper gap + bright phosphor scanline ahead */
+    // Clear a narrow gap ahead of the next column.
     int16_t gap_x = wx + write_w;
     int16_t gap_w = 5;
     if (gap_x + gap_w > ix + iw) {
@@ -158,247 +93,211 @@ static void step_waterfall_wiper(const UiRect& well, const tab5_audio_state_t* a
     s_wf_wiper_x = (int16_t)((s_wf_wiper_x + 2) % iw);
 }
 
-static void draw_compass_box(const UiRect& box, float lr_bal) {
-    ui_draw_inset(box, 10);
-    float bal = ui_clampf(lr_bal, -1.0f, 1.0f);
+static const tab5_evp_mode_t kPlayModes[] = {
+    TAB5_EVP_PLAY_NORMAL, TAB5_EVP_PLAY_HALF_SPEED, TAB5_EVP_PLAY_REVERSE
+};
 
-    const char* dir_str = "ORIGIN: CENTER";
-    uint16_t    dir_col = g_pal.text_primary;
-    if (bal < -0.22f) {
-        dir_str = "<<< LEFT MIC!";
-        dir_col = g_pal.primary;
-    } else if (bal > 0.22f) {
-        dir_str = "RIGHT MIC! >>>";
-        dir_col = g_pal.amber;
+static void draw_transport(const EvpLayout& l, tab5_evp_mode_t mode, bool clip, bool mic) {
+    bool recording = mode == TAB5_EVP_RECORDING;
+    const char* rec = recording ? "Stop" : (mic ? "Record 5 s" : "Mic unavailable");
+    ui_draw_button(l.record, rec, recording ? g_pal.alert : (mic ? g_pal.primary : g_pal.bg_track),
+                   mic || recording ? g_pal.text_dark : g_pal.text_muted, false, BM_FONT_24);
+    ui_mark_rect_dirty(l.record);
+    const char* labels[] = {"Play 1x", "Play 0.5x", "Reverse"};
+    for (int i = 0; i < 3; ++i) {
+        bool playing = mode == kPlayModes[i];
+        if (clip && !recording) {
+            ui_draw_pill(l.play[i], playing ? "Stop" : labels[i], g_pal.primary, playing);
+        } else {
+            ui_draw_button(l.play[i], labels[i], g_pal.bg_track, g_pal.text_muted);
+        }
+        ui_mark_rect_dirty(l.play[i]);
     }
-
-    bm_draw_string(box.x + box.w / 2, box.y + 24,
-                   dir_str, dir_col, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_MID_CENTER);
-
-    int16_t bar_y = box.y + box.h / 2 - 6;
-    ui_draw_bipolar_bar(box.x + 16, bar_y, box.w - 32, 26,
-                        bal, g_pal.amber, g_pal.primary);
-
-    int16_t mid_x  = box.x + box.w / 2;
-    int16_t puck_x = mid_x + (int16_t)(bal * (float)((box.w - 56) / 2));
-    bm_fill_circle(puck_x, bar_y + 13, 12, UI_WHITE);
-    bm_fill_circle(puck_x, bar_y + 13, 8, dir_col);
-
-    bm_draw_string(box.x + 16, box.y + box.h - 22, "LEFT", g_pal.primary, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_LEFT);
-    bm_draw_string(box.x + box.w - 16, box.y + box.h - 22, "RIGHT", g_pal.amber, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_RIGHT);
-    ui_mark_rect_dirty(box);
 }
 
-static void draw_level_box(const UiRect& box, int db_int, float anom_db, bool hp_jack) {
-    ui_draw_inset(box, 10);
-    uint16_t dcol = (anom_db >= 12.0f || db_int >= 72) ? KII_LED_5_RED : g_pal.primary;
-
-    char dbuf[24];
-    snprintf(dbuf, sizeof(dbuf), "%d dB", db_int);
-    bm_draw_string(box.x + 14, box.y + 32, dbuf, dcol, g_pal.bg_inset, BM_FONT_40, BM_ALIGN_MID_LEFT);
-
-    char abuf[36];
-    snprintf(abuf, sizeof(abuf), "Spike %+.0fdB", anom_db);
-    bm_draw_string(box.x + box.w - 14, box.y + 26, abuf,
-                   (anom_db >= 10.0f) ? KII_LED_4_ORANGE : g_pal.text_muted,
-                   g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_RIGHT);
-
-    bm_draw_string(box.x + 14, box.y + box.h - 54,
-                   hp_jack ? "3.5mm HEADPHONES IN" : "1W FIELD SPEAKER",
-                   hp_jack ? g_pal.secondary : g_pal.amber,
-                   g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_LEFT);
-
-    ui_draw_gauge_bar(box.x + 14, box.y + box.h - 32, box.w - 28, 18,
-                      ui_clampf(((float)db_int - 25.0f) / 68.0f, 0.0f, 1.0f), dcol);
-    ui_mark_rect_dirty(box);
-}
-
-static void draw_deck_buttons(const EvpLayout& L, tab5_evp_mode_t mode, bool has_clip) {
-    bool is_rec = (mode == TAB5_EVP_RECORDING);
-    ui_draw_button(L.rec_btn, is_rec ? "STOP REC!" : "REC EVP (5s)",
-                   KII_LED_5_RED, UI_WHITE, is_rec, BM_FONT_24, 14);
-
-    uint16_t ready_col = has_clip ? g_pal.primary : g_pal.bg_track;
-    uint16_t ready_txt = has_clip ? g_pal.text_dark : g_pal.text_muted;
-
-    ui_draw_button(L.play1x_btn, (mode == TAB5_EVP_PLAY_NORMAL) ? "PLAYING 1x" : "PLAY 1x",
-                   (mode == TAB5_EVP_PLAY_NORMAL) ? UI_WHITE : ready_col,
-                   (mode == TAB5_EVP_PLAY_NORMAL) ? g_pal.text_dark : ready_txt,
-                   mode == TAB5_EVP_PLAY_NORMAL, BM_FONT_24, 14);
-
-    ui_draw_button(L.half_btn, (mode == TAB5_EVP_PLAY_HALF_SPEED) ? "EERIE 0.5x!" : "HALF-SPEED 0.5x",
-                   (mode == TAB5_EVP_PLAY_HALF_SPEED) ? g_pal.amber : (has_clip ? g_pal.secondary : g_pal.bg_track),
-                   (mode == TAB5_EVP_PLAY_HALF_SPEED || has_clip) ? g_pal.text_dark : g_pal.text_muted,
-                   mode == TAB5_EVP_PLAY_HALF_SPEED, BM_FONT_18, 14);
-
-    ui_draw_button(L.rev_btn, (mode == TAB5_EVP_PLAY_REVERSE) ? "REVERSING!" : "REVERSE EVP",
-                   (mode == TAB5_EVP_PLAY_REVERSE) ? KII_LED_4_ORANGE : (has_clip ? g_pal.amber : g_pal.bg_track),
-                   (mode == TAB5_EVP_PLAY_REVERSE || has_clip) ? g_pal.text_dark : g_pal.text_muted,
-                   mode == TAB5_EVP_PLAY_REVERSE, BM_FONT_24, 14);
-
-    ui_mark_rect_dirty(L.rec_btn);
-    ui_mark_rect_dirty(L.play1x_btn);
-    ui_mark_rect_dirty(L.half_btn);
-    ui_mark_rect_dirty(L.rev_btn);
-}
-
-static void draw_progress_strip(const UiRect& box, const tab5_evp_state_t* evp, bool port) {
-    ui_draw_inset(box, 8);
-    tab5_evp_mode_t mode = evp ? evp->mode : TAB5_EVP_IDLE;
-    float prog = evp ? ui_clampf(evp->progress_0_1, 0.0f, 1.0f) : 0.0f;
-
-    const char* status = "Tap REC EVP (5s) to capture whispers!";
-    uint16_t scol = g_pal.text_primary;
+static void draw_clip(const UiRect& panel, const tab5_evp_state_t* evp, tab5_evp_mode_t mode) {
+    const char* caption = "No clip";
+    uint16_t color = g_pal.primary;
     if (mode == TAB5_EVP_RECORDING) {
-        status = "RECORDING 5s EVP TO RAM + SD...";
-        scol   = KII_LED_5_RED;
+        caption = "Recording";
+        color = g_pal.alert;
     } else if (mode == TAB5_EVP_PLAY_NORMAL) {
-        status = "PLAYING EVP @ 1.0x NORMAL";
-        scol   = g_pal.primary;
+        caption = "Playing at 1x";
     } else if (mode == TAB5_EVP_PLAY_HALF_SPEED) {
-        status = "PLAYING SPOOKY 0.5x HALF-SPEED!";
-        scol   = g_pal.secondary;
+        caption = "Playing at 0.5x";
     } else if (mode == TAB5_EVP_PLAY_REVERSE) {
-        status = "PLAYING REVERSED EVP BACKWARDS!";
-        scol   = g_pal.amber;
+        caption = "Playing in reverse";
     } else if (evp && evp->has_clip) {
-        status = evp->last_wav_name[0] ? evp->last_wav_name : "CLIP READY - TAP PLAY / 0.5x / REVERSE!";
-        scol   = g_pal.primary;
+        caption = "Clip ready";
     }
 
-    bm_draw_string(box.x + 12, box.y + box.h / 2, status, scol, g_pal.bg_inset, BM_FONT_14, BM_ALIGN_MID_LEFT);
-    int16_t bar_x = port ? (box.x + 390) : (box.x + 680);
-    int16_t bar_w = (box.x + box.w - 14) - bar_x;
-    if (bar_w > 40) {
-        ui_draw_gauge_bar(bar_x, box.y + 12, bar_w, box.h - 24, prog, scol);
+    UiRect r = { (int16_t)(panel.x + 20), (int16_t)(panel.y + 68), (int16_t)(panel.w - 40),
+                 (int16_t)(ui_is_portrait() ? 148 : 188) };
+    ui_draw_inset(r, 6);
+    bm_draw_string(r.x + 16, r.y + 20, caption, color, g_pal.bg_inset, BM_FONT_24);
+    bool idle = mode == TAB5_EVP_IDLE;
+    const char* file = "Tap Record to make a clip.";
+    if (!idle) file = "Tap Stop to finish.";
+    else if (evp && evp->has_clip) {
+        file = strncmp(evp->last_wav_name, "RAM:", 4) == 0 ? "Clip in memory only" : evp->last_wav_name;
     }
-    ui_mark_rect_dirty(box);
+    BmFontId font = bm_text_width(file, BM_FONT_18) < r.w - 32 ? BM_FONT_18 : BM_FONT_14;
+    bm_draw_string(r.x + 16, r.y + r.h - 28, file, g_pal.text_primary, g_pal.bg_inset,
+                   font, BM_ALIGN_MID_LEFT);
+    ui_mark_rect_dirty(r);
 }
 
-void ui_evp_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw) {
-    (void)dt_sec;
-    const bool                port = ui_is_portrait();
-    const EvpLayout           L    = get_evp_layout(port);
-    const tab5_audio_state_t* aud  = tab5_audio_get_state();
-    const tab5_evp_state_t*   evp  = tab5_evp_get_state();
+static void draw_progress(const UiRect& panel, int percent, bool recording) {
+    int x = panel.x + 36;
+    int y = panel.y + (ui_is_portrait() ? 142 : 162);
+    uint16_t color = recording ? g_pal.alert : g_pal.primary;
+    ui_draw_gauge_bar(x, y - 8, panel.w - 160, 16, percent / 100.f, color);
+    char text[16];
+    snprintf(text, sizeof(text), "%d%%", percent);
+    bm_fill_rect(panel.x + panel.w - 118, y - 18, 84, 36, g_pal.bg_inset);
+    bm_draw_string(panel.x + panel.w - 36, y, text, color, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    tab5_fb_mark_dirty(x, y - 18, panel.w - 70, 36);
+}
 
-    tab5_evp_mode_t mode     = evp ? evp->mode : TAB5_EVP_IDLE;
-    bool            has_clip = evp ? evp->has_clip : false;
-    bool            hp_mon   = evp ? evp->live_hp_monitor : false;
-    bool            hp_jack  = aud ? aud->headphones_inserted : false;
-
-    if (ui_rect_tapped(L.hp_mon_btn, touch, 6)) {
-        tab5_evp_set_hp_monitor(!hp_mon);
-        hp_mon = !hp_mon;
-        tab5_audio_play_sfx(TAB5_SFX_CLICK);
+static void draw_balance(const UiRect& p, int balance, bool active) {
+    int x = p.x + 106;
+    int y = p.y + p.h - 112;
+    int w = p.w - 212;
+    bm_fill_rect(x - 8, y - 20, w + 16, 40, g_pal.bg_panel);
+    ui_draw_bipolar_bar(x, y - 6, w, 12, balance / 50.f, g_pal.primary, g_pal.secondary);
+    if (active) {
+        int cx = x + w / 2 + balance * (w - 20) / 100;
+        bm_fill_circle(cx, y, 11, g_pal.text_primary);
+        bm_fill_circle(cx, y, 7, g_pal.primary);
     }
+    tab5_fb_mark_dirty(x - 8, y - 20, w + 16, 40);
+}
 
-    if (ui_rect_tapped(L.rec_btn, touch, 6)) {
-        if (mode == TAB5_EVP_RECORDING) tab5_evp_stop();
-        else                            tab5_evp_start_record(5);
-    } else if (ui_rect_tapped(L.play1x_btn, touch, 6)) {
-        if (mode == TAB5_EVP_PLAY_NORMAL) tab5_evp_stop();
-        else if (has_clip)                tab5_evp_play(TAB5_EVP_PLAY_NORMAL);
-    } else if (ui_rect_tapped(L.half_btn, touch, 6)) {
-        if (mode == TAB5_EVP_PLAY_HALF_SPEED) tab5_evp_stop();
-        else if (has_clip)                    tab5_evp_play(TAB5_EVP_PLAY_HALF_SPEED);
-    } else if (ui_rect_tapped(L.rev_btn, touch, 6)) {
-        if (mode == TAB5_EVP_PLAY_REVERSE) tab5_evp_stop();
-        else if (has_clip)                 tab5_evp_play(TAB5_EVP_PLAY_REVERSE);
-    }
+static void draw_sound(const UiRect& p, int db, int rise, bool output) {
+    int x = p.x + 20;
+    int y = p.y + p.h - 47;
+    bm_fill_rect(x, y - 30, 386, 60, g_pal.bg_panel);
+    char text[32];
+    snprintf(text, sizeof(text), "%d dB", db);
+    bm_draw_string(x, y, db < 0 ? "-- dB" : text, g_pal.secondary, g_pal.bg_panel,
+                   BM_FONT_40, BM_ALIGN_MID_LEFT);
+    snprintf(text, sizeof(text), "Rise  +%d dB", rise);
+    const char* label = output ? "Audio output" : (db < 0 ? "No input" : text);
+    bm_draw_string(x + 166, y, label, g_pal.text_muted, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
+    tab5_fb_mark_dirty(x, y - 30, 386, 60);
+}
 
-    evp      = tab5_evp_get_state();
-    mode     = evp ? evp->mode : TAB5_EVP_IDLE;
-    has_clip = evp ? evp->has_clip : false;
-    hp_mon   = evp ? evp->live_hp_monitor : false;
+static void draw_panels(const EvpLayout& l) {
+    const auto& p = l.display;
+    const auto& r = l.recorder;
+    ui_draw_panel(p, g_pal.secondary);
+    ui_trace_icon(TraceIcon::Mic, p.x + 34, p.y + 32, g_pal.secondary, g_pal.bg_panel);
+    bm_draw_string(p.x + 60, p.y + 32, "SOUND SPECTRUM", g_pal.text_primary, g_pal.bg_panel,
+                   BM_FONT_24, BM_ALIGN_MID_LEFT);
+    bm_draw_string(p.x + p.w - 20, p.y + 32, "0 - 8 kHz", g_pal.text_muted, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    ui_draw_inset(l.plot, 5);
+    s_wf_wiper_x = 0;
+    set_spectrum_colors();
+    int y = p.y + p.h - 154;
+    bm_draw_string(p.x + 20, y, "High tones at the top", g_pal.text_muted, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_LEFT);
+    bm_draw_string(p.x + p.w - 163, y, "Soft", g_pal.text_muted, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    for (int i = 0; i < 80; ++i) bm_vline(p.x + p.w - 150 + i, y - 6, 12, s_spectrum[i * 255 / 79]);
+    bm_draw_string(p.x + p.w - 20, y, "Loud", g_pal.text_muted, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    bm_draw_string(p.x + 20, y + 42, "Left", g_pal.text_primary, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_LEFT);
+    bm_draw_string(p.x + p.w - 20, y + 42, "Right", g_pal.text_primary, g_pal.bg_panel,
+                   BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    bm_hline(p.x + 20, y + 74, p.w - 40, g_pal.line);
+    ui_draw_panel(r, g_pal.primary);
+    bm_draw_string(r.x + 20, r.y + 32, "EVP RECORDER", g_pal.text_primary, g_pal.bg_panel,
+                   BM_FONT_24, BM_ALIGN_MID_LEFT);
+}
 
-    float    lr_bal  = evp ? evp->lr_balance : 0.0f;
-    int      bal_q   = (int)(lr_bal * 25.0f);
-    float    anom_db = evp ? evp->anomaly_db_delta : 0.0f;
-    int      db_int  = aud ? (int)(aud->mic_db + 0.5f) : 36;
-    int      prog_px = evp ? (int)(evp->progress_0_1 * 180.0f) : 0;
-    uint32_t wavs    = evp ? evp->saved_wav_count : 0u;
+void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
+    const EvpLayout l = get_evp_layout();
+    const auto* aud = tab5_audio_get_state();
+    const auto* evp = tab5_evp_get_state();
+    bool mic = aud && aud->mic_available;
+    bool jack = aud && aud->headphones_inserted;
+    bool boost = evp && evp->live_hp_monitor;
+    bool clip = evp && evp->has_clip;
+    auto mode = evp ? evp->mode : TAB5_EVP_IDLE;
+    bool recording = mode == TAB5_EVP_RECORDING;
+    bool output = (aud && aud->playing_tone) || (mode != TAB5_EVP_IDLE && !recording);
 
-    if (full_redraw) {
-        ui_draw_lab_header("EVP VOICEPRINT LAB",
-                           port ? "60 FPS voice waterfall, L/R compass & reverse tape!" :
-                                  "60 FPS voice waterfall, left/right whisper compass & reverse EVP deck!",
-                           g_pal.primary);
-        ui_draw_pill(L.hp_mon_btn, hp_mon ? "HP BOOST: ON" : "HP BOOST: OFF",
-                     g_pal.secondary, hp_mon, BM_FONT_18, 12);
-
-        ui_draw_panel(L.wf_panel, g_pal.primary);
-        bm_draw_string(L.wf_panel.x + 16, L.wf_panel.y + 14, "LIVE EVP VOICEPRINT SPECTROGRAM (8 kHz TOP)",
-                       g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-        ui_draw_inset(L.wf_well, 6);
-        s_wf_wiper_x = 0;
-
-        bm_draw_string(L.wf_panel.x + 18, L.wf_panel.y + L.wf_panel.h - 26,
-                       "100 Hz Low -> 8 kHz High  |  Bright Green/Gold = Voice Spike!",
-                       g_pal.amber, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_TOP_LEFT);
-
-        ui_draw_panel(L.compass_panel, g_pal.amber);
-        bm_draw_string(L.compass_panel.x + 16, L.compass_panel.y + 14, "STEREO WHISPER ORIGIN COMPASS",
-                       g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-        draw_compass_box(L.compass_box, lr_bal);
-        draw_level_box(L.level_box, db_int, anom_db, hp_jack);
-
-        ui_draw_panel(L.deck_panel, KII_LED_5_RED);
-        bm_draw_string(L.deck_panel.x + 18, L.deck_panel.y + 14, "EVP RECORDER & REVERSE TAPE DECK",
-                       g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_TOP_LEFT);
-        char wbuf[40];
-        snprintf(wbuf, sizeof(wbuf), "WAVs: %u", (unsigned)wavs);
-        bm_draw_string(L.deck_panel.x + L.deck_panel.w - 18, L.deck_panel.y + 16, wbuf,
-                       g_pal.amber, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_TOP_RIGHT);
-
-        draw_progress_strip(L.prog_box, evp, port);
-        draw_deck_buttons(L, mode, has_clip);
-
-        s_drawn_mode    = (int)mode;
-        s_drawn_hasclip = has_clip ? 1 : 0;
-        s_drawn_hpmon   = hp_mon ? 1 : 0;
-        s_drawn_hpjack  = hp_jack ? 1 : 0;
-        s_drawn_prog_px = prog_px;
-        s_drawn_db_int  = db_int;
-        s_drawn_bal_q   = bal_q;
-        s_drawn_wav_cnt = wavs;
-    } else {
-        if ((hp_mon ? 1 : 0) != s_drawn_hpmon) {
-            s_drawn_hpmon = hp_mon ? 1 : 0;
-            ui_draw_pill(L.hp_mon_btn, hp_mon ? "HP BOOST: ON" : "HP BOOST: OFF",
-                         g_pal.secondary, hp_mon, BM_FONT_18, 12);
-            ui_mark_rect_dirty(L.hp_mon_btn);
-        }
-        if ((int)mode != s_drawn_mode || (has_clip ? 1 : 0) != s_drawn_hasclip) {
-            s_drawn_mode    = (int)mode;
-            s_drawn_hasclip = has_clip ? 1 : 0;
-            draw_deck_buttons(L, mode, has_clip);
-            draw_progress_strip(L.prog_box, evp, port);
-        } else if (prog_px != s_drawn_prog_px) {
-            s_drawn_prog_px = prog_px;
-            draw_progress_strip(L.prog_box, evp, port);
-        }
-        if (wavs != s_drawn_wav_cnt) {
-            s_drawn_wav_cnt = wavs;
-            UiRect wrect = { (int16_t)(L.deck_panel.x + L.deck_panel.w - 150), (int16_t)(L.deck_panel.y + 12), 136, 24 };
-            bm_fill_rect(wrect.x, wrect.y, wrect.w, wrect.h, g_pal.bg_panel);
-            char wbuf[40];
-            snprintf(wbuf, sizeof(wbuf), "WAVs: %u", (unsigned)wavs);
-            bm_draw_string(L.deck_panel.x + L.deck_panel.w - 18, L.deck_panel.y + 16, wbuf,
-                           g_pal.amber, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_TOP_RIGHT);
-            ui_mark_rect_dirty(wrect);
-        }
-        if (bal_q != s_drawn_bal_q) {
-            s_drawn_bal_q = bal_q;
-            draw_compass_box(L.compass_box, lr_bal);
-        }
-        if (db_int != s_drawn_db_int || (hp_jack ? 1 : 0) != s_drawn_hpjack) {
-            s_drawn_db_int = db_int;
-            s_drawn_hpjack = hp_jack ? 1 : 0;
-            draw_level_box(L.level_box, db_int, anom_db, hp_jack);
+    if (ui_rect_tapped(l.boost, touch) && (boost || jack)) {
+        boost = !boost;
+        tab5_evp_set_hp_monitor(boost);
+    } else if (ui_rect_tapped(l.record, touch)) {
+        if (recording) tab5_evp_stop();
+        else if (mic) tab5_evp_start_record(5);
+    } else if (clip && !recording) {
+        for (int i = 0; i < 3; ++i) {
+            if (!ui_rect_tapped(l.play[i], touch)) continue;
+            if (mode == kPlayModes[i]) tab5_evp_stop();
+            else tab5_evp_play(kPlayModes[i]);
+            break;
         }
     }
 
-    /* 60 FPS 2-Pixel Circular Phosphor Voiceprint Wiper (<0.12 ms/frame!) */
-    step_waterfall_wiper(L.wf_well, aud);
+    bool input = mic && !output;
+    int db = input ? (int)(aud->mic_db + 0.5f) : -1;
+    int rise = input && evp ? (int)(evp->anomaly_db_delta + 0.5f) : 0;
+    int balance = input && evp ? (int)(ui_clampf(evp->lr_balance, -1, 1) * 50) : 0;
+    int progress = evp ? (int)(100 * ui_clampf(evp->progress_0_1, 0, 1)) : 0;
+    unsigned saved = evp ? evp->saved_wav_count : 0;
+
+    static int last_db, last_rise, last_balance, last_progress;
+    static bool last_output, last_jack, last_boost, last_mic, last_clip;
+    static tab5_evp_mode_t last_mode;
+    static unsigned last_saved;
+    bool changed = full_redraw || mode != last_mode || clip != last_clip || saved != last_saved;
+
+    if (full_redraw) draw_panels(l);
+    if (changed || mic != last_mic) draw_transport(l, mode, clip, mic);
+    if (changed) draw_clip(l.recorder, evp, mode);
+    if (changed || last_progress != progress) draw_progress(l.recorder, progress, recording);
+    if (full_redraw || saved != last_saved) {
+        int x = l.recorder.x + l.recorder.w - 20;
+        int y = l.recorder.y + 32;
+        char label[32];
+        snprintf(label, sizeof(label), "%u saved", saved);
+        bm_fill_rect(x - 176, y - 18, 176, 36, g_pal.bg_panel);
+        bm_draw_string(x, y, label, g_pal.text_muted, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        tab5_fb_mark_dirty(x - 176, y - 18, 176, 36);
+    }
+    if (full_redraw || jack != last_jack || boost != last_boost) {
+        const char* label = boost ? "Headphone boost on" : "Headphone boost off";
+        if (jack || boost) ui_draw_pill(l.boost, label, g_pal.primary, boost);
+        else ui_draw_button(l.boost, "Plug in headphones for boost", g_pal.bg_track, g_pal.text_muted);
+        ui_mark_rect_dirty(l.boost);
+        int x = l.display.x + l.display.w - 20;
+        int y = l.display.y + l.display.h - 47;
+        bm_fill_rect(x - 180, y - 20, 180, 40, g_pal.bg_panel);
+        bm_draw_string(x, y, jack ? "Headphones" : "Speaker", g_pal.text_primary,
+                       g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        tab5_fb_mark_dirty(x - 180, y - 20, 180, 40);
+    }
+    if (full_redraw || balance != last_balance || output != last_output || mic != last_mic) {
+        draw_balance(l.display, balance, input);
+    }
+    if (full_redraw || db != last_db || rise != last_rise || output != last_output) {
+        draw_sound(l.display, db, rise, output);
+    }
+    last_db = db;
+    last_rise = rise;
+    last_balance = balance;
+    last_progress = progress;
+    last_output = output;
+    last_jack = jack;
+    last_boost = boost;
+    last_mic = mic;
+    last_clip = clip;
+    last_mode = mode;
+    last_saved = saved;
+    if (aud && (input || output)) step_waterfall_wiper(l.plot, aud);
 }

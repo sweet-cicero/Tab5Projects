@@ -1,0 +1,98 @@
+#pragma once
+#include <chrono>
+#include <cassert>
+#include <stdlib.h>
+#include <stdio.h>
+#include <stdint.h>
+#include <string.h>
+#include <zlib.h>
+struct Card {
+    bool sd_mounted = true;
+    uint64_t free = 100 << 20;
+    uint64_t totalBytes() { return free; }
+    uint64_t usedBytes() { return 0; }
+} SD_MMC;
+Card *tab5_storage_get_state() {
+    return &SD_MMC;
+}
+bool tab5_storage_remount_sd() {
+    return SD_MMC.sd_mounted;
+}
+struct tab5_rtc_time_t {
+    bool available = true;
+    int year = 2026, month = 12, day = 12, hour = 23, minute = 59, second = 57;
+} rtc;
+tab5_rtc_time_t *tab5_rtc_get_time() {
+    return &rtc;
+}
+void tab5_wireless_trigger_full_scan() {}
+using QueueHandle_t = int *;
+using SemaphoreHandle_t = int *;
+using portMUX_TYPE = int;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define TAB5_CAM_PREVIEW_W 640
+#define TAB5_CAM_PREVIEW_H 360
+#define pdPASS true
+#define pdTRUE true
+#define portMAX_DELAY 10000
+#define pdMS_TO_TICKS(x) x
+#define MALLOC_CAP_SPIRAM 0
+#define MALLOC_CAP_8BIT 0
+uint32_t esp_rom_crc32_le(uint32_t crc, const uint8_t *buf, uint32_t len) {
+    return crc32(crc, buf, len);
+}
+void *heap_caps_malloc(size_t size, int) {
+    return malloc(size);
+}
+void hal_i2c_lock() {}
+void hal_i2c_unlock() {}
+void portENTER_CRITICAL(int *m) {
+    assert(*m == 0);
+    *m = 1;
+}
+void portEXIT_CRITICAL(int *m) {
+    assert(*m == 1);
+    *m = 0;
+}
+int64_t nowUs = 500000;
+uint32_t millis() {
+    return nowUs / 1000;
+}
+int64_t esp_timer_get_time() {
+    return nowUs;
+}
+void vTaskDelay(int);
+QueueHandle_t xQueueCreate(int, int) {
+    static int n;
+    return &n;
+}
+char requestData[32];
+bool queued = false;
+template <class T> bool xQueueSend(QueueHandle_t, T *r, int) {
+    assert(!queued);
+    queued = true;
+    memcpy(requestData, r, sizeof(T));
+    return true;
+}
+template <class T> bool xQueueReceive(QueueHandle_t, T *r, int) {
+    if (!queued)
+        throw 1;
+    queued = false;
+    memcpy(r, requestData, sizeof(T));
+    return true;
+}
+SemaphoreHandle_t xSemaphoreCreateMutex() {
+    static int n;
+    return &n;
+}
+bool xSemaphoreTake(int *m, int) {
+    portENTER_CRITICAL(m);
+    return true;
+}
+void xSemaphoreGive(int *m) {
+    portEXIT_CRITICAL(m);
+}
+void vQueueDelete(QueueHandle_t) {}
+bool xTaskCreatePinnedToCore(void (*)(void *), const char *, int, void *, int, void *, int) {
+    return true;
+}

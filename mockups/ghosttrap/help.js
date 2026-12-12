@@ -166,10 +166,6 @@
       ...recording,
       ['.file-counts','File counts','WAV counts sound recordings. Crossings counts tripwire tests. A reload clears the tool files.'],
     ],
-    call: [
-      ['.dispatch','Radio guide','Read the message for the current tool. Turn on Sound to hear the radio tones.'],
-      ['.call-controls','Call controls','Select Next for the second message. Select Replay to hear the guide again. End call returns to the tool.'],
-    ],
   };
   const common = [
     ['@spike','Test spike','Apply a short test signal to the sensors. Watch the new readings.'],

@@ -1,7 +1,6 @@
 /**
  * @file ui_common.h
- * @brief Bare-Metal 60 FPS "Donnie's PKE Meter & EVP Evidence Tablet" Theme,
- *        Phosphor-Green / Night-Red Switcher, 78px Giant Navigation & Ghost HAL Contracts.
+ * @brief Ghost Trap navigation, colors, and shared drawing functions.
  */
 
 #pragma once
@@ -15,7 +14,7 @@
 #include <string.h>
 
 /* ==========================================================================
- * TACTICAL NIGHT-VISION DYNAMIC PALETTE (Phosphor-Green vs Red Night-Watch)
+ * Trace View and night colors
  * ========================================================================== */
 
 struct UiGhostPalette {
@@ -29,8 +28,8 @@ struct UiGhostPalette {
     uint16_t text_primary;
     uint16_t text_muted;
     uint16_t text_dark;
-    uint16_t primary;    /* Electric Phosphor Green or Night-Watch Red */
-    uint16_t secondary;  /* Ectoplasm Mint-Cyan or Infrared Orange */
+    uint16_t primary;
+    uint16_t secondary;
     uint16_t amber;      /* Hazard Gold / Amber */
     uint16_t alert;      /* K-II Spike Crimson Red */
     uint16_t home_btn;   /* Unmistakable High-Contrast HOME Pill */
@@ -54,7 +53,7 @@ static inline bool ui_is_portrait(void) {
     return (g_fb_h > g_fb_w);
 }
 
-/* 6 Ghost-Hunting Screen Indices (TAB5_SCREEN_CAMERA stays index 3 for HAL CSI gating!) */
+/* Keep the existing serial command numbers and camera index. */
 typedef enum {
     TAB5_SCREEN_HOME   = 0, /* PKE HUB */
     TAB5_SCREEN_EVP    = 1, /* EVP LAB */
@@ -62,7 +61,8 @@ typedef enum {
     TAB5_SCREEN_CAMERA = 3, /* TRAP CAM (kept at index 3!) */
     TAB5_SCREEN_RF     = 4, /* RF & DRAIN */
     TAB5_SCREEN_GROVE  = 5, /* PORT A */
-    TAB5_SCREEN_COUNT  = 6
+    TAB5_SCREEN_TRACE  = 6,
+    TAB5_SCREEN_COUNT  = 7
 } Tab5ScreenId;
 
 struct UiRect {
@@ -97,10 +97,11 @@ static inline void ui_mark_rect_dirty(const UiRect& r) {
     tab5_fb_mark_dirty(r.x, r.y, r.w, r.h);
 }
 
-/* Global Navigation & Night-Red / Phosphor-Green Theme Controls */
+/* Navigation and night mode */
 Tab5ScreenId ui_get_active_screen(void);
 void         ui_navigate(Tab5ScreenId screen, bool play_click = true);
 void         ui_request_full_redraw(void);
+void         ui_prepare_home(void);
 bool         ui_is_night_red(void);
 void         ui_set_night_red(bool night_red);
 void         ui_toggle_night_red(void);
@@ -111,21 +112,21 @@ bool ui_rect_held(const UiRect& r, const tab5_touch_state_t* touch, int16_t* out
 
 /* Shared Tactical Ghost-Rig Widget Primitives */
 void ui_draw_screen_bg(void);
-void ui_draw_panel(const UiRect& r, uint16_t top_accent = 0, bool highlighted = false, int16_t radius = 14);
-void ui_draw_inset(const UiRect& r, int16_t radius = 10);
+void ui_draw_panel(const UiRect& r, uint16_t top_accent = 0, bool highlighted = false, int16_t radius = 3);
+void ui_draw_inset(const UiRect& r, int16_t radius = 3);
 void ui_draw_button(const UiRect& r,
                     const char* label,
                     uint16_t bg_col,
                     uint16_t text_col,
                     bool pressed_visual = false,
                     BmFontId font = BM_FONT_18,
-                    int16_t radius = 12);
+                    int16_t radius = 3);
 void ui_draw_pill(const UiRect& r,
                   const char* label,
                   uint16_t accent_col,
                   bool selected,
                   BmFontId font = BM_FONT_18,
-                  int16_t radius = 11);
+                  int16_t radius = 3);
 void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h,
                        float norm_0_1, uint16_t fill_col, uint16_t track_col = 0);
 void ui_draw_bipolar_bar(int16_t x, int16_t y, int16_t w, int16_t h,

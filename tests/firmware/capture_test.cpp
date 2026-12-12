@@ -1,0 +1,153 @@
+#include "capture.cpp"
+#include <filesystem>
+#include <vector>
+#include <fstream>
+using namespace capture;
+using namespace std::filesystem;
+bool fast = false, low = false, rotate = false;
+uint16_t pixels[640 * 360];
+int16_t noise[512];
+void vTaskDelay(int ms) {
+    if (ms == 1)
+        return;
+    nowUs += (fast ? 1000000 : ms * 1000);
+    if (state.phase != Phase::Running)
+        return;
+    int s = elapsedMs() / 1000;
+    if (fast) {
+        acceleration(1, 0, 0);
+        if (s == 28805)
+            stop();
+        return;
+    }
+    if (s >= 1 && s < 4)
+        radio(false, true, 5, -55);
+    if (s == 4)
+        radio(false, true, 7, -35);
+    if (s == 6)
+        radio(true, false, 5, -35);
+    for (int i = 0; i < 512; ++i)
+        noise[i] = s == 4 ? (i & 2 ? 30000 : -30000) : 0;
+    microphone(noise, 256);
+    acceleration(0, 0, s == 4 ? 2 : 1);
+    if (low && s >= 3)
+        SD_MMC.free = 8 << 20;
+    if (needsPhoto()) {
+        for (int i = 0; i < 640 * 360; ++i)
+            pixels[i] = (s == 4 && i < 640 * 160) ? 0xffff : 0x7bef;
+        camera(pixels);
+    } else {
+        uint8_t levels[24 * 14];
+        for (int i = 0; i < 24 * 14; ++i)
+            levels[i] = (rotate ? s >= 4 : s == 4) && i < 24 * 6 ? 255 : 125;
+        camera(nullptr, levels, rotate && s >= 4 ? 1 : 0);
+    }
+    update();
+}
+void waitWorker() {
+    try {
+        worker(nullptr);
+    } catch (int) {
+    }
+    printf("State %d, ID %u, elapsed %u, saved %u, findings %u, sessions %d. %s\n", int(state.phase),
+           state.id, state.elapsed, state.saved, state.findings, sessionTotal, state.error);
+    fflush(stdout);
+}
+int main() {
+    init();
+    waitWorker();
+    assert(!sessionCount());
+    SD_MMC.sd_mounted = false;
+    assert(testSensors());
+    waitWorker();
+    assert(state.temporary && state.phase == Phase::Done && state.elapsed == 60);
+    assert(state.saved == 0 && !exists("GT"));
+    Finding test;
+    Frame motion;
+    assert(finding(0, test) && test.trail && !test.photo && !test.audio);
+    assert(frame(0, 7, motion) && motion.level > 10);
+    SD_MMC.sd_mounted = true;
+    refresh();
+    waitWorker();
+    assert(!sessionCount() && !state.temporary);
+    assert(start(10, true, true));
+    waitWorker();
+    assert(state.phase == Phase::Done);
+    assert(sessionCount() == 1);
+    assert(findingCount() == 1);
+    Session s;
+    assert(session(0, s));
+    assert(s.elapsed == 10 && s.findings == 1 && !s.interrupted &&
+           !strcmp(s.start, "2026-12-12 23:59:57"));
+    Finding f;
+    assert(finding(0, f));
+    printf("First event %u: %u %u %d %d %d\n", f.at, f.available, f.sources, f.audio, f.photo, f.trail);
+    assert(f.at == 4 && f.sources == 15 && f.audio && f.photo && f.trail);
+    Frame g;
+    assert(frame(0, 7, g));
+    assert(g.level > 10);
+    assert(g.cells[0] > g.cells[24 * 14 - 1]);
+    assert(frame(0, 13, g));
+    assert(frame(0, 2, g));
+    char path[48];
+    mediaPath(1, 4, true, path);
+    assert(file_size(path) > 44);
+    mediaPath(1, 4, false, path);
+    assert(file_size(path) == 691254);
+    // The first BMP row is the bottom of the photo. The bright patch is at the top.
+    {
+        std::ifstream photo(path, std::ios::binary);
+        photo.seekg(54);
+        const int bottom = photo.get();
+        photo.seekg(54 + 359 * 640 * 3);
+        assert(bottom >= 0 && bottom < 255 && photo.get() == 255);
+    }
+    uint8_t bins[320];
+    assert(timeline(bins));
+    for (auto x : bins)
+        assert(x != 255);
+    assert(!reading(10, f));
+    rtc.available = false;
+    assert(start(9));
+    waitWorker();
+    assert(finding(0, f) && !f.audio && !f.photo && f.trail);
+    assert(session(0, s) && !s.start[0] && s.id == 2);
+    logPath(2, path);
+    resize_file(path, file_size(path) - 15);
+    refresh();
+    waitWorker();
+    assert(session(0, s) && s.interrupted && s.elapsed == 8);
+    assert(capture::open(2));
+    waitWorker();
+    assert(session(0, s) && s.interrupted && s.elapsed == 8 && findingCount() == 1);
+    SD_MMC.free = 6 << 20;
+    assert(start(10));
+    waitWorker();
+    assert(state.phase == Phase::Error);
+    SD_MMC.free = 20 << 20;
+    low = true;
+    assert(start(12, true, true));
+    waitWorker();
+    assert(state.mediaFull && finding(0, f) && !f.trail && !f.audio && !f.photo);
+    SD_MMC.free = 100 << 20;
+    fast = true;
+    assert(start(0));
+    waitWorker();
+    assert(state.phase == Phase::Done && sessionCount() == 5);
+    assert(session(0, s) && s.elapsed == 5);
+    assert(session(1, s) && s.elapsed == 28800 && !s.interrupted);
+    assert(capture::open(4));
+    waitWorker();
+    assert(reading(28799, f));
+    assert(start(0));
+    stop();
+    waitWorker();
+    assert(state.phase == Phase::Done && state.elapsed == 0);
+    fast = low = false;
+    rotate = true;
+    assert(start(9));
+    waitWorker();
+    assert(state.phase == Phase::Done && reading(4, f) && !(f.sources & Motion));
+    assert(reading(7, f) && (f.available & Motion) && !f.motion);
+    puts("Passed");
+}

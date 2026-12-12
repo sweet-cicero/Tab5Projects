@@ -10,22 +10,29 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_capture.h"
 #include "ui_common.h"
 #include <Arduino.h>
-#include <SD_MMC.h>
+#include <errno.h>
 #include <esp_heap_caps.h>
+#include <fcntl.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <freertos/queue.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 static constexpr uint32_t EVP_SAMPLE_RATE = 16000u;
 static constexpr uint32_t EVP_MAX_SEC     = 8u;
 static constexpr uint32_t EVP_MAX_SAMPLES = EVP_SAMPLE_RATE * EVP_MAX_SEC; /* 128,000 samples = 256 KB PSRAM */
 static constexpr int      REC_BLOCK_FRAMES = 512;  /* 32 ms stereo DMA block */
 static constexpr int      PLAY_CHUNK_LEN   = 1024; /* 64 ms mono playback block */
+
+// PlatformIO links the mono samples from generate_boot_audio.js into flash.
+extern const int16_t boot_pcm[] asm("_binary_src_hal_boot_pcm_start");
+extern const int16_t boot_pcm_end[] asm("_binary_src_hal_boot_pcm_end");
 
 typedef enum {
     ACMD_TONE = 0,
@@ -68,6 +75,10 @@ static uint32_t           s_clap_hold_until  = 0;
 static uint32_t           s_last_hp_poll_ms  = 0;
 static float              s_ambient_db_base  = 33.0f;
 static uint32_t           s_prng_state       = 0xA57F1337u;
+
+static bool audio_cancelled(void) {
+    return s_evp_abort || capture::active();
+}
 
 static inline int16_t clamp_i16(int32_t v) {
     if (v >  32767) return  32767;
@@ -201,6 +212,7 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
 /* Analyze ES7210 interleaved stereo block -> L/R Sound Origin Compass + 128-pt waveform & FFT */
 static void ingest_stereo_mic_frames(const int16_t* stereo_interleaved, int frames) {
     if (!stereo_interleaved || frames <= 0) return;
+    capture::microphone(stereo_interleaved, frames);
 
     int64_t sum_l = 0, sum_r = 0;
     for (int i = 0; i < frames; ++i) {
@@ -287,9 +299,9 @@ static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running) {
     if (!*io_spk_running) {
         hal_i2c_lock();
         bool ok = M5.Speaker.begin();
+        s_audio.speaker_available = ok;
         if (ok) {
             *io_spk_running = true;
-            s_audio.speaker_available   = true;
             s_audio.speaker_amp_enabled = true;
             uint8_t vol = s_audio.volume;
             if (s_evp.live_hp_monitor && s_audio.headphones_inserted && vol < 225) {
@@ -304,13 +316,15 @@ static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running) {
 static void ensure_speaker_stopped(bool* io_spk_running) {
     if (*io_spk_running) {
         uint32_t t0 = millis();
-        while (M5.Speaker.isPlaying() && (millis() - t0) < 120u) {
+        while (M5.Speaker.isPlaying() && !audio_cancelled() && (millis() - t0) < 120u) {
             vTaskDelay(pdMS_TO_TICKS(3));
         }
         hal_i2c_lock();
         M5.Speaker.stop();
         M5.Speaker.end();
         hal_i2c_unlock();
+        // Give the idle task time to release the old I2S stack before Mic.begin().
+        vTaskDelay(2);
         *io_spk_running             = false;
         s_audio.playing_tone        = false;
         s_audio.current_tone_hz     = 0;
@@ -322,16 +336,16 @@ static void ensure_mic_started(bool* io_mic_running, bool* io_spk_running) {
     ensure_speaker_stopped(io_spk_running);
     if (!*io_mic_running) {
         hal_i2c_lock();
+        M5.Mic.setSampleRate(EVP_SAMPLE_RATE);
         bool ok = M5.Mic.begin();
         hal_i2c_unlock();
-        if (ok) {
-            *io_mic_running       = true;
-            s_audio.mic_available = true;
-        }
+        *io_mic_running = ok;
+        s_audio.mic_available = ok;
     }
 }
 
 static void play_step_blocking(uint16_t freq_hz, uint16_t dur_ms, float* io_phase) {
+    if (audio_cancelled()) return;
     if (freq_hz == 0 || dur_ms == 0) {
         vTaskDelay(pdMS_TO_TICKS(dur_ms > 0 ? dur_ms : 5));
         return;
@@ -340,7 +354,7 @@ static void play_step_blocking(uint16_t freq_hz, uint16_t dur_ms, float* io_phas
     M5.Speaker.tone((float)freq_hz, dur_ms, 0, true);
     uint32_t start = millis();
     while ((millis() - start) < dur_ms) {
-        if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) {
+        if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) {
             return;
         }
         *io_phase += 0.45f;
@@ -355,7 +369,7 @@ static void execute_sfx(tab5_sfx_t sfx, float* io_phase) {
             const uint16_t freqs[] = {1680, 1420, 1180, 960, 760, 580, 420, 310};
             for (size_t i = 0; i < sizeof(freqs) / sizeof(freqs[0]); ++i) {
                 play_step_blocking(freqs[i], 24, io_phase);
-                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
@@ -363,24 +377,29 @@ static void execute_sfx(tab5_sfx_t sfx, float* io_phase) {
             const uint16_t notes[] = {523, 784, 659, 1047, 587, 880};
             for (size_t i = 0; i < sizeof(notes) / sizeof(notes[0]); ++i) {
                 play_step_blocking(notes[i], 48, io_phase);
-                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
         case TAB5_SFX_POWERUP: {
-            const uint16_t notes[] = {523, 659, 784, 1047, 1319, 1568};
-            for (size_t i = 0; i < sizeof(notes) / sizeof(notes[0]); ++i) {
-                play_step_blocking(notes[i], 48, io_phase);
-                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+            const size_t count = boot_pcm_end - boot_pcm;
+            if (count != 3 * 24000 || !M5.Speaker.playRaw(boot_pcm, count, 24000, false, 1, 0, true)) {
+                Serial.println("[TAB5-AUDIO] Cannot play the boot sound.");
+                break;
+            }
+            const uint32_t start = millis();
+            // The speaker can release the PCM buffer while DMA still holds the last samples.
+            while (!audio_cancelled() && millis() - start < 3000u) {
+                vTaskDelay(pdMS_TO_TICKS(4));
             }
             break;
         }
         case TAB5_SFX_SIREN: {
             for (int c = 0; c < 3; ++c) {
                 play_step_blocking(660, 85, io_phase);
-                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
                 play_step_blocking(988, 85, io_phase);
-                if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+                if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
             }
             break;
         }
@@ -440,7 +459,7 @@ static void play_spirit_sweep_pcm(void) {
     M5.Speaker.playRaw(out, len, EVP_SAMPLE_RATE, false, 1, 0, true);
     uint32_t t0 = millis();
     while (M5.Speaker.isPlaying() && (millis() - t0) < 170u) {
-        if (s_evp_abort) break;
+        if (audio_cancelled()) break;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
 }
@@ -452,7 +471,7 @@ static void play_haunted_music_box_pcm(void) {
     static const uint16_t kDurMs[8]    = {  155,  155,  165, 190,  155,  175,  185,  240 };
 
     for (int n = 0; n < 8; ++n) {
-        if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
+        if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) break;
         int len = ((int)kDurMs[n] * (int)EVP_SAMPLE_RATE) / 1000;
         if (len > 2560) len = 2560;
         int16_t* out = s_synth_pp[n & 1];
@@ -477,7 +496,7 @@ static void play_haunted_music_box_pcm(void) {
 
         uint32_t t0 = millis();
         while ((millis() - t0) < (uint32_t)(kDurMs[n] - 8u)) {
-            if (s_evp_abort || uxQueueMessagesWaiting(s_audio_queue) > 0) return;
+            if (audio_cancelled() || uxQueueMessagesWaiting(s_audio_queue) > 0) return;
             vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
@@ -487,38 +506,40 @@ static void play_haunted_music_box_pcm(void) {
 static void play_tripwire_alarm_pcm(void) {
     float phase = 0.0f;
     for (int p = 0; p < 4; ++p) {
-        if (s_evp_abort) break;
+        if (audio_cancelled()) break;
         play_step_blocking(1865, 65, &phase);
-        if (s_evp_abort) break;
+        if (audio_cancelled()) break;
         play_step_blocking(932,  65, &phase);
     }
 }
 
 /* Save recorded 16 kHz 16-bit mono EVP clip as standard RIFF/WAVE (.WAV) on MicroSD */
 static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
+    strcpy(s_evp.last_wav_name, "RAM:");
+    const tab5_storage_state_t* st = tab5_storage_get_state();
+    if (!st || !st->sd_mounted || !s_evp_pcm || num_samples == 0) return;
+
     const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
     char base_name[36];
-    if (rtc) {
+    char sd_path[48];
+    static uint32_t next_clip = 1;
+    int fd = -1;
+    if (rtc && rtc->available) {
         snprintf(base_name, sizeof(base_name), "EVP_%04u%02u%02u_%02u%02u%02u.WAV",
                  (unsigned)rtc->year, (unsigned)rtc->month, (unsigned)rtc->day,
                  (unsigned)rtc->hour, (unsigned)rtc->minute, (unsigned)rtc->second);
-    } else {
-        snprintf(base_name, sizeof(base_name), "EVP_CLIP_%03u.WAV",
-                 (unsigned)(s_evp.saved_wav_count + 1u));
+        snprintf(sd_path, sizeof(sd_path), "/sdcard/%s", base_name);
+        fd = open(sd_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0 && errno != EEXIST) return;
     }
 
-    const tab5_storage_state_t* st = tab5_storage_get_state();
-    if (!st || !st->sd_mounted || !s_evp_pcm || num_samples == 0) {
-        snprintf(s_evp.last_wav_name, sizeof(s_evp.last_wav_name), "RAM:%s", base_name);
-        return;
-    }
-
-    char sd_path[44];
-    snprintf(sd_path, sizeof(sd_path), "/%s", base_name);
-    File f = SD_MMC.open(sd_path, FILE_WRITE);
-    if (!f) {
-        snprintf(s_evp.last_wav_name, sizeof(s_evp.last_wav_name), "RAM:%s", base_name);
-        return;
+    // A clock reset or an unavailable clock must not cause a file overwrite.
+    while (fd < 0) {
+        if (capture::active()) return;
+        snprintf(base_name, sizeof(base_name), "EVP_CLIP_%03u.WAV", (unsigned)next_clip++);
+        snprintf(sd_path, sizeof(sd_path), "/sdcard/%s", base_name);
+        fd = open(sd_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+        if (fd < 0 && errno != EEXIST) return;
     }
 
     uint32_t data_bytes = num_samples * sizeof(int16_t);
@@ -544,19 +565,23 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     memcpy(&hdr[34], &bits_ps, 2);
     memcpy(&hdr[36], "data", 4);
     memcpy(&hdr[40], &data_bytes, 4);
-    f.write(hdr, sizeof(hdr));
+    bool ok = write(fd, hdr, sizeof(hdr)) == sizeof(hdr);
 
     const uint8_t* raw_bytes = (const uint8_t*)s_evp_pcm;
     uint32_t written = 0;
-    while (written < data_bytes) {
+    while (ok && written < data_bytes) {
         uint32_t chunk = (data_bytes - written > 4096u) ? 4096u : (data_bytes - written);
-        f.write(raw_bytes + written, chunk);
+        ok = !capture::active() && write(fd, raw_bytes + written, chunk) == (ssize_t)chunk;
         written += chunk;
         if ((written & 0x3FFFu) == 0u) {
             vTaskDelay(pdMS_TO_TICKS(1));
         }
     }
-    f.close();
+    ok = ok && fsync(fd) == 0;
+    if (close(fd) != 0 || !ok) {
+        unlink(sd_path);
+        return;
+    }
 
     s_evp.saved_wav_count++;
     strncpy(s_evp.last_wav_name, base_name, sizeof(s_evp.last_wav_name) - 1);
@@ -564,81 +589,78 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     Serial.printf("[TAB5-EVP] Saved %u-sample WAV to /sdcard/%s\n", (unsigned)num_samples, base_name);
 }
 
-/* Gapless Core-0 16 kHz EVP Recording Job (keeps 60 FPS waterfall + L/R compass live!) */
+// A second request keeps the ES7210 stream continuous while the worker reads the first block.
+// A target of zero selects live monitoring and the optional capture log.
+static uint32_t stream_microphone(bool* io_mic_running, uint32_t target_samples) {
+    const bool manual = target_samples != 0;
+    const int frames = manual ? REC_BLOCK_FRAMES : 256;
+    uint32_t written = 0;
+    int slot = 0;
+    if (!M5.Mic.record(s_rec_pp[slot], frames * 2, EVP_SAMPLE_RATE, true)) {
+        ensure_mic_stopped(io_mic_running);
+        s_audio.mic_available = false;
+        return 0;
+    }
+
+    for (;;) {
+        const bool more = manual ? (!audio_cancelled() && written + frames < target_samples)
+                                 : (!s_volume_dirty && uxQueueMessagesWaiting(s_audio_queue) == 0);
+        const bool queued = more && M5.Mic.record(s_rec_pp[slot ^ 1], frames * 2, EVP_SAMPLE_RATE, true);
+        const uint32_t started = millis();
+        while (M5.Mic.isRecording() > (queued ? 1u : 0u)) {
+            if (millis() - started >= 100u) {
+                // Never pass a partial block to the capture log or the recorder.
+                ensure_mic_stopped(io_mic_running);
+                s_audio.mic_available = false;
+                return written;
+            }
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+
+        const int16_t* src = s_rec_pp[slot];
+        ingest_stereo_mic_frames(src, frames);
+        if (manual && !capture::active()) {
+            uint32_t count = target_samples - written;
+            if (count > (uint32_t)frames) count = frames;
+            for (uint32_t i = 0; i < count; ++i) {
+                const int32_t mono = ((int32_t)src[i * 2] + src[i * 2 + 1]) >> 1;
+                s_evp_pcm[written + i] = clamp_i16((mono * 640) >> 8);
+            }
+            written += count;
+            s_evp.progress_0_1 = (float)written / (float)target_samples;
+        }
+        if (!queued) break;
+        slot ^= 1;
+    }
+    return written;
+}
+
 static void run_evp_record_job(uint16_t duration_sec, bool* io_mic_running, bool* io_spk_running) {
-    if (!s_evp_pcm) return;
+    if (!s_evp_pcm || capture::active()) return;
     if (duration_sec < 1) duration_sec = 5;
     if (duration_sec > EVP_MAX_SEC) duration_sec = EVP_MAX_SEC;
 
     ensure_mic_started(io_mic_running, io_spk_running);
-    if (!*io_mic_running) {
-        s_evp.mode = TAB5_EVP_IDLE;
-        return;
-    }
+    if (!*io_mic_running) return;
 
-    const uint32_t target_samples = (uint32_t)duration_sec * EVP_SAMPLE_RATE;
-    uint32_t rec_pos = 0;
-    s_evp_abort          = false;
-    s_evp.mode           = TAB5_EVP_RECORDING;
-    s_evp.progress_0_1   = 0.0f;
-
-    int cur_slot = 0;
-    M5.Mic.record(s_rec_pp[cur_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
-
-    while (rec_pos < target_samples && !s_evp_abort) {
-        int next_slot = cur_slot ^ 1;
-        bool queued_next = false;
-        if (rec_pos + REC_BLOCK_FRAMES < target_samples) {
-            queued_next = M5.Mic.record(s_rec_pp[next_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
-        }
-
-        uint32_t wait_t0 = millis();
-        while (M5.Mic.isRecording() > (queued_next ? 1 : 0) && (millis() - wait_t0) < 80u) {
-            if (s_evp_abort) break;
-            vTaskDelay(pdMS_TO_TICKS(4));
-        }
-
-        const int16_t* src = s_rec_pp[cur_slot];
-        ingest_stereo_mic_frames(src, REC_BLOCK_FRAMES);
-
-        /* Store whisper-boosted 16-bit mono PCM into PSRAM EVP clip buffer */
-        uint32_t to_copy = target_samples - rec_pos;
-        if (to_copy > (uint32_t)REC_BLOCK_FRAMES) to_copy = (uint32_t)REC_BLOCK_FRAMES;
-        for (uint32_t i = 0; i < to_copy; ++i) {
-            int32_t mono = ((int32_t)src[i * 2 + 0] + (int32_t)src[i * 2 + 1]) >> 1;
-            /* 2.5x EVP whisper preamp with soft saturation */
-            int32_t boosted = (mono * 640) >> 8;
-            s_evp_pcm[rec_pos + i] = clamp_i16(boosted);
-        }
-        rec_pos += to_copy;
-        s_evp.progress_0_1 = (float)rec_pos / (float)target_samples;
-
-        if (!queued_next && rec_pos < target_samples && !s_evp_abort) {
-            cur_slot = next_slot;
-            M5.Mic.record(s_rec_pp[cur_slot], REC_BLOCK_FRAMES * 2, EVP_SAMPLE_RATE, true);
-        } else {
-            cur_slot = next_slot;
-        }
-        vTaskDelay(pdMS_TO_TICKS(2));
-    }
-
-    uint32_t drain_t0 = millis();
-    while (M5.Mic.isRecording() && (millis() - drain_t0) < 60u) {
-        vTaskDelay(pdMS_TO_TICKS(3));
-    }
-
-    if (rec_pos >= 1600u) {
-        s_evp_clip_len     = rec_pos;
-        s_evp.has_clip     = true;
+    s_evp_abort = false;
+    s_evp.mode = TAB5_EVP_RECORDING;
+    s_evp.has_clip = false;
+    s_evp_clip_len = 0;
+    s_evp.progress_0_1 = 0.0f;
+    const uint32_t written = stream_microphone(io_mic_running, duration_sec * EVP_SAMPLE_RATE);
+    if (written >= 1600u && !capture::active()) {
+        s_evp_clip_len = written;
+        s_evp.has_clip = true;
         s_evp.progress_0_1 = 1.0f;
-        save_evp_wav_if_sd_mounted(rec_pos);
+        save_evp_wav_if_sd_mounted(written);
     }
     s_evp.mode = TAB5_EVP_IDLE;
 }
 
 /* Core-0 Live EVP Playback (1x Normal, 0.5x Eerie Half-Speed, or Sample-Reversed!) */
 static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running, bool* io_spk_running) {
-    if (!s_evp_pcm || !s_evp.has_clip || s_evp_clip_len < 512u) {
+    if (capture::active() || !s_evp_pcm || !s_evp.has_clip || s_evp_clip_len < 512u) {
         s_evp.mode = TAB5_EVP_IDLE;
         return;
     }
@@ -664,7 +686,14 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
     uint32_t src_pos = 0;
     int slot = 0;
 
-    while (src_pos < total && !s_evp_abort) {
+    while (src_pos < total && !audio_cancelled()) {
+        // Channel 0 can hold both buffers. Wait until the speaker releases the older buffer.
+        const uint32_t started = millis();
+        while (M5.Speaker.isPlaying(0) > 1 && !audio_cancelled()) {
+            if (millis() - started >= 140u) s_evp_abort = true;
+            vTaskDelay(pdMS_TO_TICKS(3));
+        }
+        if (audio_cancelled()) break;
         int16_t* out = s_play_pp[slot & 1];
         int out_samples = 0;
 
@@ -700,14 +729,7 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
 
         if (out_samples <= 0) break;
 
-        /* Wait until M5.Speaker double-buffer has an open slot (keeping >=1 tick WDT yield) */
-        uint32_t wait_t0 = millis();
-        while (M5.Speaker.isPlaying() > 1 && (millis() - wait_t0) < 120u) {
-            if (s_evp_abort) break;
-            vTaskDelay(pdMS_TO_TICKS(5));
-        }
-        if (s_evp_abort) break;
-
+        if (audio_cancelled()) break;
         M5.Speaker.playRaw(out, (size_t)out_samples, EVP_SAMPLE_RATE, false, 1, 0, false);
         feed_mono_visualizer(out, out_samples);
         s_evp.progress_0_1 = (float)src_pos / (float)total;
@@ -715,13 +737,13 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
         vTaskDelay(pdMS_TO_TICKS(6));
     }
 
-    if (s_evp_abort) {
+    if (audio_cancelled()) {
         hal_i2c_lock();
         M5.Speaker.stop();
         hal_i2c_unlock();
     } else {
         uint32_t drain_t0 = millis();
-        while (M5.Speaker.isPlaying() && (millis() - drain_t0) < 140u) {
+        while (M5.Speaker.isPlaying() && !audio_cancelled() && (millis() - drain_t0) < 140u) {
             vTaskDelay(pdMS_TO_TICKS(5));
         }
         s_evp.progress_0_1 = 1.0f;
@@ -743,7 +765,12 @@ static void audio_worker_task(void* arg) {
     float vis_phase  = 0.0f;
     int   geiger_pp  = 0;
 
-    ensure_mic_started(&mic_running, &spk_running);
+    // Prepare the speaker during HAL startup. The first frame starts the boot sound.
+    ensure_speaker_started(&spk_running, &mic_running);
+    audio_cmd_t cmd;
+    if (xQueuePeek(s_audio_queue, &cmd, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        ensure_mic_started(&mic_running, &spk_running);
+    }
 
     while (true) {
         if (s_volume_dirty) {
@@ -756,9 +783,9 @@ static void audio_worker_task(void* arg) {
             }
         }
 
-        audio_cmd_t cmd;
         if (xQueueReceive(s_audio_queue, &cmd, 0) == pdTRUE) {
-            if (cmd.type == ACMD_EVP_STOP) {
+            if (capture::active() || cmd.type == ACMD_EVP_STOP) {
+                s_geiger_queued = false;
                 s_evp_abort = false;
                 s_evp.mode  = TAB5_EVP_IDLE;
                 ensure_mic_started(&mic_running, &spk_running);
@@ -783,6 +810,7 @@ static void audio_worker_task(void* arg) {
             if (spk_running) {
                 s_audio.playing_tone = true;
                 do {
+                    if (audio_cancelled()) break;
                     if (cmd.type == ACMD_GEIGER) {
                         s_geiger_queued = false;
                         play_geiger_click_pcm(cmd.level, geiger_pp++);
@@ -801,7 +829,7 @@ static void audio_worker_task(void* arg) {
                     /* If another command (e.g. rapid Geiger ticks) arrives within 140 ms outside EVP screen,
                      * keep ES8388 warm so consecutive Geiger clicks fire with zero I2C codec-switch latency! */
                     uint32_t hold_ms = (cmd.type == ACMD_GEIGER && (int)ui_get_active_screen() != 1) ? 140u : 18u;
-                    if (s_evp_abort || xQueueReceive(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
+                    if (audio_cancelled() || xQueueReceive(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
                         break;
                     }
                     if (cmd.type == ACMD_EVP_RECORD || cmd.type == ACMD_EVP_PLAY || cmd.type == ACMD_EVP_STOP) {
@@ -817,32 +845,22 @@ static void audio_worker_task(void* arg) {
             ensure_mic_started(&mic_running, &spk_running);
         }
 
-        /* Continuous live ES7210 Dual-Mic capture -> 32-band FFT waterfall & L/R Origin Compass */
-        if (mic_running) {
-            const int idle_frames = 256; /* 16 ms stereo window @ 16 kHz -> ~40 Hz live FFT rows! */
-            if (M5.Mic.record(s_rec_pp[0], idle_frames * 2, EVP_SAMPLE_RATE, true)) {
-                uint32_t wait_t0 = millis();
-                while (M5.Mic.isRecording() && (millis() - wait_t0) < 36u) {
-                    if (uxQueueMessagesWaiting(s_audio_queue) > 0) {
-                        break;
-                    }
-                    vTaskDelay(pdMS_TO_TICKS(2));
-                }
-                if (!M5.Mic.isRecording()) {
-                    ingest_stereo_mic_frames(s_rec_pp[0], idle_frames);
-                }
-            } else {
-                vTaskDelay(pdMS_TO_TICKS(10));
-            }
-        } else {
-            vTaskDelay(pdMS_TO_TICKS(20));
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(8));
+        if (!mic_running) ensure_mic_started(&mic_running, &spk_running);
+        if (mic_running) stream_microphone(&mic_running, 0);
+        if (!mic_running) vTaskDelay(pdMS_TO_TICKS(100));
     }
 }
 
 void hal_audio_init(void) {
+    // Keep I2S task creation and teardown on the audio worker core.
+    auto microphone = M5.Mic.config();
+    microphone.task_pinned_core = 0;
+    microphone.task_priority = 3;
+    M5.Mic.config(microphone);
+    auto speaker = M5.Speaker.config();
+    speaker.task_pinned_core = 0;
+    speaker.task_priority = 3;
+    M5.Speaker.config(speaker);
     memset(&s_audio, 0, sizeof(s_audio));
     memset(&s_evp,   0, sizeof(s_evp));
 
@@ -856,7 +874,6 @@ void hal_audio_init(void) {
     }
 
     s_audio.volume            = s_target_volume;
-    s_audio.speaker_available = true;
     s_audio.mic_db            = 32.0f;
 
     s_evp.mode            = TAB5_EVP_IDLE;
@@ -868,7 +885,14 @@ void hal_audio_init(void) {
     s_audio.headphones_inserted = M5.getIOExpander(0).digitalRead(7);
 
     s_audio_queue = xQueueCreate(12, sizeof(audio_cmd_t));
-    xTaskCreatePinnedToCore(audio_worker_task, "tab5_audio", 8192, nullptr, 2, nullptr, 0);
+    if (!s_audio_queue ||
+        xTaskCreatePinnedToCore(audio_worker_task, "tab5_audio", 8192, nullptr, 2, nullptr, 0) != pdPASS) {
+        if (s_audio_queue) vQueueDelete(s_audio_queue);
+        s_audio_queue = nullptr;
+        s_audio.speaker_available = false;
+        Serial.println("[TAB5-AUDIO] Cannot start the audio task.");
+        return;
+    }
 
     Serial.printf("[TAB5-AUDIO] ES7210 Dual-Mic EVP + ES8388 Ghost Synth started (3.5mm HP=%s)\n",
                   s_audio.headphones_inserted ? "INSERTED" : "SPEAKER");
@@ -887,7 +911,7 @@ extern "C" const tab5_audio_state_t* tab5_audio_get_state(void) {
 }
 
 extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
-    if (!s_audio_queue || freq_hz == 0 || duration_ms == 0) return;
+    if (!s_audio_queue || capture::active() || freq_hz == 0 || duration_ms == 0) return;
     if (s_evp.mode == TAB5_EVP_RECORDING) return;
     if (duration_ms > 2500) duration_ms = 2500;
     audio_cmd_t cmd = {};
@@ -898,7 +922,7 @@ extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
 }
 
 extern "C" void tab5_audio_play_sfx(tab5_sfx_t sfx) {
-    if (!s_audio_queue) return;
+    if (!s_audio_queue || capture::active()) return;
     if (s_evp.mode == TAB5_EVP_RECORDING) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_SFX;
@@ -930,7 +954,7 @@ extern "C" const tab5_evp_state_t* tab5_evp_get_state(void) {
 }
 
 extern "C" void tab5_evp_start_record(uint16_t duration_sec) {
-    if (!s_audio_queue || !s_evp_pcm) return;
+    if (!s_audio_queue || capture::active() || !s_evp_pcm) return;
     if (duration_sec < 1) duration_sec = 5;
     if (duration_sec > EVP_MAX_SEC) duration_sec = EVP_MAX_SEC;
     s_evp_abort = true;
@@ -941,7 +965,7 @@ extern "C" void tab5_evp_start_record(uint16_t duration_sec) {
 }
 
 extern "C" void tab5_evp_play(tab5_evp_mode_t play_mode) {
-    if (!s_audio_queue || !s_evp.has_clip) return;
+    if (!s_audio_queue || capture::active() || !s_evp.has_clip) return;
     if (play_mode != TAB5_EVP_PLAY_NORMAL &&
         play_mode != TAB5_EVP_PLAY_HALF_SPEED &&
         play_mode != TAB5_EVP_PLAY_REVERSE) {
@@ -972,7 +996,7 @@ extern "C" void tab5_evp_set_hp_monitor(bool enabled) {
  * ========================================================================== */
 
 extern "C" void tab5_ghost_play_geiger_click(uint8_t level_1_5) {
-    if (!s_audio_queue) return;
+    if (!s_audio_queue || capture::active()) return;
     if (s_evp.mode != TAB5_EVP_IDLE || s_geiger_queued) return;
     s_geiger_queued = true;
     audio_cmd_t cmd = {};
@@ -984,21 +1008,21 @@ extern "C" void tab5_ghost_play_geiger_click(uint8_t level_1_5) {
 }
 
 extern "C" void tab5_ghost_play_music_box(void) {
-    if (!s_audio_queue || s_evp.mode != TAB5_EVP_IDLE) return;
+    if (!s_audio_queue || capture::active() || s_evp.mode != TAB5_EVP_IDLE) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_MUSIC_BOX;
     xQueueSend(s_audio_queue, &cmd, 0);
 }
 
 extern "C" void tab5_ghost_play_spirit_sweep_burst(void) {
-    if (!s_audio_queue || s_evp.mode != TAB5_EVP_IDLE) return;
+    if (!s_audio_queue || capture::active() || s_evp.mode != TAB5_EVP_IDLE) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_SPIRIT_SWEEP;
     xQueueSend(s_audio_queue, &cmd, 0);
 }
 
 extern "C" void tab5_ghost_play_tripwire_alarm(void) {
-    if (!s_audio_queue || s_evp.mode == TAB5_EVP_RECORDING) return;
+    if (!s_audio_queue || capture::active() || s_evp.mode == TAB5_EVP_RECORDING) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_TRIPWIRE_ALARM;
     xQueueSend(s_audio_queue, &cmd, 0);

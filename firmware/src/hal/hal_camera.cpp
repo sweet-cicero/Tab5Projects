@@ -11,6 +11,8 @@
  */
 
 #include "hal_internal.h"
+#include "camera_view.h"
+#include "tab5_capture.h"
 #include "ui_common.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
@@ -350,11 +352,11 @@ static bool IRAM_ATTR csi_on_trans_finished(esp_cam_ctlr_handle_t handle, esp_ca
     return (hpw == pdTRUE);
 }
 
-/* Demosaic 1280x720 BGGR RAW8 -> upright selfie-mirrored 640x360 RGB565 in ALL 4 Tab5 orientations! */
-static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_direct_to_filtered, bool count_colors) {
+static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_direct_to_filtered, bool count_colors,
+                                                 tab5_orientation_t orient) {
     if (!raw || !s_raw_buf) return 0;
 
-    const tab5_orientation_t orient = tab5_display_get_orientation();
+    const CameraView view(orient);
     if (orient != s_last_cam_rot) {
         s_last_cam_rot = orient;
         s_prev_luma_ok = false;
@@ -384,20 +386,14 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_d
     const size_t  row_bytes   = (size_t)TAB5_CAM_PREVIEW_W * sizeof(uint16_t);
     const bool    track_mot   = (s_prev_luma != nullptr && s_motion_delta != nullptr);
     const bool    have_prev   = track_mot && s_prev_luma_ok;
-    const bool    is_portrait = (orient == TAB5_ORIENT_PORTRAIT || orient == TAB5_ORIENT_PORTRAIT_INV);
-    const bool    inv_orient  = (orient == TAB5_ORIENT_PORTRAIT_INV || orient == TAB5_ORIENT_LANDSCAPE_INV);
     uint32_t      moving_cells = 0;
     uint32_t      sum_mdelta   = 0;
 
     /* Precompute Portrait horizontal -> sensor even-row LUT (zero division in inner pixel loop) */
     uint16_t port_sy[TAB5_CAM_PREVIEW_W];
-    if (is_portrait) {
+    if (view.portrait) {
         for (int dx = 0; dx < TAB5_CAM_PREVIEW_W; ++dx) {
-            int qy = (dx * 359) / (TAB5_CAM_PREVIEW_W - 1);
-            if (!inv_orient) {
-                qy = 359 - qy;
-            }
-            port_sy[dx] = (uint16_t)(qy * 2);
+            port_sy[dx] = (uint16_t)(view.portraitY(dx) * 2);
         }
     }
 
@@ -406,8 +402,8 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_d
         uint8_t*   pl_row = (track_mot && even_y) ? (s_prev_luma    + (size_t)(y >> 1) * MOTION_GRID_W) : nullptr;
         uint8_t*   md_row = (track_mot && even_y) ? (s_motion_delta + (size_t)(y >> 1) * MOTION_GRID_W) : nullptr;
 
-        if (!is_portrait) {
-            const int sy = inv_orient ? ((TAB5_CAM_PREVIEW_H - 1 - y) * 2) : (y * 2);
+        if (!view.portrait) {
+            const int sy = view.landscapeY(y) * 2;
             const uint8_t* r0 = raw + (size_t)sy * CSI_RAW_W;
             const uint8_t* r1 = r0 + CSI_RAW_W;
 
@@ -452,7 +448,7 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_d
                 if (b_wb > 255u) b_wb = 255u;
 
                 uint8_t  g_srgb = s_gamma_lut[g_wb];
-                int      dst_x  = inv_orient ? x : (TAB5_CAM_PREVIEW_W - 1 - x);
+                int      dst_x  = view.landscapeX(x);
                 uint16_t pix    = tab5_rgb565(s_gamma_lut[r_wb], g_srgb, s_gamma_lut[b_wb]);
                 s_cam_row_sram[dst_x] = pix;
 
@@ -488,8 +484,7 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool copy_d
             }
         } else {
             /* Portrait & Portrait-Inverted: unstretched 16:9 center-crop rotated 90 deg upright */
-            int qx = inv_orient ? (219 + ((y * 202) / (TAB5_CAM_PREVIEW_H - 1)))
-                                : (421 - ((y * 202) / (TAB5_CAM_PREVIEW_H - 1)));
+            int qx = view.portraitX(y);
             const uint8_t* raw_col = raw + (size_t)(qx * 2);
 
             for (int dst_x = 0; dst_x < TAB5_CAM_PREVIEW_W; ++dst_x) {
@@ -878,7 +873,29 @@ static void apply_camera_filter(tab5_cam_filter_t filter) {
     }
 }
 
-/* Claim and process one completed CSI RAW8 frame if available */
+// Read the two green pixels from each sampled Bayer block. Use the same mirror,
+// crop, black level, and gamma correction as the full preview.
+static uint8_t measure_motion(const uint8_t* raw, uint8_t* levels, tab5_orientation_t angle) {
+    const CameraView view(angle);
+    unsigned total = 0;
+    for (int i = 0; i < 24 * 14; ++i) {
+        unsigned green = 0;
+        for (int j = 0; j < 16; ++j) {
+            const int x = ((i % 24) * 8 + 2 * (j % 4) + 1) * 640 / (24 * 8);
+            const int y = ((i / 24) * 8 + 2 * (j / 4) + 1) * 360 / (14 * 8);
+            const int sx = view.portrait ? view.portraitX(y) : view.landscapeX(x);
+            const int sy = view.portrait ? view.portraitY(x) : view.landscapeY(y);
+            const uint8_t* p = raw + 2 * (sy * CSI_RAW_W + sx);
+            const int sample = (p[1] + p[CSI_RAW_W] + 1) / 2;
+            const int linear = sample > 14 ? ((sample - 14) * 271) >> 8 : 0;
+            total += linear;
+            green += s_gamma_lut[linear] >> 2;
+        }
+        levels[i] = green * 255 / (16 * 63);
+    }
+    return total / (24 * 14 * 16);
+}
+
 static bool process_latest_csi_frame(bool run_ae) {
     int idx = -1;
     portENTER_CRITICAL(&s_csi_mux);
@@ -897,18 +914,30 @@ static bool process_latest_csi_frame(bool run_ae) {
         return false;
     }
 
+    const auto angle = tab5_display_get_orientation();
+    const bool logging = capture::active();
+    if (logging && !capture::needsPhoto()) {
+        uint8_t levels[24 * 14];
+        const auto mean = measure_motion(s_csi_raw[idx], levels, angle);
+        portENTER_CRITICAL(&s_csi_mux);
+        s_proc_idx = -1;
+        portEXIT_CRITICAL(&s_csi_mux);
+        capture::camera(nullptr, levels, angle);
+        if (run_ae) update_auto_exposure(mean);
+        return true;
+    }
     tab5_cam_filter_t cur_filter = s_cam.active_filter;
     const tab5_grove_ghost_state_t* grv = tab5_grove_ghost_get_state();
-    bool direct_normal = (cur_filter == TAB5_CAM_FILTER_NORMAL) && !(grv && grv->overlay_on_camera);
-    bool count_cols    = ((s_cam.frame_count & 7u) == 0u);
-    uint8_t mean_lin_g = demosaic_bggr_1280x720_to_640x360(s_csi_raw[idx], direct_normal, count_cols);
+    bool direct_normal = !logging && (cur_filter == TAB5_CAM_FILTER_NORMAL) && !(grv && grv->overlay_on_camera);
+    bool count_cols    = !logging && ((s_cam.frame_count & 7u) == 0u);
+    uint8_t mean_lin_g = demosaic_bggr_1280x720_to_640x360(s_csi_raw[idx], direct_normal, count_cols, angle);
 
     portENTER_CRITICAL(&s_csi_mux);
     s_proc_idx = -1;
     portEXIT_CRITICAL(&s_csi_mux);
 
     s_filter_dirty = false;
-    if (!direct_normal) {
+    if (!direct_normal && !logging) {
         apply_camera_filter(cur_filter);
     }
 
@@ -918,6 +947,7 @@ static bool process_latest_csi_frame(bool run_ae) {
     s_cam.available      = true;
     s_cam.streaming_live = true;
     s_cam.frame_count++;
+    capture::camera(s_raw_buf, nullptr, angle);
 
     if (run_ae) {
         update_auto_exposure(mean_lin_g);
@@ -1023,7 +1053,8 @@ static void teardown_csi_and_isp_controllers(void) {
 
 /* Save latest s_filtered_buf to MicroSD as 24-bit 640x360 BMP asynchronously on Core 0 */
 static void save_evidence_bmp_on_core0(uint32_t snap_id) {
-    if (!s_cam.available || !s_filtered_buf) return;
+    // A tripwire can queue a shot just before Capture starts.
+    if (capture::active() || !s_cam.available || !s_filtered_buf) return;
     const tab5_storage_state_t* st = tab5_storage_get_state();
     if (!st || !st->sd_mounted) {
         s_cam.last_snapshot_ok = true;
@@ -1034,7 +1065,7 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
 
     const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
     char fname[40];
-    if (rtc) {
+    if (rtc && rtc->available) {
         snprintf(fname, sizeof(fname), "/EVID_%02u%02u%02u_%02u.BMP",
                  (unsigned)rtc->hour, (unsigned)rtc->minute, (unsigned)rtc->second,
                  (unsigned)(snap_id % 100u));
@@ -1042,6 +1073,10 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
         snprintf(fname, sizeof(fname), "/EVID_%03u.BMP", (unsigned)snap_id);
     }
 
+    while (SD_MMC.exists(fname)) {
+        snprintf(fname, sizeof(fname), "/EVID_%08u.BMP", (unsigned)++snap_id);
+    }
+    if (capture::active()) return;
     File f = SD_MMC.open(fname, FILE_WRITE);
     if (!f) {
         s_cam.last_snapshot_ok = false;
@@ -1069,11 +1104,12 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     memcpy(&hdr[26], &planes, 2);
     memcpy(&hdr[28], &bpp, 2);
     memcpy(&hdr[34], &image_bytes, 4);
-    f.write(hdr, sizeof(hdr));
+    bool ok = f.write(hdr, sizeof(hdr)) == sizeof(hdr);
 
     uint8_t* row_bgr = (uint8_t*)heap_caps_malloc(TAB5_CAM_PREVIEW_W * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    ok = ok && row_bgr != nullptr;
     if (row_bgr) {
-        for (int y = 0; y < TAB5_CAM_PREVIEW_H; ++y) {
+        for (int y = 0; ok && y < TAB5_CAM_PREVIEW_H; ++y) {
             const uint16_t* srow = s_filtered_buf + (size_t)y * TAB5_CAM_PREVIEW_W;
             for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
                 uint16_t p = srow[x];
@@ -1081,14 +1117,21 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
                 row_bgr[x * 3 + 1] = (uint8_t)((p >> 3) & 0xFCu);
                 row_bgr[x * 3 + 2] = (uint8_t)((p >> 8) & 0xF8u);
             }
-            f.write(row_bgr, TAB5_CAM_PREVIEW_W * 3);
+            ok = f.write(row_bgr, TAB5_CAM_PREVIEW_W * 3) == TAB5_CAM_PREVIEW_W * 3;
             if ((y & 31) == 31) {
                 vTaskDelay(pdMS_TO_TICKS(1));
             }
         }
         free(row_bgr);
     }
+    f.flush();
+    ok = ok && f.size() == file_bytes;
     f.close();
+    if (!ok) {
+        s_cam.last_snapshot_ok = false;
+        snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path), "SD write failed: %s", fname);
+        return;
+    }
 
     hal_storage_notify_snapshot();
     s_cam.last_snapshot_ok = true;
@@ -1107,7 +1150,7 @@ static void csi_worker_task(void* arg) {
         /* Keep index 3 == TAB5_SCREEN_CAMERA so CSI gating stays rock-solid */
         bool on_cam_screen = ((int)ui_get_active_screen() == 3);
         bool oneshot_req   = s_pending_oneshot;
-        bool want_active   = on_cam_screen || oneshot_req;
+        bool want_active   = on_cam_screen || oneshot_req || capture::active();
 
         if (!want_active) {
             /* Put SC2356 into frame-synchronized LP-11 standby (0x0100=0x00) outside Camera screen:
@@ -1392,6 +1435,7 @@ extern "C" float tab5_camera_get_motion_score(void) {
 }
 
 extern "C" uint32_t tab5_camera_trigger_evidence_snap(const char* tag) {
+    if (capture::active()) return s_cam.snapshot_count;
     tab5_audio_play_sfx(TAB5_SFX_SHUTTER);
 
     if (!s_filtered_buf || !s_evid_thumbs[0]) {
@@ -1405,7 +1449,7 @@ extern "C" uint32_t tab5_camera_trigger_evidence_snap(const char* tag) {
     const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
 
     char label[24];
-    if (rtc) {
+    if (rtc && rtc->available) {
         snprintf(label, sizeof(label), "%.11s %02u:%02u:%02u",
                  clean_tag, (unsigned)rtc->hour, (unsigned)rtc->minute, (unsigned)rtc->second);
     } else {

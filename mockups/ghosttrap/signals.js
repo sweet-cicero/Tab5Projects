@@ -266,16 +266,6 @@
     if (mark) ctx.fillText('BASE',x(mark),h*.25-12);
   }
 
-  function receiver(canvas, {accent, time}) {
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    const sin = Math.sin;
-    for (let i=0;i<17;i++) {
-      const level = 4 + Math.floor(12 * Math.abs(sin(i*.18+time*1.5)+.4*sin(i*1.5+time*5)) + 2*sin(i+time));
-      for (let j=0;j<25;j++) strip(ctx,i*16+3,256-10*j,11,7, j<level ? accent : accent+'1e');
-    }
-  }
-
   function drawPlots(root, state, time) {
     const { color, ink, base } = Ghost.concepts[state.design];
     const palette = state.night ? { accent: '#ff8780', ink: '#ffe1d9', base: '#1e0809' } : { accent: color, ink, base };
@@ -291,7 +281,6 @@
       else if (type === 'dial') dial(canvas, state, options);
       else if (type === 'scale') scale(canvas, state);
       else if (type === 'tripwire') range(canvas, state, options);
-      else if (type === 'receiver') receiver(canvas, options);
       else if (type === 'motion') {
         const feed = canvas.closest('.camera-feed');
         const photo = state.photos[Number(feed.dataset.photo)];

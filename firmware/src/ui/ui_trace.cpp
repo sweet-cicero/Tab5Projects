@@ -1,0 +1,378 @@
+#include "ui_trace.h"
+#include "ui_plots.h"
+#include "ui_review.h"
+#include "tab5_capture.h"
+
+namespace {
+TracePanel panel;
+int minutes, draft;
+bool photos, clips, draftPhotos, draftClips;
+uint32_t lastDraw;
+
+UiRect rect(int x, int y, int w, int h) {
+    return {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+}
+
+void text(int x, int y, const char* str, uint16_t color, BmFontId size = BM_FONT_18,
+          BmTextAlign align = BM_ALIGN_MID_LEFT) {
+    bm_draw_string(x, y, str, color, BM_TRANSPARENT_BG, size, align);
+}
+
+void center(const UiRect& r, const char* str, uint16_t color, BmFontId size = BM_FONT_18) {
+    text(r.x + r.w / 2, r.y + r.h / 2, str, color, size, BM_ALIGN_MID_CENTER);
+}
+
+void button(const UiRect& r, const char* label, bool active, TraceIcon icon) {
+    auto c = active ? g_pal.primary : g_pal.text_primary;
+    auto bg = active ? g_pal.bg_elevated : g_pal.bg_panel;
+    bm_fill_rect(r.x, r.y, r.w, r.h, bg);
+    bm_draw_rect(r.x, r.y, r.w, r.h, active ? c : g_pal.line);
+    int x = r.x + (r.w - 32 - bm_text_width(label, BM_FONT_18)) / 2;
+    ui_trace_icon(icon, x + 12, r.y + r.h / 2, c, bg);
+    text(x + 34, r.y + r.h / 2, label, c);
+}
+
+void open_panel(TracePanel next) {
+    panel = next;
+    ui_request_full_redraw();
+    if (!capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+}
+
+void settings(const tab5_touch_state_t* t, bool full) {
+    const bool timer = panel == TracePanel::Timer;
+    const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H) / 2 - 272;
+    const UiRect cancel = rect(x + 24, y + 442, 296, 76), apply = rect(x + 336, y + 442, 296, 76);
+    if (ui_rect_tapped(cancel, t) || ui_rect_tapped(apply, t)) {
+        if (ui_rect_tapped(apply, t)) {
+            if (timer)
+                minutes = draft;
+            else {
+                photos = draftPhotos;
+                clips = draftClips;
+            }
+        }
+        open_panel(TracePanel::Main);
+        return;
+    }
+    if (full) {
+        bm_fill_rect(x, y, 656, 544, g_pal.bg_panel);
+        bm_fill_rect(x, y, 656, 3, g_pal.primary);
+        text(x + 24, y + 50, timer ? "SET TIMER" : "CAPTURE OPTIONS", g_pal.text_primary, BM_FONT_24);
+        text(x + 24, y + 95,
+             timer ? "Choose a time from 1 minute to 24 hours." : "Ask everyone before you save photos or sound.",
+             g_pal.text_muted);
+        ui_draw_pill(cancel, "Cancel", g_pal.primary, false, BM_FONT_24);
+        ui_draw_button(apply, timer ? "Use timer" : "Apply", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+    }
+    if (timer) {
+        const int old = draft;
+        static const int presets[] = {15, 60, 240, 480};
+        static const char* names[] = {"15 min", "1 hour", "4 hours", "8 hours"};
+        for (int i = 0; i < 4; i++) {
+            if (ui_rect_tapped(rect(x + 24 + i * 155, y + 136, 143, 66), t, 0)) draft = presets[i];
+            int j = i / 2;
+            if (ui_rect_tapped(rect(x + 24 + j * 312 + (i % 2) * 220, y + 280, 76, 102), t, 0)) {
+                int delta = (i % 2 ? 1 : -1) * (j ? 1 : 60);
+                draft = ui_clampi(draft + delta, 1, 1440);
+            }
+        }
+        if (full || draft != old) {
+            for (int i = 0; i < 4; i++) {
+                ui_draw_pill(rect(x + 24 + i * 155, y + 136, 143, 66), names[i], g_pal.primary,
+                             draft == presets[i]);
+            }
+            for (int i = 0; i < 2; i++) {
+                int a = x + 24 + i * 312;
+                text(a + 148, y + 249, i ? "Minutes" : "Hours", g_pal.text_muted, BM_FONT_18,
+                     BM_ALIGN_MID_CENTER);
+                ui_draw_pill(rect(a, y + 280, 76, 102), "-", g_pal.primary, false, BM_FONT_40);
+                ui_draw_pill(rect(a + 220, y + 280, 76, 102), "+", g_pal.primary, false, BM_FONT_40);
+                char value[10];
+                snprintf(value, sizeof value, "%02d", i ? draft % 60 : draft / 60);
+                bm_fill_rect(a + 80, y + 280, 136, 102, g_pal.bg_inset);
+                text(a + 148, y + 331, value, g_pal.primary, BM_FONT_40, BM_ALIGN_MID_CENTER);
+            }
+            tab5_fb_mark_dirty(x + 22, y + 132, 612, 258);
+        }
+    } else {
+        for (int i = 0; i < 2; i++) {
+            const auto r = rect(x + 24, y + 134 + 114 * i, 608, 98);
+            bool& on = i ? draftClips : draftPhotos;
+            const bool tap = ui_rect_tapped(r, t, 0);
+            if (tap) on = !on;
+            if (full || tap) {
+                bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
+                ui_trace_icon(i ? TraceIcon::Mic : TraceIcon::Camera, r.x + 38, r.y + 49, g_pal.primary,
+                              g_pal.bg_inset);
+                text(r.x + 74, r.y + 49, i ? "Save sound clips" : "Save photos", g_pal.text_primary, BM_FONT_24);
+                ui_draw_pill(rect(r.x + 472, r.y + 18, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
+                ui_mark_rect_dirty(r);
+            }
+        }
+        if (full) text(x + 24, y + 397, "The card always saves readings and motion grids.", g_pal.text_muted);
+    }
+}
+
+void footer(const UiRect& r) {
+    auto p = tab5_power_get_state();
+    auto imu = tab5_imu_get_state();
+    const auto live = capture::live();
+    char power[24] = "-- mW", temp[24] = "-- C", radio[48], wifi[8] = "--", ble[8] = "--";
+    if (p->ina226_available) snprintf(power, sizeof power, "%.0f mW", p->power_mw);
+    if (imu->available) snprintf(temp, sizeof temp, "%.1f C", imu->temp_c);
+    if (live.available & capture::Wifi) snprintf(wifi, sizeof wifi, "%u", live.wifiCount);
+    if (live.available & capture::Ble) snprintf(ble, sizeof ble, "%u", live.bleCount);
+    snprintf(radio, sizeof radio, "Wi-Fi %s  /  BLE %s", wifi, ble);
+    bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_ink);
+    bm_hline(r.x, r.y, r.w, g_pal.line);
+    bm_hline(r.x, r.y + r.h - 1, r.w, g_pal.line);
+    int y = r.y + r.h / 2;
+    ui_trace_icon(TraceIcon::Power, r.x + 16, y, g_pal.primary, g_pal.bg_ink);
+    text(r.x + 40, y, power, g_pal.text_primary);
+    ui_trace_icon(TraceIcon::Temp, r.x + r.w / 4, y, g_pal.primary, g_pal.bg_ink);
+    text(r.x + r.w / 4 + 24, y, temp, g_pal.text_primary);
+    text(r.x + r.w * 45 / 100, y, radio, g_pal.text_primary);
+    bool sd = tab5_storage_get_state()->sd_mounted;
+    ui_trace_icon(TraceIcon::Card, r.x + r.w - 112, y, sd ? g_pal.primary : g_pal.amber, g_pal.bg_ink);
+    text(r.x + r.w - 88, y, sd ? "microSD" : "Check SD", sd ? g_pal.text_primary : g_pal.amber);
+    ui_mark_rect_dirty(r);
+}
+
+void duration(int x, int y, uint32_t seconds, bool withSeconds) {
+    char value[28];
+    if (withSeconds)
+        snprintf(value, sizeof value, "%02lu:%02lu:%02lu", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    else
+        snprintf(value, sizeof value, "%02lu h  %02lu min", seconds / 3600, seconds / 60 % 60);
+    text(x, y, value, g_pal.primary, BM_FONT_40, BM_ALIGN_MID_CENTER);
+}
+
+void dashboard(const tab5_touch_state_t* t, bool full) {
+    const bool armed = capture::active(), port = ui_is_portrait();
+    const UiRect area = port ? rect(20, 176, 680, 460) : rect(28, 171, 786, 450);
+    const UiRect r = port ? rect(20, 716, 680, 540) : rect(840, 171, 410, 522);
+    const int x = r.x + 22, y = r.y, w = r.w - 44, mid = x + w / 2;
+    const UiRect indefinite = rect(x, y + 188, w / 2 - 6, 62);
+    const UiRect timer = rect(mid + 6, y + 188, w / 2 - 6, 62);
+    const UiRect options = rect(x, y + 265, w, 60);
+    const UiRect arm = rect(x, y + 345, w, 82);
+    const UiRect latest = rect(x, y + 444, w, 76);
+    auto state = capture::status();
+    if (!armed) {
+        if (ui_rect_tapped(timer, t, 0)) {
+            draft = minutes ? minutes : 60;
+            open_panel(TracePanel::Timer);
+            return;
+        }
+        if (ui_rect_tapped(indefinite, t, 0) && minutes) {
+            minutes = 0;
+            tab5_audio_play_sfx(TAB5_SFX_CLICK);
+            full = true;
+        }
+        if (ui_rect_tapped(options, t, 0)) {
+            draftPhotos = photos;
+            draftClips = clips;
+            open_panel(TracePanel::Options);
+            return;
+        }
+        if (ui_rect_tapped(latest, t, 0)) {
+            if (!tab5_storage_get_state()->sd_mounted && !state.loading) {
+                capture::testSensors();
+                ui_request_full_redraw();
+            } else
+                ui_trace_review(capture::sessionCount() > 0);
+            return;
+        }
+        if (ui_rect_tapped(arm, t, 0) && !state.loading) {
+            if (capture::start(minutes * 60, photos, clips)) photos = clips = false;
+            ui_request_full_redraw();
+            return;
+        }
+    } else if (ui_rect_tapped(arm, t, 0)) {
+        capture::stop();
+        state = capture::status();
+    }
+
+    ui_plots_frame(area, full, armed);
+    const auto now = tab5_hal_millis();
+    static capture::Phase phase;
+    static int count = -1;
+    static uint32_t elapsed, saved, findings;
+    static uint16_t sources;
+    static bool loading, mediaFull;
+    const int sessions = capture::sessionCount();
+    const bool changed = full || phase != state.phase || loading != state.loading || count != sessions ||
+                         mediaFull != state.mediaFull;
+    if (changed || now - lastDraw >= 1000) {
+        footer(rect(area.x, area.y + area.h + 6, area.w, port ? 58 : 66));
+        lastDraw = now;
+    }
+    auto accent = g_pal.primary, fg = g_pal.text_primary, bg = g_pal.bg_panel;
+    char buf[60];
+    if (!changed && armed) {
+        // Keep the stop control and fixed labels in the display buffer.
+        auto clear = [bg](const UiRect& field) {
+            bm_fill_rect(field.x, field.y, field.w, field.h, bg);
+            ui_mark_rect_dirty(field);
+        };
+        if (sources != state.available) {
+            sources = state.available;
+            clear(rect(x + w - 104, y + 20, 104, 42));
+            snprintf(buf, sizeof buf, "%d live", __builtin_popcount(sources));
+            text(x + w, y + 41, buf, g_pal.secondary, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+        if (elapsed != state.elapsed) {
+            elapsed = state.elapsed;
+            clear(rect(mid - 130, y + 107, 260, 62));
+            duration(mid, y + 137, state.duration ? state.duration - elapsed : elapsed, true);
+            if (state.duration) {
+                bm_fill_rect(x, y + 181, w * elapsed / state.duration, 4, accent);
+                tab5_fb_mark_dirty(x, y + 181, w, 4);
+            }
+        }
+        if (findings != state.findings) {
+            findings = state.findings;
+            clear(rect(x + w - 150, y + 206, 150, 38));
+            snprintf(buf, sizeof buf, "%lu", findings);
+            text(x + w, y + 224, buf, g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        }
+        if (saved != state.saved) {
+            saved = state.saved;
+            clear(rect(x + w - 150, y + 260, 150, 40));
+            snprintf(buf, sizeof buf, "%lu s", saved);
+            text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+        return;
+    }
+    if (!changed) return;
+    phase = state.phase;
+    count = sessions;
+    loading = state.loading;
+    elapsed = state.elapsed;
+    mediaFull = state.mediaFull;
+    sources = state.available;
+    findings = state.findings;
+    saved = state.saved;
+    bm_fill_rect(r.x, r.y, r.w, r.h, bg);
+    bm_fill_rect(r.x, r.y, r.w, 3, accent);
+    ui_mark_rect_dirty(r);
+    text(x, y + 41, armed ? (state.temporary ? "SENSOR TEST" : "CAPTURING") : "CAPTURE", fg, BM_FONT_24);
+    if (armed) {
+        const bool timed = state.duration > 0;
+        const auto activeCount = __builtin_popcount(state.available);
+        snprintf(buf, sizeof buf, "%d live", activeCount);
+        text(x + w, y + 41, buf, g_pal.secondary, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        text(mid, y + 90, timed ? "TIME LEFT" : "TIME RUNNING", g_pal.text_muted, BM_FONT_18,
+             BM_ALIGN_MID_CENTER);
+        duration(mid, y + 137, timed ? state.duration - state.elapsed : state.elapsed, true);
+        bm_fill_rect(x, y + 181, w, 4, g_pal.line);
+        if (timed) bm_fill_rect(x, y + 181, w * state.elapsed / state.duration, 4, accent);
+        text(x, y + 224, "Findings", fg, BM_FONT_24);
+        snprintf(buf, sizeof buf, "%lu", state.findings);
+        text(x + w, y + 224, buf, g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        if (state.temporary) {
+            text(x, y + 280, "Memory only", g_pal.amber);
+            text(x + w, y + 280, "No files", fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        } else {
+            text(x, y + 280, "Saved on card", g_pal.text_muted);
+            snprintf(buf, sizeof buf, "%lu s", state.saved);
+            text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+        if (state.mediaFull) text(x, y + 317, "Media limit. Readings continue.", g_pal.amber);
+        const bool saving = phase == capture::Phase::Stopping;
+        const char* action = state.temporary ? "END TEST" : saving ? "SAVING" : "STOP AND SAVE";
+        ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, false, BM_FONT_24);
+        center(latest, "Tap the dim screen to wake up.", g_pal.text_muted);
+        if (changed) {
+            bm_fill_rect(0, 78, g_fb_w, 70, g_pal.bg_topbar);
+            center(rect(0, 78, g_fb_w, 70),
+                   state.temporary                     ? "Test the sensors. Review shows the results once."
+                   : phase == capture::Phase::Starting ? "Checking the microSD card"
+                   : saving ? "Saving the capture"
+                            : "Keep the tablet still. The screen dims after 30 seconds.",
+                   fg);
+            tab5_fb_mark_dirty(0, 78, g_fb_w, 70);
+        }
+        return;
+    }
+
+    const bool card = tab5_storage_get_state()->sd_mounted;
+    text(x + w, y + 41,
+         loading ? "Reading card"
+         : card  ? "Card ready"
+                 : "Check card",
+         card ? g_pal.secondary : g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    if (minutes)
+        duration(mid, y + 123, minutes * 60, false);
+    else {
+        for (int i = 0; i < 360; i += 2) {
+            int dx = 36 * bm_cos_q14(i) / 16384, dy = 16 * bm_sin_q14(i * 2) / 16384;
+            bm_fill_circle(mid - 77 + dx, y + 122 + dy, 2, accent);
+        }
+        text(mid - 22, y + 123, "No timer", accent, BM_FONT_24);
+    }
+    button(indefinite, "Until I stop", !minutes, TraceIcon::Next);
+    button(timer, "Set timer", minutes, TraceIcon::Timer);
+    bm_draw_rect(x, options.y, w, options.h, g_pal.line);
+    ui_trace_icon(TraceIcon::Grid, x + 26, options.y + 30, accent, bg);
+    text(x + 50, options.y + 30, "Options", fg);
+    const char* mode = photos ? (clips ? "Photos + sound" : "Photos") : clips ? "Sound clips" : "Readings only";
+    text(x + w - 20, options.y + 30, mode, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    ui_draw_button(arm, loading ? "READING CARD" : "ARM ALL SENSORS", loading ? g_pal.text_muted : accent,
+                   g_pal.text_dark, false, BM_FONT_24);
+    bm_fill_circle(mid - 140, arm.y + 41, 9, g_pal.text_dark);
+    bm_hline(x, latest.y, w, g_pal.line);
+    if (!card && !loading) {
+        ui_trace_icon(TraceIcon::Timer, x + 16, latest.y + 38, accent, bg);
+        text(x + 42, latest.y + 38, "1 min test", fg);
+        text(x + w - 34, latest.y + 38, "Memory only", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        ui_trace_icon(TraceIcon::Next, x + w - 10, latest.y + 38, accent, bg);
+    } else if (state.error[0]) {
+        center(latest, state.error, g_pal.amber,
+               bm_text_width(state.error, BM_FONT_18) > w ? BM_FONT_14 : BM_FONT_18);
+    } else {
+        ui_trace_icon(TraceIcon::Folder, x + 16, latest.y + 38, accent, bg);
+        text(x + 48, latest.y + 38,
+             count  ? "Last capture"
+             : card ? "No captures yet"
+                    : "Tap to check the card",
+             fg);
+        capture::Session recent{};
+        if (count && capture::session(0, recent)) {
+            snprintf(buf, sizeof buf, "%lu found", recent.findings);
+            text(x + w - 36, latest.y + 38, buf, accent, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+        ui_trace_icon(TraceIcon::Next, x + w - 10, latest.y + 38, g_pal.text_muted, bg);
+    }
+}
+} // namespace
+
+TracePanel ui_trace_panel() {
+    return panel;
+}
+
+void ui_trace_home() {
+    panel = TracePanel::Main;
+    ui_request_full_redraw();
+}
+
+void ui_trace_review(bool latest) {
+    panel = TracePanel::Review;
+    ui_review_open(latest);
+    ui_request_full_redraw();
+}
+
+void ui_trace_frame(const tab5_touch_state_t* touch, bool full) {
+    switch (panel) {
+    case TracePanel::Main:
+        dashboard(touch, full);
+        break;
+    case TracePanel::Timer:
+    case TracePanel::Options:
+        settings(touch, full);
+        break;
+    case TracePanel::Review:
+        if (ui_review_frame(touch, full)) ui_trace_home();
+        break;
+    }
+}

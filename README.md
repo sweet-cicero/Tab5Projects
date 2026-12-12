@@ -1,10 +1,28 @@
 # GhostTrap for the M5Stack Tab5
 
-[Open Trace View](mockups/index.html#night/home) · [Watch the walkthrough with sound](docs/ghosttrap-preview.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
+[Open Trace View](mockups/index.html#night/home) · [Watch the boot animation with sound](docs/ghosttrap-boot.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
 
 GhostTrap has four interactive interface designs. **Home** opens in **Trace View**. The browser simulates the Tab5 sensors and microSD card. **Trap Cam** also has a separate test for a real browser camera.
 
-The [firmware](firmware) still uses the existing screens. The browser does not change the tablet. The Tab5 still needs firmware changes and a supervised overnight test.
+The [Tab5 firmware](firmware) opens **Trace View** after a three-second **Ghost Trap** animation. The tablet plays the startup sound automatically. **Help** explains each screen. The browser offers the other three designs for comparison.
+
+## Use the Tab5
+
+1. Insert a microSD card. If Home shows **Check card**, open **Review** and select **Refresh**.
+2. Put the tablet on a steady surface. Point the camera at a place with light.
+3. Select **Until I stop** or **Set timer**. The timer accepts one minute to 24 hours.
+4. To save photos or sound clips, ask everyone in the room first. Select **Options**. Select the files to save. Tap **Apply**.
+5. Tap **Arm all sensors**. The tablet checks the card before the timer starts.
+6. After 30 seconds, the screen dims. Tap once to wake the screen.
+7. To finish early, tap **Stop and save**. Wait for Review before you remove the card.
+
+The tablet saves readings and motion grids by default. Photo and sound options apply to one capture. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
+
+If the card is unavailable, tap **1 min test**. Move your hand in front of the camera. Tap **End test** or wait for Review. The test uses live sensors and temporary memory. The test does not write files.
+
+**Review** lists the latest 64 session folders. Select a time or filter by sensor. Use **Motion replay** to see which parts of the picture changed. **All readings** shows the saved data for each second. Stars clear when you switch sessions or restart the tablet.
+
+The card contains `GT/00000001/LOG.CSV` for the first session on an empty card. Continuous capture starts another folder every eight hours. A session can have up to 100 sets of media files. Review shows the BMP and WAV paths. Use a computer to open these files. The tablet does not format cards.
 
 ![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)
 
@@ -59,8 +77,7 @@ The local test measures image changes and brightness. The browser saves no camer
 | Compare | `C` | Show the same tool in four designs. Select a preview. |
 | Notes | `N` | Add notes for each design. Mark a favorite. Download all notes. |
 | Sound | `S` | Enable the original sound effects. Sound starts off. |
-| Radio call | `G` | Open the two-part guide to the current tool. |
-| Signal loss | `L` | Play the connection test. Select **Reconnect** to return. |
+| Replay boot with sound | `B` | Play the three-second title animation with sound. |
 | Rotate | `R` | Rotate the display. The padlock locks the orientation. |
 | Expand | `F` | Hide the review header and thumbnails. |
 | Return | `Esc` | Close the current popup or leave a view. |
@@ -106,8 +123,8 @@ Browser storage can differ between files, browsers, and server addresses. Use **
 | --- | --- |
 | [mockups/index.html](mockups/index.html) | Review page |
 | [mockups/ghosttrap](mockups/ghosttrap) | Displays, controls, motion analysis, logs, audio, and local fonts |
-| [mockups/previous.html](mockups/previous.html) | Previous viewer for the existing firmware |
-| [firmware](firmware) | Existing PlatformIO project |
+| [mockups/previous.html](mockups/previous.html) | Previous viewer for the original firmware |
+| [firmware](firmware) | Ghost Trap firmware for the Tab5 |
 
 Run the browser model tests with Node.js. The tests need no additional packages.
 
@@ -115,13 +132,21 @@ Run the browser model tests with Node.js. The tests need no additional packages.
 node --test tests/ghosttrap*.test.js
 ```
 
+To test the firmware logger on a computer, use Python 3, g++, and zlib. The tests use temporary folders and a simulated clock.
+
+```bash
+python3 tests/firmware/run.py
+```
+
 ---
 
 ## 4. Building & Flashing the M5Stack Tab5 Firmware
 
-The following steps apply to the existing firmware. The HTML review requires no firmware changes.
+The project uses matching Arduino and ESP-IDF FatFS headers. [The build script](firmware/exfat.py) enables exFAT in the build directory. The script leaves the SDK files unchanged.
 
-The firmware uses an RGB565 framebuffer and a 60 Hz main loop. The display driver updates changed 32 × 32 pixel tiles. A separate task polls the ST7123 touch panel. The BMI270 supplies orientation data. When the tablet lies flat, the firmware keeps the current orientation. A change in orientation must persist for 350 ms.
+The [audio generator](firmware/generate_boot_audio.js) uses Playwright and Chromium to render the startup sound. The project includes the 24 kHz mono PCM file. Normal builds use the file directly.
+
+The firmware uses an RGB565 framebuffer and a 60 Hz main loop. The display driver updates changed 32 × 32 pixel tiles. The pixel processing accelerator rotates full screens. A background task writes the log to the card. A separate task polls the ST7123 touch panel. The BMI270 supplies orientation data. When the tablet lies flat, the firmware keeps the current orientation. A change in orientation must persist for 350 ms.
 
 ### 4.1 Attached Hardware & Toolchain Notes
 - **Target Board:** M5Stack Tab5 (`ESP32-P4` revision `v1.3`, 16 MB QIO Flash, 32 MB PSRAM + `ESP32-C6` SDIO wireless co-processor).

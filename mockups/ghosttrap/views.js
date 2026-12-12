@@ -366,66 +366,12 @@
     </section>`;
   }
 
-  const briefings = {
-    home: [
-      'Set the tablet on a stable surface. Select Until I stop or Set timer. Select Arm all sensors.',
-      'Select Stop and review to finish early. Select a time to see the readings. Select a star to save a finding.',
-    ],
-    pke: [
-      'Set the tablet down. Select Capture. Choose a duration. Select Start capture.',
-      'Open Review. Select a session. Select a time to see which sensors changed.',
-    ],
-    evp: [
-      'Watch both microphone traces. The diamond moves toward the louder side.',
-      'Select Record 5 s. After the recording stops, select Reverse to hear the clip backward.',
-    ],
-    music: [
-      'Put the tablet on a flat surface. Select Arm music box. Wait three seconds.',
-      'Select Test step. The vibration starts the chime. The camera saves a test frame.',
-    ],
-    camera: [
-      'Select Motion only to hide the background. Select Arm trap to watch for movement.',
-      'Select Test motion. At 20% motion, the trap saves a change grid. Open Files to see the grid.',
-    ],
-    rf: [
-      'Select Lock baseline. The tablet stores the Wi-Fi signal levels for the room.',
-      'Select Test spike. Watch the power and temperature traces. The temperature sensor measures the chip.',
-    ],
-    port: [
-      'Select Bench sim to try the optional sensors. Select Tripwire to check the doorway.',
-      'Select Arm tripwire. Select Test spike to simulate a crossing. The tripwire stays active when you change tools.',
-    ],
-  };
-
-  function call(s) {
-    const tool = tools.find(t => t.id === s.tool);
-    const calling = s.callAt > 0;
-    const line = briefings[s.tool][s.page];
-    return `<section class="overlay radio-call ${calling ? 'calling' : 'connected'}" role="dialog" aria-label="Radio call">
-      <div class="call-body">
-        <div class="call-status">${icon('radio')}<strong>${calling ? 'Incoming call' : 'Channel open'}</strong>
-          <span>${s.freq.toFixed(2)} MHz</span>${action('help','Help','help','help-key')}</div>
-        <div class="radio-monitor">${plot('receiver',275,276,'Radio guide signal levels')}</div>
-        <div class="dispatch">
-          <div class="brief-title">${icon(tool.id)}${tool.name}</div>
-          ${plot('wave',540,85,'Radio signal trace')}
-          <p aria-live="polite">${calling ? 'Connecting…' : line}</p>
-        </div>
-        <div class="call-controls">
-          ${action('close','End call','close')}
-          <span>${two(s.page+1)} / 02</span>
-          ${s.page ? action('call','Replay','reset','primary') : action('continue','Next','right','primary',null,calling)}
-        </div>
-      </div>
-    </section>`;
-  }
-
   const home = [scope, dial, fieldMeter, traces];
   const labs = { home: monitor, evp, music, camera, rf, port };
   function render(root, s) {
     const concept = concepts[s.design];
     const display = s.captureView ? Ghost.captureScreen(s) : s.tool === 'pke' ? home[s.design](s) : labs[s.tool](s);
-    const overlay = s.panel === 'call' ? call(s) : s.panel === 'tuner' ? tuner(s) : s.panel ? archive(s) : '';
+    const overlay = s.panel === 'tuner' ? tuner(s) : s.panel ? archive(s) : '';
     root.className = 'tablet ' + concept.id + (s.portrait ? ' portrait' : '') + (s.night ? ' red' : '');
     root.dataset.tool = s.tool;
     root.style.setProperty('--accent', concept.color);

@@ -1,113 +1,34 @@
-/**
- * @file ui_manager.cpp
- * @brief Bare-Metal 60 FPS 4-Way Auto-Rotating Ghost-Rig Shell (`tab5_ui_init` / `tab5_ui_update`):
- *        - Landscape (`1280x720`): 78px Top Bar with `176x58` `[House + HOME]`, 6 Tool Tabs,
- *          `[Padlock + AUTO/LOCK]` Orientation Lock, `[RED/PHOS]` Theme Toggle, Clock & Battery.
- *        - Portrait (`720x1280`): Handheld Vertical PKE Tricorder Shell with 78px Top Bar
- *          (`176x58` `[House + HOME]`, Tool Title, `148x58` `[AUTO/LOCK]`, `112x58` `[RED/PHOS]`, Battery)
- *          + 86px Bottom Thumb-Reach 6-Tool Dock (`120x86` buttons: `PKE`, `EVP`, `BOX`, `CAM`, `RF`, `PORT A`).
- */
-
 #include "ui_common.h"
+#include "ui_trace.h"
+#include "ui_help.h"
+#include "tab5_capture.h"
 
 UiGhostPalette g_pal;
 
-static Tab5ScreenId       s_active_screen       = TAB5_SCREEN_HOME;
-static bool               s_full_redraw_pending = true;
-static bool               s_night_red_mode      = false;
-static tab5_orientation_t s_last_orient         = TAB5_ORIENT_LANDSCAPE;
-static int16_t            s_last_fb_w           = 0;
-static int16_t            s_last_fb_h           = 0;
-
-static int      s_cached_sec      = -1;
-static int      s_cached_min      = -1;
-static int      s_cached_hr       = -1;
-static int32_t  s_cached_bat_pct  = -1;
-static int      s_cached_bat_chg  = -1;
-static int      s_cached_locked   = -1;
-static bool     s_prev_home_held  = false;
-
-static const char* kLandTabLabels[TAB5_SCREEN_COUNT] = {
-    "PKE HUB", "EVP LAB", "MUSIC BOX", "TRAP CAM", "RF/DRAIN", "PORT A"
-};
-
-static const char* kPortDockLabels[TAB5_SCREEN_COUNT] = {
-    "PKE", "EVP", "BOX", "CAM", "RF", "PORT A"
-};
-
-/* Shared Top-Left [House + HOME] Button (176x58 visual, 196x92 corner touch zone!) */
-static const UiRect kHomeVisualBtn = { 10, 10, 176, 58 };
-static const UiRect kHomeTouchZone = { 0,  0,  196, 92 };
-
-/* Landscape (1280x720) Topbar Geometry */
-static const UiRect kLandLockBtn   = { 842,  10, 128, 58 };
-static const UiRect kLandLockTouch = { 836,  0,  136, 92 };
-static const UiRect kLandThemeBtn  = { 976,  10, 94,  58 };
-static const UiRect kLandThemeTch  = { 972,  0,  102, 92 };
-static const UiRect kLandClockPill = { 1076, 14, 102, 50 };
-static const UiRect kLandBattPill  = { 1184, 14, 86,  50 };
-
-static inline UiRect land_tab_visual_rect(int idx) {
-    /* 6 tabs x 102 px + 5 x 5 px gap = 637 px (x = 196..833), h = 58 px */
-    return UiRect{ (int16_t)(196 + idx * 107), 10, 102, 58 };
-}
-static inline UiRect land_tab_touch_rect(int idx) {
-    return UiRect{ (int16_t)(196 + idx * 107), 0, 107, 92 };
-}
-
-/* Portrait (720x1280) Topbar + Bottom Dock Geometry */
-static const UiRect kPortTitleBox  = { 192, 10, 150, 58 };
-static const UiRect kPortLockBtn   = { 348, 10, 146, 58 };
-static const UiRect kPortLockTouch = { 344, 0,  154, 92 };
-static const UiRect kPortThemeBtn  = { 502, 10, 114, 58 };
-static const UiRect kPortThemeTch  = { 498, 0,  122, 92 };
-static const UiRect kPortBattPill  = { 624, 14, 86,  50 };
-
-static inline UiRect port_dock_visual_rect(int idx) {
-    return UiRect{ (int16_t)(4 + idx * 120), (int16_t)(1280 - UI_PORTRAIT_DOCK_H + 8), 112, 70 };
-}
-static inline UiRect port_dock_touch_rect(int idx) {
-    return UiRect{ (int16_t)(idx * 120), (int16_t)(1280 - UI_PORTRAIT_DOCK_H - 10), 120, (int16_t)(UI_PORTRAIT_DOCK_H + 10) };
-}
+static Tab5ScreenId s_active_screen = TAB5_SCREEN_TRACE;
+static bool s_full_redraw_pending = true;
+static bool s_night_red_mode;
+static bool s_help;
+static bool s_dim;
+static uint32_t s_last_touch;
+static tab5_orientation_t s_last_orient;
+static int16_t s_last_fb_w, s_last_fb_h;
 
 static void apply_palette(bool night_red) {
     if (!night_red) {
-        g_pal = UiGhostPalette{
-            BM_RGB565(0x04, 0x0C, 0x07),
-            BM_RGB565(0x07, 0x16, 0x0D),
-            BM_RGB565(0x0A, 0x1E, 0x12),
-            BM_RGB565(0x12, 0x34, 0x1F),
-            BM_RGB565(0x02, 0x08, 0x04),
-            BM_RGB565(0x10, 0x2A, 0x19),
-            BM_RGB565(0x1F, 0x52, 0x30),
-            BM_RGB565(0xE8, 0xFF, 0xEE),
-            BM_RGB565(0x7D, 0xBD, 0x92),
-            BM_RGB565(0x03, 0x0B, 0x05),
-            BM_RGB565(0x18, 0xFF, 0x6D),
-            BM_RGB565(0x00, 0xF5, 0xB8),
-            BM_RGB565(0xFF, 0xB8, 0x00),
-            BM_RGB565(0xFF, 0x28, 0x44),
-            BM_RGB565(0xFF, 0xB8, 0x00)
-        };
+        g_pal = UiGhostPalette{BM_RGB565(6, 15, 25),    BM_RGB565(11, 25, 39),    BM_RGB565(15, 32, 47),
+                               BM_RGB565(20, 45, 65),   BM_RGB565(6, 17, 28),     BM_RGB565(24, 51, 69),
+                               BM_RGB565(43, 72, 94),   BM_RGB565(235, 246, 255), BM_RGB565(161, 187, 206),
+                               BM_RGB565(4, 20, 32),    BM_RGB565(107, 214, 255), BM_RGB565(98, 235, 198),
+                               BM_RGB565(255, 194, 97), BM_RGB565(255, 105, 120), BM_RGB565(107, 214, 255)};
         tab5_display_set_brightness(235);
     } else {
-        g_pal = UiGhostPalette{
-            BM_RGB565(0x0B, 0x02, 0x04),
-            BM_RGB565(0x18, 0x04, 0x07),
-            BM_RGB565(0x21, 0x06, 0x0A),
-            BM_RGB565(0x36, 0x0B, 0x12),
-            BM_RGB565(0x06, 0x01, 0x02),
-            BM_RGB565(0x2D, 0x09, 0x0F),
-            BM_RGB565(0x62, 0x15, 0x20),
-            BM_RGB565(0xFF, 0xD4, 0xD8),
-            BM_RGB565(0xC8, 0x64, 0x70),
-            BM_RGB565(0x10, 0x02, 0x03),
-            BM_RGB565(0xFF, 0x2E, 0x44),
-            BM_RGB565(0xFF, 0x70, 0x24),
-            BM_RGB565(0xFF, 0x9E, 0x18),
-            BM_RGB565(0xFF, 0x48, 0x62),
-            BM_RGB565(0xFF, 0x96, 0x00)
-        };
+        g_pal =
+            UiGhostPalette{BM_RGB565(0x0B, 0x02, 0x04), BM_RGB565(0x18, 0x04, 0x07), BM_RGB565(0x21, 0x06, 0x0A),
+                           BM_RGB565(0x36, 0x0B, 0x12), BM_RGB565(0x06, 0x01, 0x02), BM_RGB565(0x2D, 0x09, 0x0F),
+                           BM_RGB565(0x62, 0x15, 0x20), BM_RGB565(0xFF, 0xD4, 0xD8), BM_RGB565(0xC8, 0x64, 0x70),
+                           BM_RGB565(0x10, 0x02, 0x03), BM_RGB565(0xFF, 0x2E, 0x44), BM_RGB565(0xFF, 0x70, 0x24),
+                           BM_RGB565(0xFF, 0x9E, 0x18), BM_RGB565(0xFF, 0x48, 0x62), BM_RGB565(0xFF, 0x96, 0x00)};
         tab5_display_set_brightness(65);
     }
 }
@@ -138,15 +59,13 @@ void ui_request_full_redraw(void) {
 }
 
 void ui_navigate(Tab5ScreenId screen, bool play_click) {
-    if (screen < TAB5_SCREEN_HOME || screen >= TAB5_SCREEN_COUNT) {
-        return;
-    }
-    if (s_active_screen != screen) {
-        s_active_screen       = screen;
+    if (screen < TAB5_SCREEN_HOME || screen >= TAB5_SCREEN_COUNT || capture::active()) return;
+    if (s_active_screen != screen || s_help || ui_trace_panel() != TracePanel::Main) {
+        s_active_screen = screen;
         s_full_redraw_pending = true;
-        if (play_click) {
-            tab5_audio_play_sfx(TAB5_SFX_CLICK);
-        }
+        s_help = false;
+        ui_trace_home();
+        if (play_click) tab5_audio_play_sfx(TAB5_SFX_CLICK);
     }
 }
 
@@ -183,19 +102,11 @@ bool ui_rect_held(const UiRect& r, const tab5_touch_state_t* touch, int16_t* out
 }
 
 void ui_draw_screen_bg(void) {
-    int16_t work_h = ui_is_portrait() ? (g_fb_h - UI_TOPBAR_H - UI_PORTRAIT_DOCK_H) : (g_fb_h - UI_TOPBAR_H);
-    bm_fill_rect(0, UI_TOPBAR_H, g_fb_w, work_h, g_pal.bg_ink);
-    uint16_t grid_col = bm_blend565(g_pal.primary, g_pal.bg_ink, 16);
-    for (int16_t x = 64; x < g_fb_w; x += 128) {
-        bm_vline(x, UI_TOPBAR_H, work_h, grid_col);
-    }
-    for (int16_t y = UI_TOPBAR_H + 90; y < UI_TOPBAR_H + work_h; y += 116) {
-        bm_hline(0, y, g_fb_w, grid_col);
-    }
+    bm_fill_rect(0, UI_TOPBAR_H, g_fb_w, g_fb_h - UI_TOPBAR_H, g_pal.bg_ink);
 }
 
 void ui_draw_panel(const UiRect& r, uint16_t top_accent, bool highlighted, int16_t radius) {
-    uint16_t fill   = highlighted ? g_pal.bg_elevated : g_pal.bg_panel;
+    uint16_t fill = highlighted ? g_pal.bg_elevated : g_pal.bg_panel;
     uint16_t border = highlighted ? (top_accent ? top_accent : g_pal.primary) : g_pal.line;
     bm_draw_card(r.x, r.y, r.w, r.h, radius, fill, border, top_accent);
     if (highlighted) {
@@ -208,13 +119,8 @@ void ui_draw_inset(const UiRect& r, int16_t radius) {
     bm_stroke_round_rect(r.x, r.y, r.w, r.h, radius, g_pal.line);
 }
 
-void ui_draw_button(const UiRect& r,
-                    const char* label,
-                    uint16_t bg_col,
-                    uint16_t text_col,
-                    bool pressed_visual,
-                    BmFontId font,
-                    int16_t radius) {
+void ui_draw_button(const UiRect& r, const char* label, uint16_t bg_col, uint16_t text_col, bool pressed_visual,
+                    BmFontId font, int16_t radius) {
     uint16_t fill = pressed_visual ? bm_blend565(UI_WHITE, bg_col, 95) : bg_col;
     bm_fill_round_rect(r.x, r.y, r.w, r.h, radius, fill);
     if (pressed_visual) {
@@ -223,17 +129,14 @@ void ui_draw_button(const UiRect& r,
     bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, label, text_col, fill, font, BM_ALIGN_MID_CENTER);
 }
 
-void ui_draw_pill(const UiRect& r,
-                  const char* label,
-                  uint16_t accent_col,
-                  bool selected,
-                  BmFontId font,
+void ui_draw_pill(const UiRect& r, const char* label, uint16_t accent_col, bool selected, BmFontId font,
                   int16_t radius) {
     if (selected) {
         bm_fill_round_rect(r.x, r.y, r.w, r.h, radius, accent_col);
-        bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, label, g_pal.text_dark, accent_col, font, BM_ALIGN_MID_CENTER);
+        bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, label, g_pal.text_dark, accent_col, font,
+                       BM_ALIGN_MID_CENTER);
     } else {
-        uint16_t fill   = bm_blend565(accent_col, g_pal.bg_panel, 30);
+        uint16_t fill = bm_blend565(accent_col, g_pal.bg_panel, 30);
         uint16_t border = bm_blend565(accent_col, g_pal.line, 135);
         bm_fill_round_rect(r.x, r.y, r.w, r.h, radius, fill);
         bm_stroke_round_rect(r.x, r.y, r.w, r.h, radius, border);
@@ -241,8 +144,8 @@ void ui_draw_pill(const UiRect& r,
     }
 }
 
-void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h,
-                       float norm_0_1, uint16_t fill_col, uint16_t track_col) {
+void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h, float norm_0_1, uint16_t fill_col,
+                       uint16_t track_col) {
     uint16_t trk = (track_col != 0) ? track_col : g_pal.bg_track;
     float n = ui_clampf(norm_0_1, 0.0f, 1.0f);
     int16_t rad = h / 2;
@@ -255,8 +158,8 @@ void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h,
     }
 }
 
-void ui_draw_bipolar_bar(int16_t x, int16_t y, int16_t w, int16_t h,
-                         float norm_neg1_to_1, uint16_t pos_col, uint16_t neg_col) {
+void ui_draw_bipolar_bar(int16_t x, int16_t y, int16_t w, int16_t h, float norm_neg1_to_1, uint16_t pos_col,
+                         uint16_t neg_col) {
     float n = ui_clampf(norm_neg1_to_1, -1.0f, 1.0f);
     int16_t rad = h / 2;
     int16_t mid = x + w / 2;
@@ -277,258 +180,186 @@ void ui_draw_lab_header(const char* title, const char* subtitle, uint16_t accent
     bm_draw_string(31, 117, subtitle, g_pal.text_muted, g_pal.bg_ink, BM_FONT_14, BM_ALIGN_TOP_LEFT);
 }
 
-static bool handle_shell_touch(const tab5_touch_state_t* touch) {
-    if (!touch) return false;
-    const bool portrait = ui_is_portrait();
+// Home has a separate navigation row. Tools keep the full drawing area below the header.
+static bool main_screen() {
+    return s_active_screen == TAB5_SCREEN_TRACE && ui_trace_panel() == TracePanel::Main;
+}
 
-    /* 1. Top-Left HOME Touch Zone (0..196 x 0..92 in BOTH Landscape & Portrait!) */
-    if (s_active_screen != TAB5_SCREEN_HOME) {
-        if (ui_rect_tapped(kHomeTouchZone, touch, 0)) {
-            ui_navigate(TAB5_SCREEN_HOME, true);
-            return true;
-        }
-    } else if (ui_rect_tapped(kHomeTouchZone, touch, 0)) {
-        tab5_ghost_play_geiger_click(3);
+static const char* const tools[] = {"HOME",     "PKE METER",  "EVP LAB", "MUSIC BOX",
+                                    "TRAP CAM", "RF & DRAIN", "PORT A"};
+static const char* const short_names[] = {"HOME", "PKE", "EVP", "BOX", "CAM", "RF", "PORT A"};
+
+static UiRect tab_rect(int i) {
+    const bool compact = !main_screen() && !ui_is_portrait();
+    const int w = compact ? 772 : g_fb_w;
+    const int top =
+        compact ? 0 : (ui_is_portrait() && !main_screen() ? g_fb_h - UI_PORTRAIT_DOCK_H : UI_TOPBAR_H);
+    const int h = compact ? UI_TOPBAR_H : (ui_is_portrait() ? UI_PORTRAIT_DOCK_H : 70);
+    return {(int16_t)(w * i / 7), (int16_t)top, (int16_t)(w * (i + 1) / 7 - w * i / 7), (int16_t)h};
+}
+
+static void draw_tabs() {
+    for (int i = 0; i < 7; ++i) {
+        const auto r = tab_rect(i);
+        const bool short_tab = r.w < 150;
+        const bool active = (i == 0 ? TAB5_SCREEN_TRACE : (Tab5ScreenId)(i - 1)) == s_active_screen;
+        const uint16_t bg = active ? g_pal.bg_elevated : g_pal.bg_ink;
+        const uint16_t c = active ? g_pal.primary : g_pal.text_primary;
+        bm_fill_rect(r.x, r.y, r.w, r.h, bg);
+        bm_hline(r.x, r.y + r.h - 1, r.w, g_pal.line);
+        bm_vline(r.x + r.w - 1, r.y + 12, r.h - 24, g_pal.line);
+        if (active) bm_fill_rect(r.x, r.y + r.h - 4, r.w, 4, g_pal.primary);
+        const int cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const char* name = short_tab ? short_names[i] : tools[i];
+        int offset = short_tab ? 0 : bm_text_width(name, BM_FONT_18) / 2 + 6;
+        ui_trace_icon((TraceIcon)i, cx - offset, cy - (short_tab ? 13 : 0), c, bg);
+        bm_draw_string(cx + (short_tab ? 0 : 19), cy + (short_tab ? 17 : 0), name, c, bg, BM_FONT_18,
+                       BM_ALIGN_MID_CENTER);
     }
+}
 
-    /* 2. Orientation Lock Button `[AUTO / LOCKED]` */
-    const UiRect& lock_zone = portrait ? kPortLockTouch : kLandLockTouch;
-    if (ui_rect_tapped(lock_zone, touch, 0)) {
-        bool new_lock = !tab5_display_is_orientation_locked();
-        tab5_display_set_orientation_lock(new_lock);
-        tab5_audio_play_tone(new_lock ? 880 : 523, 60);
+enum class Key { Help, Night, Lock, Review, Home };
+static UiRect key(Key k) {
+    int x = g_fb_w - (ui_is_portrait() ? 374 : 470);
+    switch (k) {
+    case Key::Help:
+        return {(int16_t)x, 0, 112, 78};
+    case Key::Night:
+        return {(int16_t)(x + 112), 0, 72, 78};
+    case Key::Lock:
+        return {(int16_t)(x + 184), 0, 72, 78};
+    case Key::Review:
+        return {(int16_t)(x - 156), 0, 156, 78};
+    default:
+        return {0, 0, 152, 78};
+    }
+}
+
+static bool shell_touch(const tab5_touch_state_t* t) {
+    if (!t || s_help) return false;
+    const bool armed = capture::active();
+    auto tapped = [&](Key k) { return ui_rect_tapped(key(k), t, 0); };
+    if (tapped(Key::Help)) {
+        s_help = true;
+        const auto panel = ui_trace_panel();
+        ui_help_open(s_active_screen, panel == TracePanel::Review, armed,
+                     panel == TracePanel::Timer     ? 1
+                     : panel == TracePanel::Options ? 2
+                                                    : 0);
+        ui_request_full_redraw();
         return true;
     }
-
-    /* 3. Night-Red / Phosphor-Green Quick Toggle */
-    const UiRect& theme_zone = portrait ? kPortThemeTch : kLandThemeTch;
-    if (ui_rect_tapped(theme_zone, touch, 0)) {
+    if (tapped(Key::Night)) {
         ui_toggle_night_red();
         return true;
     }
-
-    /* 4. 6 Tool Switcher Tabs (Top Bar in Landscape, Bottom Thumb Dock in Portrait!) */
-    for (int i = 0; i < (int)TAB5_SCREEN_COUNT; ++i) {
-        UiRect tz = portrait ? port_dock_touch_rect(i) : land_tab_touch_rect(i);
-        if (ui_rect_tapped(tz, touch, 0)) {
-            ui_navigate((Tab5ScreenId)i, true);
-            return true;
-        }
+    if (tapped(Key::Lock)) {
+        tab5_display_set_orientation_lock(!tab5_display_is_orientation_locked());
+        return true;
     }
-
+    if (armed) return false;
+    if (main_screen() && tapped(Key::Review)) {
+        ui_trace_review(false);
+        return true;
+    }
+    if (!main_screen() && (s_active_screen == TAB5_SCREEN_TRACE || ui_is_portrait()) && tapped(Key::Home)) {
+        ui_navigate(TAB5_SCREEN_TRACE);
+        return true;
+    }
+    if (main_screen() || s_active_screen != TAB5_SCREEN_TRACE) {
+        for (int i = 0; i < 7; ++i)
+            if (ui_rect_tapped(tab_rect(i), t, 0)) {
+                ui_navigate(i == 0 ? TAB5_SCREEN_TRACE : (Tab5ScreenId)(i - 1));
+                return true;
+            }
+    }
     return false;
 }
 
-static void draw_home_corner_button(bool held_visual) {
-    bm_fill_rect(kHomeVisualBtn.x, kHomeVisualBtn.y, kHomeVisualBtn.w, kHomeVisualBtn.h, g_pal.bg_topbar);
-    if (s_active_screen == TAB5_SCREEN_HOME) {
-        bm_fill_round_rect(10, 12, 54, 54, 12, g_pal.primary);
-        bm_draw_string(37, 39, "PKE", g_pal.text_dark, g_pal.primary, BM_FONT_18, BM_ALIGN_MID_CENTER);
-        bm_draw_string(72, 28, "DONNIE'S", g_pal.amber, g_pal.bg_topbar, BM_FONT_14, BM_ALIGN_MID_LEFT);
-        bm_draw_string(72, 50, "GHOST RIG", g_pal.text_primary, g_pal.bg_topbar, BM_FONT_18, BM_ALIGN_MID_LEFT);
-    } else {
-        uint16_t bg = held_visual ? UI_WHITE : g_pal.home_btn;
-        bm_fill_round_rect(kHomeVisualBtn.x, kHomeVisualBtn.y, kHomeVisualBtn.w, kHomeVisualBtn.h, 14, bg);
-        bm_stroke_round_rect2(kHomeVisualBtn.x, kHomeVisualBtn.y, kHomeVisualBtn.w, kHomeVisualBtn.h, 14, UI_WHITE);
-        bm_draw_house_icon(kHomeVisualBtn.x + 32, kHomeVisualBtn.y + 29, 28, g_pal.text_dark, bg);
-        bm_draw_string(kHomeVisualBtn.x + 110, kHomeVisualBtn.y + 29, "HOME",
-                       g_pal.text_dark, bg, BM_FONT_24, BM_ALIGN_MID_CENTER);
-    }
-}
-
-static void draw_lock_button(const UiRect& r, bool locked) {
-    uint16_t bg = locked ? g_pal.amber : g_pal.bg_panel;
-    uint16_t fg = locked ? g_pal.text_dark : g_pal.primary;
-    bm_fill_round_rect(r.x, r.y, r.w, r.h, 12, bg);
-    bm_stroke_round_rect2(r.x, r.y, r.w, r.h, 12, locked ? UI_WHITE : g_pal.primary);
-
-    bm_draw_lock_icon(r.x + 22, r.y + r.h / 2 + 1, locked, fg, bg);
-    bm_draw_string(r.x + 36 + (r.w - 40) / 2, r.y + r.h / 2,
-                   locked ? "LOCKED" : "AUTO",
-                   fg, bg, BM_FONT_18, BM_ALIGN_MID_CENTER);
-}
-
-static void draw_batt_pill(const UiRect& r, int32_t pct, bool chg) {
-    uint16_t bcol = (pct <= 20) ? g_pal.alert : (chg ? g_pal.primary : g_pal.secondary);
-    bm_fill_round_rect(r.x, r.y, r.w, r.h, 10, g_pal.bg_panel);
-    bm_stroke_round_rect(r.x, r.y, r.w, r.h, 10, g_pal.line);
-
-    int16_t bx = r.x + 7;
-    int16_t by = r.y + 16;
-    bm_draw_rect(bx, by, 22, 18, g_pal.text_muted);
-    bm_fill_rect(bx + 22, by + 5, 3, 8, g_pal.text_muted);
-    int16_t fw = (int16_t)((16 * pct) / 100);
-    if (fw > 0) bm_fill_rect(bx + 3, by + 3, fw, 12, bcol);
-
-    char bbuf[12];
-    snprintf(bbuf, sizeof(bbuf), "%d%%", (int)pct);
-    bm_draw_string(r.x + 58, r.y + 25, bbuf, bcol, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_MID_CENTER);
-}
-
-static void draw_portrait_title_clock(int hr, int mn, int sc) {
-    bm_fill_rect(kPortTitleBox.x, kPortTitleBox.y, kPortTitleBox.w, kPortTitleBox.h, g_pal.bg_topbar);
-    bm_draw_string(kPortTitleBox.x + kPortTitleBox.w / 2, 24,
-                   kLandTabLabels[(int)s_active_screen],
-                   g_pal.primary, g_pal.bg_topbar, BM_FONT_18, BM_ALIGN_MID_CENTER);
-    char cbuf[16];
-    snprintf(cbuf, sizeof(cbuf), "%02d:%02d:%02d", hr, mn, sc);
-    bm_draw_string(kPortTitleBox.x + kPortTitleBox.w / 2, 52,
-                   cbuf, g_pal.text_muted, g_pal.bg_topbar, BM_FONT_14, BM_ALIGN_MID_CENTER);
-}
-
-static void draw_landscape_clock_pill(int hr, int mn, int sc) {
-    bm_fill_round_rect(kLandClockPill.x, kLandClockPill.y, kLandClockPill.w, kLandClockPill.h, 10, g_pal.bg_panel);
-    bm_stroke_round_rect(kLandClockPill.x, kLandClockPill.y, kLandClockPill.w, kLandClockPill.h, 10, g_pal.line);
-    char cbuf[16];
-    snprintf(cbuf, sizeof(cbuf), "%02d:%02d:%02d", hr, mn, sc);
-    bm_draw_string(kLandClockPill.x + kLandClockPill.w / 2,
-                   kLandClockPill.y + kLandClockPill.h / 2,
-                   cbuf, g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
-}
-
-static void draw_portrait_bottom_dock(void) {
-    int16_t dy = g_fb_h - UI_PORTRAIT_DOCK_H;
-    bm_fill_rect(0, dy, g_fb_w, UI_PORTRAIT_DOCK_H, g_pal.bg_topbar);
-    bm_hline(0, dy, g_fb_w, g_pal.primary);
-    bm_hline(0, dy + 1, g_fb_w, g_pal.line);
-
-    for (int i = 0; i < (int)TAB5_SCREEN_COUNT; ++i) {
-        UiRect tr = port_dock_visual_rect(i);
-        bool active = ((int)s_active_screen == i);
-        if (active) {
-            bm_fill_round_rect(tr.x, tr.y, tr.w, tr.h, 13, g_pal.primary);
-            bm_stroke_round_rect2(tr.x, tr.y, tr.w, tr.h, 13, UI_WHITE);
-            bm_draw_string(tr.x + tr.w / 2, tr.y + tr.h / 2, kPortDockLabels[i],
-                           g_pal.text_dark, g_pal.primary, BM_FONT_18, BM_ALIGN_MID_CENTER);
-        } else {
-            bm_fill_round_rect(tr.x, tr.y, tr.w, tr.h, 13, g_pal.bg_panel);
-            bm_stroke_round_rect(tr.x, tr.y, tr.w, tr.h, 13, g_pal.line);
-            bm_draw_string(tr.x + tr.w / 2, tr.y + tr.h / 2, kPortDockLabels[i],
-                           g_pal.text_primary, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
-        }
-    }
-}
-
-static void update_shell_bars(const tab5_touch_state_t* touch, bool full_redraw) {
-    const tab5_rtc_time_t*    rtc    = tab5_rtc_get_time();
-    const tab5_power_state_t* pwr    = tab5_power_get_state();
-    const bool                port   = ui_is_portrait();
-    const bool                locked = tab5_display_is_orientation_locked();
-
-    bool home_held = (s_active_screen != TAB5_SCREEN_HOME) && ui_rect_held(kHomeTouchZone, touch, nullptr, nullptr, 0);
-
-    int hr = 0, mn = 0, sc = 0;
-    if (rtc) {
-        hr = rtc->hour % 24u;
-        mn = rtc->minute % 60u;
-        sc = rtc->second % 60u;
-    } else {
-        uint32_t tot = tab5_hal_millis() / 1000u;
-        hr = (int)((tot / 3600u) % 24u);
-        mn = (int)((tot / 60u) % 60u);
-        sc = (int)(tot % 60u);
-    }
-
-    int32_t pct = pwr ? pwr->battery_percent : 95;
-    if (pct < 0) pct = 0;
-    if (pct > 100) pct = 100;
-    bool chg = pwr ? pwr->is_charging : true;
-
-    const UiRect& lock_btn  = port ? kPortLockBtn  : kLandLockBtn;
-    const UiRect& theme_btn = port ? kPortThemeBtn : kLandThemeBtn;
-    const UiRect& batt_pill = port ? kPortBattPill : kLandBattPill;
-
-    if (full_redraw) {
-        bm_fill_rect(0, 0, g_fb_w, UI_TOPBAR_H, g_pal.bg_topbar);
+static void header(bool full) {
+    static int last_min = -1, last_pct = -1, last_count = -1, last_lock = -1;
+    const auto* rtc = tab5_rtc_get_time();
+    const auto* p = tab5_power_get_state();
+    int minute = rtc->available ? rtc->hour * 60 + rtc->minute : -1;
+    int pct = p->ina226_available ? p->battery_percent : -1;
+    bool port = ui_is_portrait(), locked = tab5_display_is_orientation_locked();
+    int count = capture::sessionCount();
+    auto bg = g_pal.bg_topbar, fg = g_pal.text_primary, accent = g_pal.primary;
+    if (full) {
+        bm_fill_rect(0, 0, g_fb_w, UI_TOPBAR_H, bg);
         bm_hline(0, UI_TOPBAR_H - 1, g_fb_w, g_pal.line);
-        bm_hline(0, UI_TOPBAR_H - 2, g_fb_w, g_pal.primary);
-
-        draw_home_corner_button(home_held);
-        draw_lock_button(lock_btn, locked);
-
-        uint16_t tbg = s_night_red_mode ? KII_LED_5_RED : KII_LED_1_GREEN;
-        bm_fill_round_rect(theme_btn.x, theme_btn.y, theme_btn.w, theme_btn.h, 12, tbg);
-        bm_stroke_round_rect(theme_btn.x, theme_btn.y, theme_btn.w, theme_btn.h, 12, UI_WHITE);
-        bm_draw_string(theme_btn.x + theme_btn.w / 2, theme_btn.y + theme_btn.h / 2,
-                       s_night_red_mode ? "RED" : "GRN",
-                       g_pal.text_dark, tbg, BM_FONT_18, BM_ALIGN_MID_CENTER);
-
-        draw_batt_pill(batt_pill, pct, chg);
-
-        if (!port) {
-            for (int i = 0; i < (int)TAB5_SCREEN_COUNT; ++i) {
-                UiRect tr = land_tab_visual_rect(i);
-                bool active = ((int)s_active_screen == i);
-                if (active) {
-                    bm_fill_round_rect(tr.x, tr.y, tr.w, tr.h, 12, g_pal.primary);
-                    bm_stroke_round_rect2(tr.x, tr.y, tr.w, tr.h, 12, UI_WHITE);
-                    bm_draw_string(tr.x + tr.w / 2, tr.y + tr.h / 2, kLandTabLabels[i],
-                                   g_pal.text_dark, g_pal.primary, BM_FONT_14, BM_ALIGN_MID_CENTER);
-                } else {
-                    bm_fill_round_rect(tr.x, tr.y, tr.w, tr.h, 12, g_pal.bg_panel);
-                    bm_stroke_round_rect(tr.x, tr.y, tr.w, tr.h, 12, g_pal.line);
-                    bm_draw_string(tr.x + tr.w / 2, tr.y + tr.h / 2, kLandTabLabels[i],
-                                   g_pal.text_primary, g_pal.bg_panel, BM_FONT_14, BM_ALIGN_MID_CENTER);
-                }
+        if (main_screen()) {
+            ui_trace_icon(TraceIcon::Home, 32, 38, accent, bg);
+            bm_draw_string(56, 38, port ? "TRAP" : "GHOST TRAP", accent, bg, BM_FONT_24, BM_ALIGN_MID_LEFT);
+            if (!port || capture::active()) {
+                int x = port ? 150 : 264;
+                auto c = capture::active() ? g_pal.amber : g_pal.secondary;
+                bm_fill_circle(x, 38, 5, c);
+                bm_draw_string(x + 16, 38, capture::active() ? "ARMED" : "READY", c, bg, BM_FONT_18,
+                               BM_ALIGN_MID_LEFT);
             }
-            draw_landscape_clock_pill(hr, mn, sc);
-        } else {
-            draw_portrait_title_clock(hr, mn, sc);
-            draw_portrait_bottom_dock();
+        } else if (s_active_screen == TAB5_SCREEN_TRACE || port) {
+            ui_trace_icon(TraceIcon::Home, 30, 38, accent, bg);
+            bm_draw_string(54, 38, "HOME", accent, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
+            auto panel = ui_trace_panel();
+            const char* title = s_active_screen != TAB5_SCREEN_TRACE ? short_names[s_active_screen + 1]
+                                : panel == TracePanel::Review        ? "REVIEW"
+                                : panel == TracePanel::Timer         ? "TIMER"
+                                                                     : "OPTIONS";
+            bm_draw_string(165, 38, title, fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         }
-
-        s_prev_home_held = home_held;
-        s_cached_locked  = locked ? 1 : 0;
-        s_cached_hr      = hr;
-        s_cached_min     = mn;
-        s_cached_sec     = sc;
-        s_cached_bat_pct = pct;
-        s_cached_bat_chg = chg ? 1 : 0;
-        return;
+        auto h = key(Key::Help);
+        ui_trace_icon(TraceIcon::Help, h.x + 18, 38, accent, bg);
+        bm_draw_string(h.x + 42, 38, "HELP", fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        ui_trace_icon(TraceIcon::Night, key(Key::Night).x + 36, 38, fg, bg);
+        if (!capture::active() && (main_screen() || s_active_screen != TAB5_SCREEN_TRACE)) draw_tabs();
     }
-
-    if (home_held != s_prev_home_held) {
-        s_prev_home_held = home_held;
-        draw_home_corner_button(home_held);
-        ui_mark_rect_dirty(kHomeVisualBtn);
+    if ((full || last_count != count) && main_screen() && !capture::active()) {
+        const auto r = key(Key::Review);
+        bm_fill_rect(r.x, 8, r.w, 60, bg);
+        ui_trace_icon(TraceIcon::Folder, r.x + 17, 38, fg, bg);
+        bm_draw_string(r.x + 38, 38, "REVIEW", fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        char buf[12];
+        snprintf(buf, sizeof buf, "%02d", count);
+        if (count < 100) bm_draw_string(r.x + 115, 38, buf, accent, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        ui_mark_rect_dirty(r);
     }
-    if ((locked ? 1 : 0) != s_cached_locked) {
-        s_cached_locked = locked ? 1 : 0;
-        draw_lock_button(lock_btn, locked);
-        ui_mark_rect_dirty(lock_btn);
+    if (full || last_lock != locked) {
+        auto r = key(Key::Lock);
+        bm_fill_rect(r.x, 8, r.w, 60, bg);
+        ui_trace_icon(TraceIcon::Padlock, r.x + 36, 38, locked ? g_pal.amber : fg, bg);
+        ui_mark_rect_dirty(r);
     }
-    if (sc != s_cached_sec || mn != s_cached_min || hr != s_cached_hr) {
-        s_cached_hr  = hr;
-        s_cached_min = mn;
-        s_cached_sec = sc;
+    if (full || last_min != minute || last_pct != pct) {
+        int x = key(Key::Lock).x + 72;
+        bm_fill_rect(x, 8, g_fb_w - x, 60, bg);
+        bm_vline(x, 22, 32, g_pal.line);
+        ui_trace_icon(TraceIcon::Power, x + 24, 38, accent, bg);
+        char buf[20];
+        snprintf(buf, sizeof buf, "%d%%", pct);
+        bm_draw_string(x + 44, 38, pct < 0 ? "--" : buf, pct >= 0 && pct <= 20 ? g_pal.alert : fg, bg, BM_FONT_18,
+                       BM_ALIGN_MID_LEFT);
         if (!port) {
-            draw_landscape_clock_pill(hr, mn, sc);
-            ui_mark_rect_dirty(kLandClockPill);
-        } else {
-            draw_portrait_title_clock(hr, mn, sc);
-            ui_mark_rect_dirty(kPortTitleBox);
+            snprintf(buf, sizeof buf, "%02d:%02d", minute / 60, minute % 60);
+            bm_draw_string(g_fb_w - 30, 38, minute < 0 ? "--:--" : buf, fg, bg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
+        tab5_fb_mark_dirty(x, 8, g_fb_w - x, 60);
     }
-    if (pct != s_cached_bat_pct || (chg ? 1 : 0) != s_cached_bat_chg) {
-        s_cached_bat_pct = pct;
-        s_cached_bat_chg = chg ? 1 : 0;
-        draw_batt_pill(batt_pill, pct, chg);
-        ui_mark_rect_dirty(batt_pill);
-    }
+    last_min = minute;
+    last_pct = pct;
+    last_count = count;
+    last_lock = locked;
 }
 
 extern "C" void tab5_ui_init(void) {
     bm_gfx_init();
-    s_night_red_mode      = false;
+    s_night_red_mode = false;
     apply_palette(false);
-    s_active_screen       = TAB5_SCREEN_HOME;
+    s_active_screen = TAB5_SCREEN_TRACE;
     s_full_redraw_pending = true;
-    s_last_orient         = tab5_display_get_orientation();
-    s_last_fb_w           = 0;
-    s_last_fb_h           = 0;
-    s_cached_sec          = -1;
-    s_cached_bat_pct      = -1;
-    s_cached_locked       = -1;
+    s_last_orient = tab5_display_get_orientation();
+    s_last_fb_w = 0;
+    s_last_fb_h = 0;
 
     ui_home_init();
     ui_evp_init();
@@ -538,7 +369,7 @@ extern "C" void tab5_ui_init(void) {
     ui_grove_init();
 }
 
-extern "C" void tab5_ui_update(void) {
+static void draw_frame(bool prepare) {
     int16_t cur_w = (int16_t)tab5_display_width();
     int16_t cur_h = (int16_t)tab5_display_height();
     if (cur_w <= 0 || cur_h <= 0) {
@@ -552,9 +383,9 @@ extern "C" void tab5_ui_update(void) {
 
     tab5_orientation_t cur_orient = tab5_display_get_orientation();
     if (cur_orient != s_last_orient || cur_w != s_last_fb_w || cur_h != s_last_fb_h) {
-        s_last_orient         = cur_orient;
-        s_last_fb_w           = cur_w;
-        s_last_fb_h           = cur_h;
+        s_last_orient = cur_orient;
+        s_last_fb_w = cur_w;
+        s_last_fb_h = cur_h;
         s_full_redraw_pending = true;
     }
 
@@ -564,16 +395,42 @@ extern "C" void tab5_ui_update(void) {
     if (dt_ms > 80) dt_ms = 80;
     float dt_sec = (float)dt_ms * 0.001f;
 
-    handle_shell_touch(touch);
-
+    static bool was_active;
+    bool armed = capture::active();
+    const uint32_t now = tab5_hal_millis();
+    if (was_active != armed) {
+        s_last_touch = now;
+        s_help = false;
+        s_full_redraw_pending = true;
+        if (!armed && capture::status().phase == capture::Phase::Done) ui_trace_review(true);
+        was_active = armed;
+    }
+    if (touch && (touch->primary_down || touch->primary_just_pressed)) s_last_touch = now;
+    if (armed && !s_help && now - s_last_touch >= 30000) {
+        if (!s_dim) tab5_display_set_brightness(5);
+        s_dim = true;
+        return;
+    }
+    static const tab5_touch_state_t empty{};
+    if (s_dim) {
+        s_dim = false;
+        tab5_display_set_brightness(s_night_red_mode ? 65 : 235);
+        s_full_redraw_pending = true;
+        touch = &empty;
+    }
+    if (prepare || shell_touch(touch)) touch = &empty;
     const bool full = s_full_redraw_pending;
     s_full_redraw_pending = false;
-
-    if (full) {
-        ui_draw_screen_bg();
-    }
-
-    switch (s_active_screen) {
+    if (full) ui_draw_screen_bg();
+    if (s_help) {
+        if (full) header(true);
+        if (ui_help_frame(touch, full)) {
+            s_help = false;
+            ui_request_full_redraw();
+        }
+    } else {
+        header(full);
+        switch (s_active_screen) {
         case TAB5_SCREEN_HOME:
             ui_home_update(touch, dt_sec, full);
             break;
@@ -592,15 +449,22 @@ extern "C" void tab5_ui_update(void) {
         case TAB5_SCREEN_GROVE:
             ui_grove_update(touch, dt_sec, full);
             break;
-        default:
-            ui_home_update(touch, dt_sec, full);
+        case TAB5_SCREEN_TRACE:
+            ui_trace_frame(touch, full);
             break;
+        default:
+            break;
+        }
     }
+    if (full) tab5_fb_mark_all_dirty();
+    if (!prepare) tab5_fb_present_dirty();
+}
 
-    update_shell_bars(touch, full);
+void ui_prepare_home() {
+    tab5_ui_init();
+    draw_frame(true);
+}
 
-    if (full) {
-        tab5_fb_mark_all_dirty();
-    }
-    tab5_fb_present_dirty();
+extern "C" void tab5_ui_update(void) {
+    draw_frame(false);
 }

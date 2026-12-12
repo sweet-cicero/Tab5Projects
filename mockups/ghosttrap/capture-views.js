@@ -89,11 +89,13 @@
           <div class="inputs">${inputs.map(([symbol,title])=>`<span>${icon(symbol)}${title}</span>`).join('')}</div>
           <div class="section-title">Options<span>Silent during capture</span></div>
           <div class="capture-options">
-            ${row('audio','5 s clips','radioWaves',s.saveAudio)}
-            ${row('frames','Image files','camera',s.saveFrames)}
+            ${row('audio','Save sound clips','radioWaves',s.saveAudio)}
+            ${row('frames','Save images','camera',s.saveFrames)}
             ${row('dim','Auto dim','moon',s.dim)}
           </div>
-          <p>Set the tablet on a stable surface. Point the camera at a lit area. Ask before you record anyone.</p>
+          <p class="option-help">${s.saveAudio
+            ? 'Review can play a 5 s test clip for each of the first 100 findings.'
+            : 'Capture saves sound levels only. Turn on Save sound clips for playback.'}</p>
         </div>
         <aside class="setup-status">
           <div class="section-title">Tab5 checks<span>Simulation</span></div>
@@ -102,7 +104,7 @@
           ${check('microSD','Ready','card')}
           ${check('Port A',s.source === 'off' ? 'No sensor' : portName(s),'port')}
           <div class="space-check"><strong>${estimate} MB</strong><span>${s.duration?'Estimate for':'8 h with'} 100 findings</span></div>
-          <p>${s.storage ? 'The preview saves simulated sessions in this browser.' : 'Browser storage is unavailable. Export before you close the page.'}</p>
+          <p>${s.storage ? 'This browser stores simulated readings, sounds, and images. Ask before you record anyone on the tablet.' : 'Browser storage is unavailable. Export before you close the page.'}</p>
         </aside>
       </div>
       <footer class="capture-buttons">${action('demo','Night demo · 8 h','sweep')+action('start','Start capture','rec','primary')}</footer>`;
@@ -203,11 +205,42 @@
     return e.sources.length === 1 ? 'One sensor changed' : e.sources.length + ' sensors changed together';
   }
 
+  const hasImage = e => e.frame && Boolean(e.trail?.[7]);
+
+  function mediaSummary(e) {
+    const media = [];
+    if (e.clip) media.push('Sound clip');
+    if (hasImage(e)) media.push('Image');
+    if (e.trail) media.push(media.length ? 'Replay' : 'Motion replay');
+    return media.join(' · ') || 'Readings only';
+  }
+
+  function media(s,e) {
+    const r = s.run;
+    if (r.camera && e.trail) return `<button class="replay-card" data-act="frame">
+      ${plot('log-motion',336,196,'Motion replay for the selected finding')}
+      <span>${icon('play')}Motion replay</span>
+    </button>`;
+    if (e.clip) return `<div class="event-media">
+      <div class="sound-summary">Simulated sound<span data-play-time>0.0 / 5 s</span></div>
+      <div class="sound-graph">${plot('log-audio',600,110,'Five-second sound clip')}</div>
+      ${action('listen',s.listen?'Stop sound':'Play sound',s.listen?'stop':'play','primary',s.listen)}
+    </div>`;
+    const tip = r.camera ? 'This camera log contains motion and brightness readings only.' :
+      !r.audio ? 'Capture saved no clip. Next time, open Capture. Under Options, turn on <b>Save sound clips</b>.' :
+      r.events.indexOf(e)>=100 ? 'Capture saves clips for the first 100 findings in each log.' :
+      'The log has no sound clip for this finding.';
+    return `<div class="event-media level-only">
+      <strong>${icon('muted')}${r.camera?'No audio in this log':'Sound level only'}</strong>
+      <p>${tip}</p>
+    </div>`;
+  }
+
   function details(s,list,e) {
     const r=s.run;
     const results = list.map((item,i) => `<button class="finding" data-act="event" data-value="${i}" aria-pressed="${e===item}">
       ${icon(item.saved ? 'star' : channels.find(c=>item.sources.includes(c.id))?.icon || 'port')}
-      <time>${stamp(r,item.at)}</time><span>${sourceNames(item,r)}</span>${icon('right')}
+      <time>${stamp(r,item.at)}</time><span>${sourceNames(item,r)}<small>${mediaSummary(item)}</small></span>${icon('right')}
     </button>`).join('');
     const values = r.rows[e.at];
     return `<div class="result-columns">
@@ -220,17 +253,17 @@
             ${r.camera ? `<div class="event-channel"><span>Motion</span><b>${values[0]}%</b>${plot('log-0',330,39,'Changed area')}</div>
               <div class="event-channel"><span>Light</span><b>${values[1]}%</b>${plot('log-1',330,39,'Brightness level')}</div>
               <div class="event-channel"><span>Trigger</span><b>${r.threshold}%</b></div>
-              <div class="event-channel"><span>Source</span><b>Camera</b></div>` :
+              <div class="event-channel"><span>Audio</span><b>Off</b></div>` :
             channels.map((c,i)=>`<div class="event-channel" style="--cc:${c.color}">
               <span>${c.name}</span><b>${values[i+1]}<small>${c.unit}</small></b>
               ${plot('log-'+i,330,39,c.name+' level around the finding')}</div>`).join('')}
           </div>
-          ${e.trail ? `<button class="replay-card" data-act="frame">
-            ${plot('log-motion',336,196,'Motion replay for the selected finding')}
-            <span>${icon('play')}${e.note==='light'?'Light change':e.sources.includes('motion')?'Motion replay':'Test frame'}</span>
-          </button>` : ''}
+          ${media(s,e)}
         </div>
-        <div class="event-actions">${action('detail','All readings','trend')+ (e.clip ? action('listen',s.listen?'Stop':'Play clip',s.listen?'stop':'play','',s.listen):'')}
+        <div class="event-actions">
+          ${hasImage(e) ? action('image','View image','camera') : ''}
+          ${!r.camera && e.trail ? action('frame','Motion replay','motion') : ''}
+          ${action('detail','All readings','trend')}
           ${action('event:'+(s.cursor-1),'Prev','left','',null,s.cursor===0)}${action('event:'+(s.cursor+1),'Next','right','',null,s.cursor===list.length-1)}
         </div>
       </section>
@@ -252,7 +285,7 @@
           r.events.length ? 'Select All to see the complete list.' : 'No sensor reached its trigger level.')}
           ${r.events.length ? action('channel:all','Show all','grid') : r.elapsed ? action('time:0','See readings','trend') : action('setup','New capture','rec')}</div>`}
       </div>
-      <footer class="review-foot"><span>${test(s,r)} · ${status(r)} · ${span(r.elapsed)}${gaps ? ' · Gaps' : ''}${r.part>1?' · Part '+r.part:''}</span>
+      <footer class="review-foot"><span>${r.camera?'Local camera':'Simulated readings'} · ${s.unsaved.has(r.id)?'Memory only':status(r)} · ${span(r.elapsed)}${gaps ? ' · Gaps' : ''}${r.part>1?' · Part '+r.part:''}</span>
         ${action('remove','Delete','trash')+action('download','Export','download','primary')}</footer>`;
   }
 
@@ -273,6 +306,24 @@
       </div>
       <footer class="capture-buttons">
         ${[-60,-1,1,60].map(n => action('time:'+(t+n),(n>0?'+':'−')+Math.abs(n)+' s',n<0?'left':'right','',null,n<0?t===0:t===r.elapsed-1)).join('')}
+      </footer>`;
+  }
+
+  function image(s) {
+    const r = s.run, e = matching(s)[s.cursor];
+    return `${header('Saved image','camera','Simulation',back())}
+      <div class="frame-body">
+        <div class="frame-grid">${plot('log-image',640,360,'Simulated grayscale image at the trigger time')}</div>
+        <aside class="frame-info">
+          <div class="section-title">${stamp(r,e.at)}<span>Simulated image</span></div>
+          ${check('File type','BMP','camera')}
+          ${check('Image size','640 × 360','grid')}
+          <p>This image shows the test grid at the trigger time. Bright cells show changes. The browser took no photo.</p>
+          <p>Export includes this image in the frames folder.</p>
+        </aside>
+      </div>
+      <footer class="capture-buttons">
+        ${action('detail','All readings','trend')+action('frame','Motion replay','motion','primary')}
       </footer>`;
   }
 
@@ -301,7 +352,7 @@
       <footer class="capture-buttons">${action('return','Keep session','left','primary')+action('confirm','Delete session','trash')}</footer>`;
   }
 
-  const pages = { timer, setup, live, list:library, results, detail:readings, frame, remove };
+  const pages = { timer, setup, live, list:library, results, detail:readings, frame, image, remove };
   function captureScreen(s) {
     return `<div class="session-page page-${s.captureView}">${pages[s.captureView](s)}</div>`;
   }
@@ -310,6 +361,13 @@
     if (type==='live') {
       if (s.liveReading) Ghost.motion.draw(canvas,s.liveReading,s.night?'red':'trail');
       return;
+    }
+    if (type === 'audio' && s.listen) {
+      const graph = canvas.parentElement;
+      graph.style.setProperty('--played',s.audioTime/50+'%');
+      const clock = canvas.closest('.event-media').querySelector('[data-play-time]');
+      const text = (s.audioTime/1000).toFixed(1)+' / 5 s';
+      if (clock.textContent !== text) clock.textContent = text;
     }
     if (type !== 'motion' && canvas.dataset.drawn) return;
     const ctx=canvas.getContext('2d');
@@ -345,6 +403,32 @@
       return;
     }
     canvas.dataset.drawn='true';
+    if (type==='audio') {
+      // Use the same sample function as the speaker and WAV export.
+      ctx.fillStyle=accent;
+      for (let x=0;x<w;x+=5) {
+        let peak=0;
+        for (let i=0;i<32;i++) peak=Math.max(peak,Math.abs(Ghost.clipSample((x+i*5/32)*5/w,selected)));
+        const size=Math.max(3,Math.min(1,peak*2.8)*h);
+        ctx.fillRect(x,(h-size)/2,3,size);
+      }
+      return;
+    }
+    if (type==='image') {
+      const frame=ctx.createImageData(w,h);
+      let i=0;
+      for (let y=0;y<h;y++) {
+        for (let x=0;x<w;x++) {
+          const pixel=Ghost.framePixel(x,y,selected);
+          frame.data[i++]=pixel;
+          frame.data[i++]=pixel;
+          frame.data[i++]=pixel;
+          frame.data[i++]=255;
+        }
+      }
+      ctx.putImageData(frame,0,0);
+      return;
+    }
     if (type==='overview') {
       for(let x=0;x<w;x+=3) {
         const first = Math.floor(x/w*rows.length);

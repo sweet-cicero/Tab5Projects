@@ -179,6 +179,7 @@
     if (on) {
       if (!boot.hidden) endBoot();
       stopCamera();
+      if (s.listen) session.action('listen');
       session.closePanel();
       session.stopTape();
       GhostSound.stop();
@@ -305,7 +306,8 @@
   }
 
   function reviewAction(name,index) {
-    if (s.helpOpen) help.close(false);
+    const keepGuide = help.guideOpen && (name === 'rotate' || name === 'expand');
+    if (s.helpOpen && !keepGuide) help.close(false);
     if (s.captureView === 'live' && ['boot','sound','compare'].includes(name)) {
       notify('Capture is silent. Stop Capture to use this control.');
       return;
@@ -324,7 +326,10 @@
       case 'concept': select(Number(index)); break;
       case 'compare': comparison(!compare); break;
       case 'rotate': orient((rotation + 90) % 360); break;
-      case 'expand': expand(); break;
+      case 'expand':
+        expand();
+        if (keepGuide) help.refresh();
+        break;
       case 'sound': sound(); break;
       case 'notes': showNotes(); break;
       case 'close': notes.close(); break;
@@ -386,9 +391,15 @@
     if (['tool','sessions','home','demo'].includes(name)) stopCamera();
     if (name === 'download') { downloadSession(); return; }
     if (name === 'import') { byId('log-picker').click(); return; }
-    if (name === 'listen' && !s.sound) { sound().then(() => {
-      if (s.sound && s.captureView === 'results') interact('listen');
-    }); return; }
+    if (name === 'listen' && !s.sound) {
+      const event = Ghost.matching(s)[s.cursor];
+      // A different finding can become active while the browser starts audio.
+      sound().then(() => {
+        if (s.sound && !s.listen && !compare && !document.hidden && s.captureView === 'results' &&
+            Ghost.matching(s)[s.cursor] === event) interact('listen');
+      });
+      return;
+    }
     if (!s.panel) previousAction = name;
     session.action(name, value);
     session.tick(0);
@@ -432,7 +443,7 @@
       else if (s.panel) interact('close');
       else if (s.captureView === 'timer') interact('cancelTime');
       else if (s.captureView === 'live') interact(s.asleep ? 'wake' : 'sleep');
-      else if (s.captureView) interact(['detail','frame','remove'].includes(s.captureView) ? 'return' : 'home');
+      else if (s.captureView) interact(['detail','frame','image','remove'].includes(s.captureView) ? 'return' : 'home');
       else if (expanded) expand();
       return;
     }
@@ -466,6 +477,7 @@
     if (s.captureView !== 'live') lastFrame = 0;
     if (document.hidden) {
       stopCamera();
+      if (s.listen) session.action('listen');
       session.capture.checkpoint();
       GhostSound.stop();
       if (s.mode !== 'record') session.stopTape();

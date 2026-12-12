@@ -175,11 +175,11 @@
 
   function createCapture(s, message, invalidate) {
     const records = [];
-    let tickMs = 0, quietMs = 0, audioLeft = 0, camera = null;
+    let tickMs = 0, quietMs = 0, camera = null;
     Object.assign(s, {
       records, unsaved: new Set(), liveReading: null, cameraThreshold: 10, run: null, captureView: '',
       duration: 0, timer: 28800, draft: 28800, timerFrom: '', saveAudio: false, saveFrames: false, dim: true,
-      replay: true, frameIndex: 7, asleep: false, channel: 'all', cursor: 0, storage: true, listen: false, testPending: false,
+      replay: true, frameIndex: 7, asleep: false, channel: 'all', cursor: 0, storage: true, listen: false, audioTime: 0, testPending: false,
     });
 
     try {
@@ -215,7 +215,7 @@
 
     function silence() {
       GhostSound.stop();
-      audioLeft = 0;
+      s.audioTime = 0;
       s.listen = false;
     }
 
@@ -273,6 +273,8 @@
 
     function start(demo) {
       const time = new Date();
+      // Review has no setup screen. Its demo includes examples of both file types.
+      const examples = demo && s.captureView === 'list';
       if (demo) {
         time.setDate(time.getDate() - 1);
         time.setHours(22,0,0,0);
@@ -280,7 +282,7 @@
       const id = Math.max(Date.now(), (records[0]?.id || 0) + 1);
       s.run = {
         id, part: 1, start: time.getTime(), offset: -time.getTimezoneOffset(), duration: demo ? 28800 : s.duration,
-        elapsed: 0, status: 'running', demo, audio: s.saveAudio, frames: s.saveFrames,
+        elapsed: 0, status: 'running', demo, audio: examples || s.saveAudio, frames: examples || s.saveFrames,
         port: portKey(s), rows: [], events: [],
       };
       if (s.webcam && !demo) {
@@ -317,7 +319,7 @@
     }
 
     function tick(ms) {
-      if (s.listen && (audioLeft -= ms) <= 0) { silence(); invalidate(); }
+      if (s.listen && (s.audioTime += ms) >= 5000) { silence(); invalidate(); }
       if (s.captureView !== 'live') return;
       const r = s.run;
       tickMs += ms;
@@ -409,15 +411,19 @@
           save();
           break;
         case 'listen':
-          if (event?.clip && s.sound) {
+          if (s.captureView !== 'results' || !event?.clip) break;
+          if (s.sound) {
+            // Keep the interface tone out of the clip.
+            GhostSound.stop();
             s.listen = true;
-            audioLeft = 5000;
+            s.audioTime = 0;
             GhostSound.playEvent(event);
           } else message('Turn on sound to hear the clip.');
           break;
         case 'detail': s.second = event?.at || 0; view('detail'); break;
         case 'time': s.second = Math.max(0, Math.min(r.elapsed - 1, Number(value))); view('detail'); break;
-        case 'frame': s.replay = true; s.frameIndex = 7; view('frame'); break;
+        case 'image': if (event?.frame && event.trail?.[7]) view('image'); break;
+        case 'frame': if (event?.trail) { s.replay = true; s.frameIndex = 7; view('frame'); } break;
         case 'freeze': s.replay = !s.replay; break;
         case 'position': s.replay = false; s.frameIndex = Number(value); break;
         case 'return': view('results'); break;

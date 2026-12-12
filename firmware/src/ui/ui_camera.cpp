@@ -52,10 +52,25 @@ void ui_camera_init(void) {
     s_filter = TAB5_CAM_FILTER_COUNT;
 }
 
-static void draw_preview(const tab5_camera_state_t* cam, bool live, bool motion) {
+static void draw_preview(const tab5_camera_state_t* cam, bool live, bool motion, bool full) {
     constexpr int16_t w = TAB5_CAM_PREVIEW_W, h = TAB5_CAM_PREVIEW_H;
+    bool direct = false;
     if (live) {
-        bm_blit_rgb565(kViewX, kViewY, w, h, cam->frame_rgb565);
+        // The corner marks need the first and last 34 rows. Send complete
+        // tile rows between the marks directly from the camera to the panel.
+        constexpr int top = (kViewY + 34 + 31) & ~31;
+        constexpr int bottom = (kViewY + h - 34) & ~31;
+        const uint16_t* frame = cam->frame_rgb565;
+        direct = !full && s_flash <= 0 &&
+                 tab5_fb_present_preview(frame + (top - kViewY) * w, kViewX, top, w, bottom - top);
+        if (direct) {
+            bm_blit_rgb565(kViewX, kViewY, w, top - kViewY, frame);
+            bm_blit_rgb565(kViewX, bottom, w, kViewY + h - bottom, frame + (bottom - kViewY) * w);
+            tab5_fb_mark_dirty(kViewX, kViewY, w, top - kViewY);
+            tab5_fb_mark_dirty(kViewX, bottom, w, kViewY + h - bottom);
+        } else {
+            bm_blit_rgb565(kViewX, kViewY, w, h, frame);
+        }
         uint16_t color = s_flash > 0 ? UI_WHITE : (motion ? g_pal.amber : g_pal.primary);
         for (int i = 0; i < 4; ++i) {
             int16_t x = kViewX + ((i & 1) ? w - 12 : 10);
@@ -70,7 +85,7 @@ static void draw_preview(const tab5_camera_state_t* cam, bool live, bool motion)
                        cam && cam->sensor_detected ? "Waiting for a camera frame" : "No camera detected",
                        g_pal.text_muted, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_MID_CENTER);
     }
-    tab5_fb_mark_dirty(kViewX, kViewY, w, h);
+    if (!direct) tab5_fb_mark_dirty(kViewX, kViewY, w, h);
 }
 
 static void draw_motion(int score, bool armed) {
@@ -221,7 +236,7 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
     const uint32_t photos = cam ? cam->snapshot_count : 0;
     if (full_redraw || photos != s_photos) draw_photos();
     if (full_redraw || frame != s_frame || live != s_live || filter != s_filter || flashing != (s_flash > 0)) {
-        draw_preview(cam, live, score >= kMotionLimit);
+        draw_preview(cam, live, score >= kMotionLimit, full_redraw);
     }
     s_live = live;
     s_busy = busy;

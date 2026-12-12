@@ -205,19 +205,26 @@ static void IRAM_ATTR flush_dsi_dirty_bands(uint16_t* dsi_fb, uint64_t band_mask
     }
 }
 
-// Use a single hardware transfer for a screen change. Small updates use the tile map.
-static bool present_full(uint8_t rotation) {
+static bool present_block(const uint16_t* pixels, int x, int y, int w, int h) {
     if (!s_rotation) return false;
+    const uint8_t rotation = s_dsi_ir;
     ppa_srm_oper_config_t op{};
-    op.in.buffer = s_work_fb;
-    op.in.pic_w = op.in.block_w = s_fb_w;
-    op.in.pic_h = op.in.block_h = s_fb_h;
+    op.in.buffer = pixels;
+    op.in.pic_w = op.in.block_w = w;
+    op.in.pic_h = op.in.block_h = h;
     op.in.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
     op.out.buffer = s_dsi_fb;
     op.out.buffer_size = kDsiW * kDsiH * sizeof(uint16_t);
     op.out.pic_w = kDsiW;
     op.out.pic_h = kDsiH;
     op.out.srm_cm = PPA_SRM_COLOR_MODE_RGB565;
+    // Transform the block origin as well as the pixels within the block.
+    switch (rotation) {
+        case 0: op.out.block_offset_x = x;            op.out.block_offset_y = y;            break;
+        case 1: op.out.block_offset_x = kDsiW-y-h;    op.out.block_offset_y = x;            break;
+        case 2: op.out.block_offset_x = kDsiW-x-w;    op.out.block_offset_y = kDsiH-y-h;    break;
+        case 3: op.out.block_offset_x = y;            op.out.block_offset_y = kDsiH-x-w;    break;
+    }
     // The panel rotation counts clockwise. The accelerator counts counterclockwise.
     op.rotation_angle = (ppa_srm_rotation_angle_t)((4 - rotation) & 3);
     op.scale_x = op.scale_y = 1.0f;
@@ -227,6 +234,17 @@ static bool present_full(uint8_t rotation) {
     s_rotation = nullptr;
     Serial.println("[TAB5-FB] The display will use the tile renderer.");
     return false;
+}
+
+extern "C" bool tab5_fb_present_preview(const uint16_t* pixels, int x, int y, int w, int h) {
+    if (s_full_frame || !pixels || !s_dsi_fb || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+        x > s_fb_w - w || y > s_fb_h - h || (y | h) % kTileSize != 0) return false;
+    // The tile renderer runs next. A dirty tile can overwrite a direct transfer.
+    const uint64_t rows = ((1ULL << (h / kTileSize)) - 1) << (y / kTileSize);
+    for (int col = x / kTileSize; col <= (x + w - 1) / kTileSize; ++col) {
+        if (s_dirty_col_rows[col] & rows) return false;
+    }
+    return present_block(pixels, x, y, w, h);
 }
 
 extern "C" void IRAM_ATTR tab5_fb_present_dirty(void) {
@@ -242,7 +260,7 @@ extern "C" void IRAM_ATTR tab5_fb_present_dirty(void) {
     uint64_t dirty_py_bands = 0;
     if (s_full_frame) {
         s_full_frame = false;
-        if (present_full(ir)) {
+        if (present_block(s_work_fb, 0, 0, s_fb_w, s_fb_h)) {
             memset(s_dirty_col_rows,0,sizeof(s_dirty_col_rows));
             g_prof_pres_us = esp_timer_get_time() - t0;
             return;

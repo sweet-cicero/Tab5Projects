@@ -295,6 +295,8 @@ void                      tab5_display_set_orientation(tab5_orientation_t orient
 uint16_t*                 tab5_fb_get_backbuffer(void);
 void                      tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h);
 void                      tab5_fb_mark_all_dirty(void);
+// Use only for a preview with no overlays. Redraw all pixels on a screen change.
+bool                      tab5_fb_present_preview(const uint16_t* pixels, int x, int y, int w, int h);
 void                      tab5_fb_present_dirty(void);
 const tab5_touch_state_t* tab5_touch_get_state(void);
 uint8_t                   tab5_touch_get_points(tab5_touch_point_t out_points[TAB5_MAX_TOUCH_POINTS]);

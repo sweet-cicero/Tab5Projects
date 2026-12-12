@@ -23,7 +23,7 @@ window.Ghost = (() => {
     music: '<path d="M9 17V6l12-3v12M9 9l12-3"/><ellipse cx="6" cy="18" rx="3.1" ry="2.5"/><ellipse cx="18" cy="15" rx="3.1" ry="2.5"/>',
     camera: '<path d="M2 7h5l2-3h6l2 3h5v13H2z"/><circle cx="12" cy="13" r="4"/><path d="M18 10h.5"/>',
     rf: '<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="m12 12 7.5-7.5M15 2.6a10 10 0 1 0 6.4 6.3M13 6a6 6 0 1 0 5 5"/>',
-    port: '<path d="M8 2v5m8-5v5M5 7h14v5l-4 5H9l-4-5zM12 17v5M5 10h14"/>',
+    port: '<g stroke="none"><path fill="#ff5558" d="M1 5h22v14h-4v-3h-2v3H7v-3H5v3H1z"/><path fill="#4d0b14" d="M3 7h18v9H3z"/><path fill="#fff" d="M5 10h2v3H5zm4 0h2v3H9zm4 0h2v3h-2zm4 0h2v3h-2z"/></g>',
     moon: '<path d="M21 14A9.2 9.2 0 0 1 10 3a9.2 9.2 0 1 0 11 11Z"/>',
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
     lock: '<rect x="5" y="10" width="14" height="11" rx="1"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3"/>',

@@ -59,17 +59,15 @@ void ui_trace_icon(TraceIcon icon, int x, int y, uint16_t c, uint16_t bg) {
         bm_fill_circle(x, y, 2, c);
         line(0, 0, 10, -10);
         break;
-    case TraceIcon::Port:
-        line(-5, -11, -5, -4);
-        line(5, -11, 5, -4);
-        line(-10, -4, 10, -4);
-        line(-8, -4, -8, 2);
-        line(8, -4, 8, 2);
-        line(-8, 2, -3, 7);
-        line(8, 2, 3, 7);
-        line(-3, 7, 3, 7);
-        line(0, 7, 0, 12);
+    case TraceIcon::Port: {
+        // The red HY2.0-4P socket has four contacts and two key slots along its lower edge.
+        constexpr uint16_t shell = BM_RGB565(255, 85, 88);
+        bm_fill_rect(x - 14, y - 8, 28, 16, shell);
+        bm_fill_rect(x - 11, y - 5, 22, 10, BM_RGB565(77, 11, 20));
+        for (int i : {-9, -3, 3, 9}) bm_fill_rect(x + i - 1, y - 2, 2, 4, UI_WHITE);
+        for (int i : {-8, 5}) bm_fill_rect(x + i, y + 5, 3, 3, bg);
         break;
+    }
     case TraceIcon::Folder:
         box(-11, -6, 23, 16);
         line(-10, -7, -10, -10);

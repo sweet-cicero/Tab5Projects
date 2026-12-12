@@ -20,14 +20,18 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
         (build / (name + ".h")).touch()
     (build / "M5Unified.h").touch()
     (build / "M5GFX.h").write_text("class M5GFX; class M5Canvas;\n")
-    for test in ("camera_test", "capture_test", "write_test"):
+    ui = firmware / "src/ui"
+    for test in ("camera_test", "capture_test", "write_test", "timer_test"):
         root = build / (test + "_card")
         root.mkdir()
+        sources = [tests / (test + ".cpp")]
+        if test == "timer_test":
+            sources.extend([ui / "ui_manager.cpp", ui / "ui_trace.cpp"])
         subprocess.run([
             "g++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Wpedantic",
             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
             "-I", tests, "-I", build, "-I", firmware / "include",
-            "-I", firmware / "src/hal",
-            tests / (test + ".cpp"), "-o", build / test, "-lz",
+            "-I", firmware / "src/hal", "-I", ui,
+            *sources, "-o", build / test, "-lz",
         ], check=True)
         subprocess.run([build / test], cwd=root, check=True)

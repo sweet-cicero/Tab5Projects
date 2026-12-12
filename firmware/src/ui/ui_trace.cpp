@@ -138,12 +138,12 @@ void footer(const UiRect& r) {
     ui_mark_rect_dirty(r);
 }
 
-void duration(int x, int y, uint32_t seconds, bool withSeconds) {
+void duration(int x, int y, unsigned seconds, bool withSeconds) {
     char value[28];
     if (withSeconds)
-        snprintf(value, sizeof value, "%02lu:%02lu:%02lu", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        snprintf(value, sizeof value, "%02u:%02u:%02u", seconds / 3600, seconds / 60 % 60, seconds % 60);
     else
-        snprintf(value, sizeof value, "%02lu h  %02lu min", seconds / 3600, seconds / 60 % 60);
+        snprintf(value, sizeof value, "%02u h  %02u min", seconds / 3600, seconds / 60 % 60);
     text(x, y, value, g_pal.primary, BM_FONT_40, BM_ALIGN_MID_CENTER);
 }
 
@@ -233,13 +233,13 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         if (findings != state.findings) {
             findings = state.findings;
             clear(rect(x + w - 150, y + 206, 150, 38));
-            snprintf(buf, sizeof buf, "%lu", findings);
+            snprintf(buf, sizeof buf, "%u", unsigned(findings));
             text(x + w, y + 224, buf, g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
         }
         if (saved != state.saved) {
             saved = state.saved;
             clear(rect(x + w - 150, y + 260, 150, 40));
-            snprintf(buf, sizeof buf, "%lu s", saved);
+            snprintf(buf, sizeof buf, "%u s", unsigned(saved));
             text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
         return;
@@ -268,21 +268,21 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         bm_fill_rect(x, y + 181, w, 4, g_pal.line);
         if (timed) bm_fill_rect(x, y + 181, w * state.elapsed / state.duration, 4, accent);
         text(x, y + 224, "Findings", fg, BM_FONT_24);
-        snprintf(buf, sizeof buf, "%lu", state.findings);
+        snprintf(buf, sizeof buf, "%u", unsigned(state.findings));
         text(x + w, y + 224, buf, g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
         if (state.temporary) {
             text(x, y + 280, "Memory only", g_pal.amber);
             text(x + w, y + 280, "No files", fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         } else {
             text(x, y + 280, "Saved on card", g_pal.text_muted);
-            snprintf(buf, sizeof buf, "%lu s", state.saved);
+            snprintf(buf, sizeof buf, "%u s", unsigned(state.saved));
             text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
         if (state.mediaFull) text(x, y + 317, "Media limit. Readings continue.", g_pal.amber);
         const bool saving = phase == capture::Phase::Stopping;
         const char* action = state.temporary ? "END TEST" : saving ? "SAVING" : "STOP AND SAVE";
         ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, false, BM_FONT_24);
-        center(latest, "Tap the dim screen to wake up.", g_pal.text_muted);
+        center(latest, "Tap to brighten the dim screen.", g_pal.text_muted);
         if (changed) {
             bm_fill_rect(0, 78, g_fb_w, 70, g_pal.bg_topbar);
             center(rect(0, 78, g_fb_w, 70),
@@ -339,7 +339,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
              fg);
         capture::Session recent{};
         if (count && capture::session(0, recent)) {
-            snprintf(buf, sizeof buf, "%lu found", recent.findings);
+            snprintf(buf, sizeof buf, "%u found", unsigned(recent.findings));
             text(x + w - 36, latest.y + 38, buf, accent, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
         ui_trace_icon(TraceIcon::Next, x + w - 10, latest.y + 38, g_pal.text_muted, bg);

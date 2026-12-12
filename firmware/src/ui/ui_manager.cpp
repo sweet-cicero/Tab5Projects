@@ -37,6 +37,10 @@ bool ui_is_night_red(void) {
     return s_night_red_mode;
 }
 
+bool ui_is_dimmed(void) {
+    return s_dim;
+}
+
 void ui_set_night_red(bool night_red) {
     if (s_night_red_mode != night_red) {
         s_night_red_mode = night_red;
@@ -406,17 +410,13 @@ static void draw_frame(bool prepare) {
         was_active = armed;
     }
     if (touch && (touch->primary_down || touch->primary_just_pressed)) s_last_touch = now;
-    if (armed && !s_help && now - s_last_touch >= 30000) {
-        if (!s_dim) tab5_display_set_brightness(5);
-        s_dim = true;
-        return;
-    }
     static const tab5_touch_state_t empty{};
-    if (s_dim) {
-        s_dim = false;
-        tab5_display_set_brightness(s_night_red_mode ? 65 : 235);
-        s_full_redraw_pending = true;
-        touch = &empty;
+    const bool dim = armed && !s_help && now - s_last_touch >= 30000;
+    if (dim != s_dim) {
+        s_dim = dim;
+        tab5_display_set_brightness(dim ? 5 : (s_night_red_mode ? 65 : 235));
+        // The first tap restores the backlight. It must not stop Capture.
+        if (!dim) touch = &empty;
     }
     if (prepare || shell_touch(touch)) touch = &empty;
     const bool full = s_full_redraw_pending;

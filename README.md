@@ -13,7 +13,7 @@ The [Tab5 firmware](firmware) opens **Trace View** after a three-second **Ghost 
 3. Select **Until I stop** or **Set timer**. The timer accepts one minute to 24 hours.
 4. To save photos or sound clips, ask everyone in the room first. Select **Options**. Select the files to save. Tap **Apply**.
 5. Tap **Arm all sensors**. The tablet checks the card before the timer starts.
-6. After 30 seconds, the screen dims. Tap once to wake the screen.
+6. After 30 seconds, the screen dims. The timer and readings stay current. Tap once to brighten the screen.
 7. To finish early, tap **Stop and save**. Wait for Review before you remove the card.
 
 The tablet saves readings and motion grids by default. Photo and sound options apply to one capture. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.

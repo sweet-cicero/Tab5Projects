@@ -1,0 +1,129 @@
+#include "tab5_capture.h"
+#include "ui_help.h"
+#include "ui_plots.h"
+#include "ui_review.h"
+#include "ui_trace.h"
+#include <cassert>
+
+static uint32_t now;
+static int brightness, stops;
+static bool dirty;
+static char timer[32] = "", screen[32] = "";
+static tab5_touch_state_t touch;
+static capture::Status state{};
+int16_t g_fb_w = 1280, g_fb_h = 720;
+uint16_t tab5_display_width() { return g_fb_w; }
+uint16_t tab5_display_height() { return g_fb_h; }
+tab5_orientation_t tab5_display_get_orientation() { return TAB5_ORIENT_LANDSCAPE; }
+bool tab5_display_is_orientation_locked() { return false; }
+void tab5_display_set_orientation_lock(bool) {}
+void tab5_display_set_brightness(uint8_t b) { brightness = b; }
+uint32_t tab5_hal_millis() { return now; }
+uint32_t tab5_hal_frame_dt_ms() { return 16; }
+const tab5_touch_state_t *tab5_touch_get_state() { return &touch; }
+const tab5_rtc_time_t *tab5_rtc_get_time() {
+    static tab5_rtc_time_t t{};
+    return &t;
+}
+const tab5_power_state_t *tab5_power_get_state() {
+    static tab5_power_state_t p{};
+    return &p;
+}
+const tab5_imu_state_t *tab5_imu_get_state() {
+    static tab5_imu_state_t p{};
+    return &p;
+}
+const tab5_storage_state_t *tab5_storage_get_state() {
+    static tab5_storage_state_t p{};
+    return &p;
+}
+void tab5_audio_play_sfx(tab5_sfx_t) {}
+void tab5_audio_play_tone(uint16_t, uint16_t) {}
+// Only a transfer that covers the timer can change its visible value.
+void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
+    if (x <= 1045 && x + w > 1045 && y <= 308 && y + h > 308)
+        dirty = true;
+}
+void tab5_fb_mark_all_dirty() { dirty = true; }
+void tab5_fb_present_dirty() {
+    if (dirty)
+        strcpy(screen, timer);
+    dirty = false;
+}
+bool bm_gfx_begin_frame(int16_t, int16_t) { return true; }
+void bm_gfx_init() {}
+void bm_draw_card(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t, uint16_t, uint16_t) {}
+void bm_fill_rect(int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_draw_rect(int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_fill_round_rect(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_stroke_round_rect(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_stroke_round_rect2(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_fill_circle(int16_t, int16_t, int16_t, uint16_t) {}
+void bm_hline(int16_t, int16_t, int16_t, uint16_t) {}
+void bm_vline(int16_t, int16_t, int16_t, uint16_t) {}
+int32_t bm_sin_q14(int) { return 0; }
+int32_t bm_cos_q14(int) { return 0; }
+int16_t bm_text_width(const char *, BmFontId) { return 0; }
+void bm_draw_string(int16_t, int16_t, const char *str, uint16_t, uint16_t, BmFontId font, BmTextAlign) {
+    if (font == BM_FONT_40 && strchr(str, ':'))
+        snprintf(timer, sizeof(timer), "%s", str);
+}
+void ui_help_open(Tab5ScreenId, bool, bool, int) {}
+bool ui_help_frame(const tab5_touch_state_t *, bool) { return false; }
+bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
+void ui_review_open(bool) {}
+void ui_plots_frame(const UiRect &, bool, bool) {}
+void ui_trace_icon(TraceIcon, int, int, uint16_t, uint16_t) {}
+#define MOCK(name)                                                                                           \
+    void ui_##name##_init() {}                                                                               \
+    void ui_##name##_update(const tab5_touch_state_t *, float, bool) {}
+MOCK(home)
+MOCK(evp)
+MOCK(seismo)
+MOCK(camera)
+MOCK(rf)
+MOCK(grove)
+#undef MOCK
+
+namespace capture {
+Status status() { return state; }
+bool active() { return state.phase == Phase::Running; }
+bool start(uint32_t, bool, bool) { return true; }
+void stop() { ++stops; }
+int sessionCount() { return 0; }
+bool session(int, Session &) { return false; }
+bool testSensors() { return true; }
+Finding live() { return {}; }
+} // namespace capture
+
+static void checkTimer(bool timed, bool night, uint32_t start) {
+    ui_set_night_red(night);
+    state.phase = capture::Phase::Running;
+    state.duration = timed ? 60 : 0;
+    stops = 0;
+    for (unsigned second = 0; second < 49; ++second) {
+        now = start + second * 1000;
+        state.elapsed = second;
+        // Both taps hit Stop. The first tap must only restore the backlight.
+        touch.primary_down = touch.primary_just_pressed = second == 46 || second == 48;
+        touch.primary_x = 1045;
+        touch.primary_y = 550;
+        tab5_ui_update();
+        const unsigned displayed = timed ? 60 - second : second;
+        char expected[16];
+        snprintf(expected, sizeof(expected), "00:%02u:%02u", displayed / 60, displayed % 60);
+        assert(strcmp(screen, expected) == 0);
+        assert(brightness == (second >= 30 && second < 46 ? 5 : (night ? 65 : 235)));
+        assert(stops == int(second == 48));
+    }
+    touch = {};
+    state.phase = capture::Phase::Idle;
+    tab5_ui_update();
+}
+
+int main() {
+    tab5_ui_init();
+    checkTimer(true, false, 0);
+    checkTimer(false, true, UINT32_MAX - 15000);
+    puts("The timer stayed current while the screen was dim.");
+}

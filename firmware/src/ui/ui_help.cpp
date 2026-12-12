@@ -81,8 +81,8 @@ constexpr const char* armed[] = {
     "Capture in progress\n"
     "Keep the tablet still.\n"
     "After 30 seconds, the screen gets dim.\n"
-    "The sensors keep working.\n"
-    "Tap the screen to see the readings.\n"
+    "The timer and readings stay current.\n"
+    "Tap once to brighten the screen.\n"
     "To finish early, tap Stop and save.\n"
     "Wait for the tablet to finish saving.",
 

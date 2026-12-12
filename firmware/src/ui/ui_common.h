@@ -103,6 +103,7 @@ void         ui_navigate(Tab5ScreenId screen, bool play_click = true);
 void         ui_request_full_redraw(void);
 void         ui_prepare_home(void);
 bool         ui_is_night_red(void);
+bool         ui_is_dimmed(void);
 void         ui_set_night_red(bool night_red);
 void         ui_toggle_night_red(void);
 

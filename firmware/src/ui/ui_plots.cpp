@@ -274,7 +274,12 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
         area.x < 0 || area.y < 0 || area.x + area.w > g_fb_w || area.y + area.h > g_fb_h ||
         !bm_gfx_fb()) return;
     full = full || !started;
-    sample(tab5_hal_millis());
+    const uint32_t now = tab5_hal_millis();
+    sample(now);
+    // Keep all samples. Reduce only the graph refresh rate when the screen dims.
+    static uint32_t lastPaint;
+    if (!full && ui_is_dimmed() && now - lastPaint < 250) return;
+    lastPaint = now;
     if (full) {
         memset(grid, 0, sizeof(grid));
         for (int i = 0; i <= 32; ++i) grid[(i * span + 16) / 32] = i % 4 ? 1 : 2;

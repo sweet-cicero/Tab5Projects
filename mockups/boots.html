@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101214">
+  <title>Ghost Trap | Boot screens</title>
+  <link rel="icon" href="ghosttrap/assets/ghost.svg">
+  <link rel="stylesheet" href="boots/gallery.css">
+  <script defer src="boots/sound.js"></script>
+  <script defer src="boots/primary.js"></script>
+  <script defer src="boots/alternate.js"></script>
+  <script defer src="boots/gallery.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" hidden>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4l13 8-13 8z" fill="currentColor"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></symbol>
+    <symbol id="replay" viewBox="0 0 24 24"><path d="M3.5 10A8.5 8.5 0 1 1 5 17M3 4v6h6"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M3 5h16M3 11h9M3 17h6M15 11l7 5-7 5z"/></symbol>
+    <symbol id="unmuted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8M19 5q7 7 0 14"/></symbol>
+    <symbol id="muted" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6M22 9l-6 6"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="shrink" viewBox="0 0 24 24"><path d="M4 9h5V4M15 4v5h5M20 15h-5v5M9 20v-5H4"/></symbol>
+  </svg>
+  <header>
+    <div class="brand">
+      <img src="ghosttrap/assets/ghost.svg" width="32" height="32" alt="">
+      <strong>Ghost Trap</strong>
+      <h1>Boot screens</h1>
+    </div>
+    <div class="actions">
+      <button id="sound" aria-label="Sound" aria-pressed="true" title="Turn off sound (S)">
+        <svg aria-hidden="true"><use href="#unmuted"/></svg><span>Sound on</span>
+      </button>
+      <button id="all" title="Play all six boot screens (A)">
+        <svg aria-hidden="true"><use href="#list"/></svg><span>Play all</span>
+      </button>
+    </div>
+  </header>
+  <main>
+    <section aria-label="Boot screen preview">
+      <div class="stage">
+        <button id="previous" aria-label="Previous boot screen" title="Previous boot screen (Left arrow)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+        </button>
+        <button id="screen" aria-label="Play the boot screen" aria-describedby="credit" title="Play (Space)">
+          <canvas id="credit" width="1280" height="720">Ghost Trap. Official DON-tech. Property of Donald Lloyd Massey III.</canvas>
+        </button>
+        <button id="next" aria-label="Next boot screen" title="Next boot screen (Right arrow)">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+      </div>
+      <div class="controls">
+        <button id="toggle" title="Play (Space)"><svg aria-hidden="true"><use href="#play"/></svg><span>Play</span></button>
+        <h2 aria-live="polite"></h2>
+        <input type="range" id="time" aria-label="Preview time" min="0" max="3000" value="3000" step="1">
+        <span class="clock"><span id="elapsed">3.000</span> / 3.000 s</span>
+        <button id="size" aria-label="Expand the preview" title="Expand the preview (F)">
+          <svg aria-hidden="true"><use href="#expand"/></svg>
+        </button>
+      </div>
+    </section>
+    <nav aria-label="Boot screens"></nav>
+    <p class="keys"><kbd>Space</kbd> Play or pause <kbd>←</kbd><kbd>→</kbd> Change screen <kbd>1–6</kbd> Select screen <kbd>S</kbd> Sound <kbd>F</kbd> Expand</p>
+    <p id="notice" role="status"></p>
+    <noscript>Enable JavaScript to play the boot screens.</noscript>
+  </main>
+</body>
+</html>

@@ -12,6 +12,9 @@ Ghost.guidePages = [
   "Alert limits\nToo many clues? Tap Alert limits.\nTap + for the line that jumps too often.\nTap - to catch smaller changes.\nWait time sets the gap between findings.\nTap Apply to keep the new limits.\nChange one limit at a time.",
   "Trap Cam and Music Box\nIn Trap Cam, try Motion glow.\nWave to see where the picture changes.\nArm trap takes a photo at 20% motion.\nIn Music Box, tap Arm music box.\nWait three seconds before a soft tap.\nCan you make the box chime?",
   "PKE Meter and EVP Lab\nIn PKE Meter, tap Zero in a quiet room.\nA high score means a big change.\nIn EVP Lab, tap Record 5 s.\nPlay the sound at 1x before 0.5x.\nWrite what you hear before you share.\nDid your partner hear the same thing?",
-  "Radio and Port A\nRF & Drain checks radio signals.\nA phone can change the Radio line.\nPower drain shows how fast you use power.\nPort A tools need extra sensors.\nTry heat, magnets or a tripwire.\nBench sim gives you practice clues.",
+  "Radio and Port A\nRF & Drain checks radio signals.\nA phone can change the Radio line.\nPower drain shows how fast you use power.\nPort A tools need extra sensors.\nTry one sensor at a time with a grown-up.\nBench sim gives you practice clues.",
+  "U016 thermal camera\nAsk a grown-up to attach the U016.\nOpen Port A with Bench sim off.\nPoint the camera at a bare wall.\nHold a hand in front of the wall.\nLook for a warm patch on the heat map.\nDoes the patch follow your hand?",
+  "U172 doorway sensor\nAttach the ToF4M to Port A.\nAim it at the far side of a doorway.\nAsk first. The trap can take a photo.\nTap Arm tripwire.\nMove a book across the view.\nDid the distance get smaller?",
+  "U028 NCIR thermometer\nAttach the NCIR to Port A.\nAim it at a book from close by.\nIt gives one temperature for the view.\nRest a hand on the book for a minute.\nLift your hand to check the same spot.\nHow long does the book stay warm?",
   "Test your best clue\nWhat did the tablet catch?\nWrite the time and what changed.\nWas the door the cause? Make a guess.\nOpen the door twice in separate tests.\nA clue alone cannot prove a ghost.\nStill a mystery? Plan your next hunt!"
 ];

@@ -85,8 +85,32 @@ constexpr const char* guidePages[] = {
     "A phone can change the Radio line.\n"
     "Power drain shows how fast you use power.\n"
     "Port A tools need extra sensors.\n"
-    "Try heat, magnets or a tripwire.\n"
+    "Try one sensor at a time with a grown-up.\n"
     "Bench sim gives you practice clues.",
+
+    "U016 thermal camera\n"
+    "Ask a grown-up to attach the U016.\n"
+    "Open Port A with Bench sim off.\n"
+    "Point the camera at a bare wall.\n"
+    "Hold a hand in front of the wall.\n"
+    "Look for a warm patch on the heat map.\n"
+    "Does the patch follow your hand?",
+
+    "U172 doorway sensor\n"
+    "Attach the ToF4M to Port A.\n"
+    "Aim it at the far side of a doorway.\n"
+    "Ask first. The trap can take a photo.\n"
+    "Tap Arm tripwire.\n"
+    "Move a book across the view.\n"
+    "Did the distance get smaller?",
+
+    "U028 NCIR thermometer\n"
+    "Attach the NCIR to Port A.\n"
+    "Aim it at a book from close by.\n"
+    "It gives one temperature for the view.\n"
+    "Rest a hand on the book for a minute.\n"
+    "Lift your hand to check the same spot.\n"
+    "How long does the book stay warm?",
 
     "Test your best clue\n"
     "What did the tablet catch?\n"

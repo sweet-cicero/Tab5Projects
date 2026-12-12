@@ -6,20 +6,20 @@ The [Tab5 sensors](https://docs.m5stack.com/en/core/Tab5) can find changes in a 
 
 ## Your first hunt
 
-On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. Tap **Help** for the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
+On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. Tap **Topics** to choose a page. Tap **Help** for the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
 
 1. Choose a quiet room with an adult. Ask everyone before you use the camera or microphones.
 2. Put the tablet on a steady table. Keep the microphones clear. Aim the camera at a plain wall in steady light.
 3. Open **Trap Cam**. Check that you can see your hand against the wall. Go back to **Home**.
 4. Check the power and the microSD card. If Home shows **Check card**, open [Review](../firmware/src/ui/ui_review.cpp). Tap **Refresh**. Return to Home.
-5. If the card is ready, tap **Until I stop**. Tap **Arm all sensors**.
+5. If the card is ready, tap **Set timer**. Set one minute. Tap **Use timer**. Tap **Arm all sensors**.
 6. If you have no card, tap **1 min test** instead. The test uses live sensors. Review shows the results once.
 7. Watch the lines for ten quiet seconds. Ask your partner to wave a hand across the view once.
-8. Wait longer than **Wait time**. Ask your partner to tap the table gently outside the view. Write down the times of the wave and the tap.
-9. For a card session, tap **Stop and save**. For a test, tap **End test** or wait for the timer.
+8. At 30 seconds, ask your partner to tap the table gently outside the view. Write down both times.
+9. Let the timer finish. To finish early, tap **Stop and save** or **End test**.
 10. Wait for **Review** before you move the tablet or remove the card.
 
-[Capture](../firmware/src/hal/hal_capture.cpp) skips findings for the first three seconds. The [default wait](../firmware/include/tab5_capture.h) between findings is eight seconds. During the wait, Capture still keeps readings. A tap or wave can be too small for a finding.
+[Capture](../firmware/src/hal/hal_capture.cpp) skips findings for the first three seconds. The [default wait](../firmware/include/tab5_capture.h) between findings is eight seconds. During the wait, Capture still keeps readings. A tap or wave can be too small for a finding. If you set a longer wait, leave more time between tests.
 
 ## Four lines on Home
 
@@ -60,7 +60,7 @@ After Capture, [Review](../firmware/src/ui/ui_review.cpp) opens automatically. F
 
 The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest picture change of the trigger second near the center. Bright squares show where the picture changed. The grid cannot show who moved. **No reading** means a grid is missing. If many squares change together, check **Brightness**. Did a shadow pass over the wall?
 
-If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save readings without new grids, photos or clips. **All readings** shows the paths for saved BMP photos and WAV clips. Ask an adult to open the files on a computer.
+If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save readings without new grids, photos or clips. **All readings** shows the paths for saved BMP photos and WAV clips. Ask an adult to open the files on a computer. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
 
 ## Six tools for a closer look
 
@@ -88,7 +88,7 @@ Compare **Now**, **Peak** and **Triggers**. **Test chime** plays the sound on pu
 
 ### [Trap Cam](../firmware/src/ui/ui_camera.cpp)
 
-Use **Live view** to aim. **Motion glow** marks changes. **Motion only** hides the background. **Red night** still needs light. **Thermal** needs a Port A sensor or test data.
+Use **Live view** to aim. **Motion glow** marks changes. **Motion only** hides the background. **Red night** still needs light. For a live **Thermal** view, connect the U016. **Bench sim** gives you a practice heat map.
 
 Tap **Take photo** for one picture. For automatic photos, tap **Arm trap**. Keep Trap Cam open. Its own limit is 20% motion. Check the last four photos. Tap **Disarm** to stop.
 
@@ -102,19 +102,25 @@ The numbers beside Wi-Fi and BLE count networks and devices the scan found. The 
 
 ### [Port A](../firmware/src/ui/ui_hardware.cpp)
 
-Ask an adult to connect one optional sensor to Port A. Turn off **Bench sim**. Check for **Connected** on the correct panel. If the panel shows **No sensor**, ask the adult to check the model and cable. **Bench sim** and **Test spike** give practice readings. Keep notes on paper because the [Capture log](../firmware/include/tab5_capture.h) excludes Port A.
+Ask an adult to connect one optional sensor to Port A. Turn off **Bench sim**. Check for **Connected** on the correct panel. If the panel shows **No sensor**, ask the adult to check the model and cable. **Bench sim** and **Test spike** give practice readings. [Capture](../firmware/src/hal/hal_ghost.cpp) skips practice readings.
+
+For a longer hunt, return to Home. Tap **Arm all sensors**. Keep the view still for at least three seconds. The [tablet](../firmware/src/hal/hal_capture.cpp) uses steady readings to learn the starting level. Each second, Capture keeps new readings from the U016, U028 or U172 automatically. You can leave the manual tripwire off.
+
+In [Review](../firmware/src/ui/ui_review.cpp), look for **Port A**. This filter appears only if a Port A sensor started a finding or helped start one. To check a quiet second, tap **All readings** or **See readings**. Look above the other readings for **U016**, **U028** or **ToF**. If the name is missing, the tablet has no reading from that sensor for that second.
 
 #### Thermal camera
 
 The [M5Stack Unit Thermal U016](https://docs.m5stack.com/en/unit/Unit_Thermal) checks 32 columns and 24 rows of spots. Open **Thermal sensor**. Aim the sensor at a plain wall. Hold your hand in front of the wall. Move your hand slowly to one side. Does a patch of color move too?
 
-Try the test again with your hand out of view. Tap **Overlay** to add the colors to **Trap Cam**. Aim both cameras at the same area. Treat the temperatures as estimates. Use the colors to compare patterns. A patch of color cannot identify a person.
+Try the test again with your hand out of view. Tap **Overlay** to add the colors to **Trap Cam**. Aim both cameras at the same area. Treat the temperatures as estimates. [Review](../firmware/src/ui/ui_review.cpp) shows the lowest and highest temperatures each second. The heat map stays on the live screen.
 
 #### Single-point thermometer
 
 The [M5Stack Unit NCIR U028](https://docs.m5stack.com/en/unit/Unit_NCIR) gives one average surface temperature for a wide area. Open **Thermal sensor**. Aim the sensor at the center of a large book. Hold the sensor close enough for the book to fill the view. Write down the number.
 
-Press your palm on the cover for ten seconds. Remove your hand. Check the same spot from the same distance. Did the number change? One reading cannot show where your hand was.
+Rest your hand on the cover for [one minute](../firmware/src/ui/guide_pages.h). Remove your hand. Check **Object temperature** at the same spot from the same distance. Did the number change? How long did the change last? The U028 gives one reading for the view, so it cannot make a heat map.
+
+During [Capture](../firmware/src/hal/hal_capture.cpp), the U016 and U028 can each mark a rise or fall of at least 3 °C. The reading must return within 1.5 °C of its start before the same change can count again. A warm hand can explain a rise.
 
 #### Doorway distance sensor
 
@@ -125,11 +131,15 @@ The [M5Stack Unit ToF4M U172](https://docs.m5stack.com/en/unit/Unit_ToF4M) measu
 3. Tap **Arm tripwire**. Hold a book halfway across the opening. Does the distance get shorter? Look for **Crossing detected**.
 4. Tap **Disarm tripwire**. Remove the book. Repeat the test with the doorway clear.
 
-A shorter distance tells you that the sensor found something closer. A swinging door can make the same change. If the distance keeps changing, try a wall indoors away from direct sunlight.
+A shorter distance means the sensor found something closer. A swinging door can make the same change. If the distance keeps changing, try a wall indoors away from direct sunlight.
+
+During [Capture](../firmware/src/hal/hal_capture.cpp), **ToF** shows the shortest distance each second. Suppose the doorway starts at 800 mm. A book at 400 mm can start a finding. Clear the doorway until the distance returns to at least 720 mm. Wait longer than **Wait time** before the next test.
 
 #### Other Port A readings
 
-With a magnetic sensor, **EMF meter** shows magnetic field changes. Keep the sensor still. Tap **Zero magnetic field** before a test. The unit mG measures magnetic field. The vibration unit mg measures acceleration. A separate [air sensor](../firmware/src/hal/hal_ghost.cpp) can show air temperature and humidity without a heat map.
+With a magnetic sensor, **EMF meter** shows magnetic field changes. Keep the sensor still. Tap **Zero magnetic field** before a test. The unit mG measures magnetic field. The vibration unit mg measures acceleration.
+
+A separate [air sensor](../firmware/src/hal/hal_ghost.cpp) can show air temperature and humidity without a heat map. The [Capture log](../firmware/include/tab5_capture.h) leaves out magnetic field, air temperature and humidity.
 
 ## Can you solve the mystery?
 
@@ -152,7 +162,7 @@ If the pattern changes, keep the case open. Write one new question for your next
 
 ### Optional sensor models
 
-These checks compare [the firmware](../firmware/src/hal/hal_ghost.cpp) with the M5Stack specifications. The three tests still need physical sensors on a Tab5. Check each model with a known target before a hunt.
+These checks compare [the firmware](../firmware/src/hal/hal_ghost.cpp) with the M5Stack specifications. The three tests still need physical sensors on a Tab5. Check each model with a known target before a hunt. The [hardware guide](ghosttrap-hardware.md#port-a-findings) gives the exact Capture limits.
 
 | M5Stack unit | Sensor and I²C address | Limit |
 | --- | --- | --- |
@@ -160,4 +170,4 @@ These checks compare [the firmware](../firmware/src/hal/hal_ghost.cpp) with the 
 | [Unit NCIR U028](https://docs.m5stack.com/en/unit/Unit_NCIR) | MLX90614 at `0x5A` | The 90° view can include nearby objects. M5Stack specifies a bus speed of 100 kbit/s. |
 | [Unit ToF4M U172](https://docs.m5stack.com/en/unit/Unit_ToF4M) | VL53L1X at `0x29` | The [4 m rating](https://www.st.com/resource/en/datasheet/vl53l1x.pdf#page=10) requires a white target in the dark and long-distance mode. Bright light can reduce the range. |
 
-[Unit Thermal2 U149](https://docs.m5stack.com/en/unit/Unit_Thermal2) and [Unit NCIR2 U150](https://docs.m5stack.com/en/unit/Unit_NCIR2) use their own controllers and protocols. [Unit ToF U010](https://docs.m5stack.com/en/unit/Unit_ToF) shares the address `0x29` but uses a VL53L0X. A matching address alone cannot confirm compatibility.
+[Unit Thermal2 U149](https://docs.m5stack.com/en/unit/Unit_Thermal2) and [Unit NCIR2 U150](https://docs.m5stack.com/en/unit/Unit_NCIR2) use their own controllers and protocols. The [distance driver](../firmware/src/hal/grove_tof.h) also checks for the VL53L0X in [Unit ToF U010](https://docs.m5stack.com/en/unit/Unit_ToF). Both distance sensors use `0x29`. A matching address alone cannot confirm compatibility.

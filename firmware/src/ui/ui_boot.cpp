@@ -31,12 +31,116 @@ struct Blade {
     int x, y;
 };
 
+// The five low bits of each color component hold the blend remainder.
+static inline uint32_t expand(uint32_t c) {
+    return (c | (c << 16)) & 0x07e0f81f;
+}
+
+static inline uint16_t pack(uint32_t value) {
+    return ((value >> 5) & 0xf81f) | ((value >> 21) & 0x07e0);
+}
+
+static inline uint16_t blend(uint16_t fg, uint16_t bg, int opacity) {
+    const int a = opacity >> 3;
+    return pack(expand(fg) * a + expand(bg) * (32 - a));
+}
+
+void* cacheMemory(size_t size) {
+    auto* ptr = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    return ptr ? ptr : heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+}
+
+struct Span {
+    const uint16_t* pixels;
+    uint16_t y, x, size;
+};
+
 struct Scene {
     uint16_t* background;
     const uint16_t* title = nullptr;
     bool portrait = false;
     int width = 0, height = 0;
     int previous = -1;
+
+    uint32_t* palette = nullptr;
+    uint16_t* lightData = nullptr;
+    Span* spans = nullptr;
+    uint16_t* colors = nullptr;
+
+    void release() {
+        free(palette);
+        free(lightData);
+        free(spans);
+        free(colors);
+        palette = nullptr;
+        lightData = colors = nullptr;
+        spans = nullptr;
+    }
+
+    ~Scene() { release(); }
+
+    // Store the weighted foreground once per tint. Each pixel needs one index and five bits for the background weight.
+    void cacheLight() {
+        const auto* first = reinterpret_cast<const uint16_t*>(art + 8);
+        size_t words = 1;
+        for (auto* p = first; *p != 65535; p += 3 + 2 * p[2]) words += 3 + p[2];
+        palette = static_cast<uint32_t*>(cacheMemory(2048 * sizeof(uint32_t)));
+        if (!palette) return;
+        // Keep the sequential light data in PSRAM. Leave SRAM for audio and USB.
+        lightData = static_cast<uint16_t*>(heap_caps_malloc(words * sizeof(uint16_t),
+                                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!lightData) return;
+        memset(palette, 0, 2048 * sizeof(uint32_t));
+        auto* out = lightData;
+        for (auto* p = first; *p != 65535; p += 3 + 2 * p[2]) {
+            *out++ = p[0];
+            *out++ = p[1];
+            *out++ = p[2];
+            for (int i = 0; i < p[2]; ++i) {
+                uint32_t a = p[4 + 2*i] >> 3;
+                uint32_t tint = expand(p[3 + 2*i]) * a;
+                uint32_t slot = (tint * 2654435761u) >> 21;
+                int probes = 0;
+                while (palette[slot] && palette[slot] != tint && probes < 2048) {
+                    slot = (slot + 1) & 2047;
+                    ++probes;
+                }
+                if (probes == 2048 || !a || !tint) {
+                    free(lightData);
+                    lightData = nullptr;
+                    return;
+                }
+                palette[slot] = tint;
+                *out++ = (slot << 5) | (32 - a);
+            }
+        }
+        *out = 65535;
+    }
+
+    // The index lets a frame skip hidden title pixels without a flash read for each span.
+    void cacheTitle() {
+        free(spans);
+        free(colors);
+        int count = 0, total = 0;
+        for (auto* p = title; *p != 65535; p += 3 + p[2]) {
+            ++count;
+            total += p[2];
+        }
+        spans = static_cast<Span*>(cacheMemory((count + 1) * sizeof(Span)));
+        colors = nullptr;
+        if (!spans) return;
+        colors = static_cast<uint16_t*>(heap_caps_malloc(total * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        auto* dst = colors;
+        Span* span = spans;
+        for (auto* p = title; *p != 65535; p += 3 + p[2]) {
+            *span++ = {dst ? dst : p + 3, p[0], p[1], p[2]};
+            if (dst) {
+                memcpy(dst, p + 3, 2 * p[2]);
+                dst += p[2];
+            }
+        }
+        span->y = 65535;
+    }
 
     void load() {
         width = g_fb_w;
@@ -59,6 +163,8 @@ struct Scene {
             }
         }
         title = reinterpret_cast<const uint16_t*>(rgb);
+        if (!palette) cacheLight();
+        cacheTitle();
         previous = -1;
     }
 
@@ -74,32 +180,52 @@ struct Scene {
         return {79 + (t - turn) * 562 / (Sweep - turn), 736};
     }
 
-    void light(Blade head, bool opening) {
+    void light(Blade head, bool opening, bool erase) {
         auto* fb = bm_gfx_fb();
         if (opening) {
-            for (int j = -58; j <= 58; ++j) {
+            int first = std::max(0, head.x - 124), stop = std::min(width, head.x + 125);
+            tab5_fb_mark_dirty(first, head.y - 42, stop - first, 85);
+            for (int j = -42; j <= 42; ++j) {
+                int row = (head.y + j) * width;
+                if (erase) {
+                    memcpy(fb + row + first, background + row + first, 2 * (stop - first));
+                    continue;
+                }
                 int dy = j * j / 14;
-                for (int i = std::max(-124, -head.x); i <= 124 && head.x + i < width; ++i) {
+                for (int i = first - head.x; i < stop - head.x; ++i) {
                     int fade = 128 - dy - i * i / 98;
                     if (abs(j) < 3) fade = std::max(fade, 255 - abs(i) - 52 * abs(j));
-                    if (fade <= 0) continue;
-                    auto& pixel = fb[(head.y + j) * width + head.x + i];
-                    pixel = bm_blend565(0x9fff, pixel, fade);
+                    if (fade >= 8) {
+                        auto& pixel = fb[row + head.x + i];
+                        pixel = blend(0x9fff, pixel, fade);
+                    }
                 }
             }
             return;
         }
-        // The sparse light sprite contains pairs of color and opacity values.
-        const uint16_t* p = reinterpret_cast<const uint16_t*>(art + 8);
+        const uint16_t* p = lightData ? lightData : reinterpret_cast<const uint16_t*>(art + 8);
         while (*p != 65535) {
             int y = head.y + p[0] - 210, x = head.x + p[1] - 176, count = p[2];
             p += 3;
-            auto* line = fb + y * width;
-            for (int i = std::max(0, -x); i < count && x + i < width; ++i) {
-                auto& pixel = line[x + i];
-                pixel = bm_blend565(p[2*i], pixel, p[2*i + 1]);
+            int first = std::max(0, -x), stop = std::min(count, width - x);
+            if (first < stop) {
+                tab5_fb_mark_dirty(x + first, y, stop - first, 1);
+                int index = y * width + x + first;
+                auto* line = fb + index;
+                if (erase) {
+                    memcpy(line, background + index, 2 * (stop - first));
+                } else if (lightData) {
+                    for (int i = first; i < stop; ++i) {
+                        uint16_t key = p[i];
+                        *line = pack(palette[key >> 5] + expand(*line) * (key & 31));
+                        ++line;
+                    }
+                } else {
+                    for (int i = first; i < stop; ++i, ++line)
+                        *line = blend(p[2*i], *line, p[2*i+1]);
+                }
             }
-            p += count * 2;
+            p += lightData ? count : count * 2;
         }
     }
 
@@ -112,44 +238,41 @@ struct Scene {
         const int flash = 256 - phase(ms, Shine, 360);
         const Blade head = position(ms), last = position(std::max(0, previous));
         const int center = width / 2;
-        const bool move = previous < Impact + Sweep && ms < Shine;
-        const int left = move ? std::max(0, std::min(head.x, last.x) - 180) : 0;
-        const int right = move ? std::min(width, std::max(head.x, last.x) + 180) : width;
         auto* pixels = bm_gfx_fb();
         auto restore = [&](int x, int y, int w, int h) {
             for (int j = y; j < y + h; ++j)
                 memcpy(pixels + width * j + x, background + width * j + x, 2 * w);
             tab5_fb_mark_dirty(x, y, w, h);
         };
-        // Restore moving areas only. A late frame must also clear the previous blade.
         if (full) {
             memcpy(pixels, background, Surface * 2);
             tab5_fb_mark_all_dirty();
         } else {
-            if (previous < Impact + Sweep) {
-                int first = std::min(last.y, head.y) - 210;
-                restore(left, first, right - left, std::max(last.y, head.y) + 210 - first);
-            }
-            if (previous < 460) restore(0, maker - 42, width, 70);
-            if (ms >= 1440 && previous < 2060) restore(center - 330, owner - 28, 660, 76);
-            if (ms >= Shine && previous < 2500) restore(center - 232, maker - 20, 464, 40);
-            if (ms >= Shine) {
-                tab5_fb_mark_dirty(0, portrait ? 451 : 272, width, portrait ? 372 : 160);
-            }
+            if (previous < Impact + Sweep) light(last, previous < Impact, true);
+            if (previous < 460) restore(center - 190, maker - 42, 380, 70);
+            if (ms >= 1440 && previous < 2060) restore(center - 312, owner - 24, 624, 64);
         }
 
-        // The spans preserve antialiased edges, metallic fills and both text lines.
         const uint16_t* p = title;
-        while (*p != 65535) {
-            int y = p[0], x = p[1], n = p[2];
-            const uint16_t* src = p + 3;
-            p = src + n;
+        const Span* span = spans;
+        while (span ? span->y != 65535 : *p != 65535) {
+            int y = span ? span->y : p[0];
+            int x = span ? span->x : p[1];
+            int n = span ? span->size : p[2];
+            const uint16_t* src = span ? span->pixels : p + 3;
+            if (span) ++span;
+            else p = src + n;
             const bool top = y < maker + 48;
             if (top || y > owner - 48) {
                 const bool word = top && abs(x - center) < 182;
                 const int offset = top ? (word ? -20 * (256 - rise) / 256 : 0) : 17 * (256 - fade) / 256;
                 const int opacity = top ? ease(phase(ms, 0, Impact)) : fade;
                 if (!opacity) continue;
+                const bool changing = top ? previous < 460 || (ms >= Shine && previous < 2394 &&
+                    x + n > center - 222 && x < center + 222) : previous < 2060;
+                if (!full && !changing && (previous >= Impact + Sweep ||
+                    abs(y + offset - last.y) > 210 || x + n <= last.x - 176 || x >= last.x + 176)) continue;
+                if (!full && changing) tab5_fb_mark_dirty(x, y + offset, n, 1);
                 auto* out = pixels + (y + offset) * width;
                 const auto* bg = background + (y + offset) * width;
                 for (int i = x; i < x + n; ++i) {
@@ -160,9 +283,9 @@ struct Scene {
                         int tick = std::clamp((distance - 182) / 12, 0, 2);
                         int delta = ms - (tick == 0 ? Shine : tick == 1 ? 2079 : 2154);
                         if (delta < 0) color = BM_RGB565(48,90,118);
-                        else if (delta < 240) color = bm_blend565(0xbfff, color, (240 - delta) / 2);
+                        else if (delta < 240) color = blend(0xbfff, color, (240 - delta) / 2);
                     }
-                    out[i] = opacity == 256 ? color : bm_blend565(color, bg[i], opacity);
+                    out[i] = opacity == 256 ? color : blend(color, bg[i], opacity);
                 }
                 continue;
             }
@@ -170,12 +293,25 @@ struct Scene {
             const int cy = portrait ? (y < 640 ? 526 : 736) : 347;
             if (ms < Impact || cy > head.y) continue;
             const int edge = cy < head.y ? width + 300 : head.x - (y - cy) * 16 / 100;
-            const int glint = shine * 1593 / 256 - 90 - (y - cy) * 55 / 100 -
-                              (portrait && cy == 736 ? 610 : 0);
+            const int bias = 90 + (y - cy) * 55 / 100 + (portrait && cy == 736 ? 610 : 0);
+            const int glint = shine * 1593 / 256 - bias;
             auto* out = pixels + y * width;
-            const int first = full || !move ? x : std::max(left, x);
-            const int stop = full || !move ? x + n : std::min(right, x + n);
+            int first = x, stop = x + n;
+            if (!full && ms < Shine) {
+                // The outline only advances. Keep completed pixels except under the previous light.
+                stop = std::min(stop, edge + 111);
+                if (previous >= Impact && cy <= last.y) {
+                    int left = cy < last.y ? width : last.x - (y - cy) * 16 / 100 - 135;
+                    if (previous < Impact + Sweep && abs(y - last.y) <= 210) left = std::min(left, last.x - 176);
+                    first = std::max(first, left);
+                    if (cy < last.y) stop = std::min(stop, last.x + 176);
+                }
+            } else if (previous >= Shine + 360) {
+                first = std::max(first, phase(previous, Shine, 780) * 1593 / 256 - bias - 142);
+                stop = std::min(stop, glint + 143);
+            }
             if (stop <= first) continue;
+            if (!full) tab5_fb_mark_dirty(first, y, stop - first, 1);
             if (edge - stop > 140 && burst == 0 && (shine == 0 || shine == 256 || glint + 143 < first || glint - 143 > stop)) {
                 memcpy(out + first, src + first - x, (stop - first) * 2);
                 continue;
@@ -186,19 +322,19 @@ struct Scene {
                 if (d < 0) {
                     // Draw the leading outline before the light fills each letter.
                     if (d >= -110 && (color & 0x7e0) > 0x4a0)
-                        out[i] = bm_blend565(0x7eff, background[y * width + i], 155 + d);
+                        out[i] = blend(0x7eff, background[y * width + i], 155 + d);
                     continue;
                 }
-                if (d < 136 && flash) color = bm_blend565(0x97ff, color, (136 - d) * flash / 137);
-                if (burst > 0) color = bm_blend565(0xdfff, color, burst);
+                if (d < 136 && flash) color = blend(0x97ff, color, (136 - d) * flash / 137);
+                if (burst > 0) color = blend(0xdfff, color, burst);
                 if (shine > 0 && shine < 256) {
                     int amount = 142 - abs(i - glint);
-                    if (amount > 0) color = bm_blend565(0xcfff, color, amount);
+                    if (amount > 0) color = blend(0xcfff, color, amount);
                 }
                 out[i] = color;
             }
         }
-        if (ms < Impact + Sweep) light(head, ms < Impact);
+        if (ms < Impact + Sweep) light(head, ms < Impact, false);
         previous = ms;
         tab5_display_present();
     }
@@ -242,6 +378,7 @@ void ui_boot_run(void (*prepareHome)()) {
         ++frames;
     }
     if (scene.previous < End) scene.draw(End);
+    scene.release();
     free(bg);
     prepareHome();
     while (esp_timer_get_time() - start < DurationUs) vTaskDelay(1);

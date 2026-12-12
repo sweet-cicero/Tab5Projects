@@ -1,10 +1,12 @@
 # GhostTrap for the M5Stack Tab5
 
+[Read the field guide](docs/ghosttrap-field-guide.md) · [Check results in Windows or Linux](docs/ghosttrap-computer-review.md) · [Compare the six boot screens](mockups/boots.html)
+
 [Open Trace View](mockups/index.html#night/home) · [Watch the boot animation with sound](docs/ghosttrap-boot.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
 
 GhostTrap has four interactive interface designs. **Home** opens in **Trace View**. The browser simulates the Tab5 sensors and microSD card. **Trap Cam** also has a separate test for a real browser camera.
 
-The [Tab5 firmware](firmware) opens **Trace View** after a three-second **Ghost Trap** animation. The tablet plays the startup sound automatically. **Help** explains each screen. The browser offers the other three designs for comparison.
+The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice Cut** title. The tablet plays the startup sound automatically. On Home, **How to use** opens 24 full-screen lessons with examples. **Help** explains the current screen.
 
 ## Use the Tab5
 
@@ -22,7 +24,9 @@ If the card is unavailable, tap **1 min test**. Move your hand in front of the c
 
 **Review** lists the latest 64 session folders. Select a time or filter by sensor. Use **Motion replay** to see which parts of the picture changed. **All readings** shows the saved data for each second. Stars clear when you switch sessions or restart the tablet.
 
-The card contains `GT/00000001/LOG.CSV` for the first session on an empty card. Continuous capture starts another folder every eight hours. A session can have up to 100 sets of media files. Review shows the BMP and WAV paths. Use a computer to open these files. The tablet does not format cards.
+To hear a sound, tap a finding with a **Sound clip** label. Tap **Play sound**. To stop early, tap **Stop sound**. Tap **View photo** to open a saved picture. **Sound level only** means there is no clip for that finding. For your next hunt, ask everyone first. Go to **Home**. Tap **Options**. Turn on **Save sound clips**. Tap **Apply**.
+
+The first session on an empty card uses `GT/00000001/LOG.CSV`. Capture starts another folder every eight hours. The Tab5 has no fixed limit on media sets. Below 9 MiB free, Capture stops saving new media for that log. Each new log needs 8 MiB free. The tablet does not format cards.
 
 ![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)
 

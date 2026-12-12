@@ -51,8 +51,8 @@ Tap the [padlock](../firmware/src/ui/ui_manager.cpp) to keep the screen from tur
 
 After Capture, [Review](../firmware/src/ui/ui_review.cpp) opens automatically. From Home, tap **Last capture** for the latest session. To choose another session, tap **Review**. If the clock failed, use the session number and elapsed time.
 
-1. If there are no findings, tap **See readings**. Quiet readings give you a useful comparison.
-2. If there are findings, tap a row or a diamond. The center line marks the finding. Orange bars on the timeline show gaps.
+1. If there are no findings, tap **All readings**. Quiet readings give you a useful comparison.
+2. Tap a finding in the list. Tap **Timeline** for the graph. Each diamond marks a finding. Orange bars show gaps.
 3. Tap a sensor to see its findings. Tap **2+ sensors** to find inputs that reached their limits in the same second. Wi-Fi and BLE count separately. One tap can raise both Sound and Vibration. Tap **All** to clear the filter.
 4. Tap **All readings**. Use **−1 s** and **+1 s** to check nearby seconds. Tap **Findings** to return.
 5. For a motion finding with a grid, tap **Motion replay**. Compare **Before**, **At trigger** and **After**. Tap **Pause** to inspect a grid. Tap **Replay** to continue. Tap **Findings** to return.
@@ -60,7 +60,16 @@ After Capture, [Review](../firmware/src/ui/ui_review.cpp) opens automatically. F
 
 The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest picture change of the trigger second near the center. Bright squares show where the picture changed. The grid cannot show who moved. **No reading** means a grid is missing. If many squares change together, check **Brightness**. Did a shadow pass over the wall?
 
-If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save readings without new grids, photos or clips. **All readings** shows the paths for saved BMP photos and WAV clips. Ask an adult to open the files on a computer. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
+### Hear a saved clip
+
+1. Tap the row with the sound. Check the time and the labels below the sensor names.
+2. If you see **Sound clip**, tap **Play sound**. Tap **Stop sound** to stop early.
+3. If the row has a photo, tap **View photo**. Compare the picture with the sound.
+4. For a copy, follow the [Windows or Linux instructions](ghosttrap-computer-review.md).
+
+**Sound level only** means there is no clip for that finding. A reading of 69 dB tells you the sound level. You need the clip to hear the tap. For the next hunt, ask everyone first. Tap **Options** on Home. Turn on **Save sound clips**. Tap **Apply**.
+
+If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save readings without new grids, photos or clips. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
 
 ## Six tools for a closer look
 
@@ -106,7 +115,7 @@ Ask an adult to connect one optional sensor to Port A. Turn off **Bench sim**. C
 
 For a longer hunt, return to Home. Tap **Arm all sensors**. Keep the view still for at least three seconds. The [tablet](../firmware/src/hal/hal_capture.cpp) uses steady readings to learn the starting level. Each second, Capture keeps new readings from the U016, U028 or U172 automatically. You can leave the manual tripwire off.
 
-In [Review](../firmware/src/ui/ui_review.cpp), look for **Port A**. This filter appears only if a Port A sensor started a finding or helped start one. To check a quiet second, tap **All readings** or **See readings**. Look above the other readings for **U016**, **U028** or **ToF**. If the name is missing, the tablet has no reading from that sensor for that second.
+In [Review](../firmware/src/ui/ui_review.cpp), look for **Port A**. This filter appears only if a Port A sensor started a finding or helped start one. To check a quiet second, tap **All readings**. Look above the other readings for **U016**, **U028** or **ToF**. If the name is missing, the tablet has no reading from that sensor for that second.
 
 #### Thermal camera
 

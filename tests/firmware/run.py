@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
     (build / "M5GFX.h").write_text("class M5GFX; class M5Canvas;\n")
     ui = firmware / "src/ui"
     for test in ("serial_test", "camera_test", "camera_rate_test", "capture_test", "media_test",
-                 "write_test", "timer_test"):
+                 "write_test", "timer_test", "tof_test", "thermal_test"):
         root = build / (test + "_card")
         root.mkdir()
         sources = [tests / (test + ".cpp")]
@@ -32,7 +32,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
             "g++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Wpedantic",
             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
             "-I", tests, "-I", build, "-I", firmware / "include",
-            "-I", firmware / "src/hal", "-I", ui,
+            "-I", firmware / "src/hal", "-I", ui, "-I", firmware / "lib/MLX90640/src",
             *sources, "-o", build / test, "-lz",
         ], check=True)
         subprocess.run([build / test], cwd=root, check=True)

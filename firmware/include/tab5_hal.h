@@ -420,6 +420,8 @@ typedef struct {
     uint16_t tof_distance_mm, tof_baseline_mm;
     bool     tripwire_armed, tripwire_breached;
     uint32_t tripwire_breach_count;
+    bool     thermal_grid_valid;  /* A complete U016 frame or a Bench sim frame. */
+    bool     ncir_connected;      /* The U028 supplies one object temperature. */
 } tab5_grove_ghost_state_t;
 
 const tab5_grove_ghost_state_t* tab5_grove_ghost_get_state(void);

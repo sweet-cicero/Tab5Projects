@@ -16,6 +16,8 @@
  */
 
 #include "hal_internal.h"
+#include "grove_thermal.h"
+#include "grove_tof.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -61,10 +63,19 @@ static bool     s_has_mmc5603_0x30 = false;
 static bool     s_has_mlx90640_0x33= false;
 static bool     s_has_mlx90614_0x5a= false;
 static bool     s_has_sht40_0x44   = false;
-static bool     s_has_vl53_0x29    = false;
-static bool     s_vl53_inited      = false;
 
 static constexpr uint32_t GROVE_I2C_HZ = 400000u;
+static GroveTof<m5::I2C_Class> s_tof(m5::Ex_I2C, GROVE_I2C_HZ);
+
+static bool probe_grove_tof(bool ack) {
+    const auto previous = s_tof.model();
+    const auto model = s_tof.probe(ack);
+    if (!s_grove.sim_enabled && previous != model) {
+        s_grove.tof_distance_mm = 0;
+        tab5_grove_ghost_arm_tripwire(false);
+    }
+    return model != decltype(s_tof)::None;
+}
 
 /* Fast, quiet register helpers via M5Unified's native Ex_I2C (Port A GPIO 53/54) */
 static bool ex_i2c_write8(uint8_t addr, uint8_t reg, uint8_t val) {
@@ -102,14 +113,16 @@ static uint8_t probe_verified_grove_port_a(void) {
     int  any_ack  = 0;
 
     for (int i = 0; i < 6; ++i) {
-        ack_6[i] = M5.Ex_I2C.scanID(kTargetAddrs[i], GROVE_I2C_HZ);
+        const uint32_t hz = kTargetAddrs[i] == 0x5A ? NCIR_I2C_HZ : GROVE_I2C_HZ;
+        ack_6[i] = M5.Ex_I2C.scanID(kTargetAddrs[i], hz);
         if (ack_6[i]) any_ack++;
     }
     /* Empty port (0 ACKs) or floating/shorted bus (all 6 distinct chips ACKing at once) -> fast exit! */
     if (any_ack == 0 || any_ack >= 5) {
         s_has_bmm150_0x13 = s_has_mmc5603_0x30 = false;
         s_has_mlx90640_0x33 = s_has_mlx90614_0x5a = s_has_sht40_0x44 = false;
-        s_has_vl53_0x29 = s_vl53_inited = false;
+        thermal_reset();
+        probe_grove_tof(false);
         return 0;
     }
 
@@ -151,56 +164,17 @@ static uint8_t probe_verified_grove_port_a(void) {
         }
     }
 
-    /* 4. MLX90614 NCIR (0x5A): Ta reg 0x06 in valid physical range (-20..85 C) */
-    s_has_mlx90614_0x5a = false;
-    if (ack_6[3]) {
-        uint8_t tb[3] = {0};
-        if (ex_i2c_read_regs(0x5A, 0x06, tb, 3)) {
-            uint16_t raw_k = (uint16_t)tb[0] | ((uint16_t)tb[1] << 8);
-            if (raw_k >= 12650u && raw_k <= 17900u) {
-                s_has_mlx90614_0x5a = true;
-                mask |= 0x02u;
-            }
-        }
-    }
+    s_has_mlx90614_0x5a = ack_6[3] && isfinite(ncir_temperature(NCIR_AMBIENT));
+    s_has_mlx90640_0x33 = ack_6[2] && thermal_probe();
+    if (!s_has_mlx90640_0x33) thermal_reset();
+    if (s_has_mlx90614_0x5a || s_has_mlx90640_0x33) mask |= 0x02u;
 
-    /* 5. MLX90640 32x24 IR (0x33): Control reg 0x800D non-zero & non-0xFFFF */
-    s_has_mlx90640_0x33 = false;
-    if (ack_6[2]) {
-        uint8_t reg_hi_lo[2] = { 0x80, 0x0D };
-        uint8_t ctrl[2]      = { 0, 0 };
-        if (M5.Ex_I2C.start(0x33, false, GROVE_I2C_HZ)) {
-            bool okw = M5.Ex_I2C.write(reg_hi_lo, 2);
-            M5.Ex_I2C.stop();
-            if (okw && M5.Ex_I2C.start(0x33, true, GROVE_I2C_HZ)) {
-                bool okr = M5.Ex_I2C.read(ctrl, 2, true);
-                M5.Ex_I2C.stop();
-                uint16_t cw = ((uint16_t)ctrl[0] << 8) | ctrl[1];
-                if (okr && cw != 0x0000u && cw != 0xFFFFu) {
-                    s_has_mlx90640_0x33 = true;
-                    mask |= 0x02u;
-                }
-            }
-        }
-    }
-
-    /* 6. VL53L0X / VL53L1X 4m ToF Laser (0x29): Model ID 0xC0 == 0xEE or 0x010F == 0xEA */
-    s_has_vl53_0x29 = false;
-    if (ack_6[5]) {
-        uint8_t mid = 0;
-        if (ex_i2c_read_regs(0x29, 0xC0, &mid, 1) && (mid == 0xEEu || mid == 0xEAu)) {
-            s_has_vl53_0x29 = true;
-            mask |= 0x04u;
-        }
-    }
-    if (!s_has_vl53_0x29) {
-        s_vl53_inited = false;
-    }
+    if (probe_grove_tof(ack_6[5])) mask |= 0x04u;
 
     return mask;
 }
 
-static void read_live_grove_emf(void) {
+static bool read_live_grove_emf(void) {
     if (s_has_mmc5603_0x30) {
         if (ex_i2c_write8(0x30, 0x1B, 0x21)) {
             vTaskDelay(pdMS_TO_TICKS(7));
@@ -212,7 +186,7 @@ static void read_live_grove_emf(void) {
                 s_grove.emf_bx_ut = ((float)(rx - 32768)) / 10.24f;
                 s_grove.emf_by_ut = ((float)(ry - 32768)) / 10.24f;
                 s_grove.emf_bz_ut = ((float)(rz - 32768)) / 10.24f;
-                return;
+                return true;
             }
         }
     }
@@ -225,99 +199,49 @@ static void read_live_grove_emf(void) {
             s_grove.emf_bx_ut = (float)rx * 0.3f;
             s_grove.emf_by_ut = (float)ry * 0.3f;
             s_grove.emf_bz_ut = (float)rz * 0.3f;
+            return true;
         }
     }
+    return false;
 }
 
-static void read_live_grove_thermal(void) {
+static void clear_thermal_readings() {
+    s_grove.thermal_grid_valid = false;
+    s_grove.ncir_connected = false;
+    s_grove.ambient_temp_c = NAN;
+    s_grove.spot_temp_c = NAN;
+    s_grove.humidity_pct = NAN;
+    s_grove.cold_drop_c = 0;
+    s_grove.cold_spot_alert = false;
+}
+
+static void read_live_grove_thermal(uint32_t now) {
+    float ambient = NAN;
+    float humidity = NAN;
     if (s_has_sht40_0x44) {
         uint8_t d[6];
         if (ex_i2c_raw_cmd_read(0x44, 0xFD, 10, d, 6)) {
             uint16_t t_raw  = ((uint16_t)d[0] << 8) | d[1];
             uint16_t rh_raw = ((uint16_t)d[3] << 8) | d[4];
-            s_grove.ambient_temp_c = -45.0f + 175.0f * ((float)t_raw / 65535.0f);
-            float rh = -6.0f + 125.0f * ((float)rh_raw / 65535.0f);
-            if (rh < 0.0f) rh = 0.0f;
-            if (rh > 100.0f) rh = 100.0f;
-            s_grove.humidity_pct = rh;
+            ambient = -45.0f + 175.0f * ((float)t_raw / 65535.0f);
+            humidity = fminf(100.0f, fmaxf(0.0f, -6.0f + 125.0f * rh_raw / 65535.0f));
         }
     }
-    if (s_has_mlx90614_0x5a) {
-        uint8_t buf[3];
-        if (!s_has_sht40_0x44 && ex_i2c_read_regs(0x5A, 0x06, buf, 3)) {
-            uint16_t ta_raw = (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
-            s_grove.ambient_temp_c = (float)ta_raw * 0.02f - 273.15f;
-        }
-        if (ex_i2c_read_regs(0x5A, 0x07, buf, 3)) {
-            uint16_t to_raw = (uint16_t)buf[0] | ((uint16_t)buf[1] << 8);
-            float spot = (float)to_raw * 0.02f - 273.15f;
-            if (spot > -30.0f && spot < 120.0f) {
-                s_grove.spot_temp_c = spot;
-                for (int y = 0; y < 24; ++y) {
-                    for (int x = 0; x < 32; ++x) {
-                        float dx = ((float)x - 15.5f) / 8.5f;
-                        float dy = ((float)y - 11.5f) / 6.5f;
-                        float w  = expf(-(dx * dx + dy * dy));
-                        s_grove.thermal_grid_c[y * 32 + x] =
-                            s_grove.ambient_temp_c * (1.0f - w) + spot * w;
-                    }
-                }
-            }
-        }
-    } else if (s_has_mlx90640_0x33) {
-        float min_t = s_grove.ambient_temp_c;
-        bool ok_33  = true;
-        for (int row = 0; row < 24 && ok_33; ++row) {
-            uint16_t addr16 = (uint16_t)(0x0400u + row * 32u);
-            uint8_t reg_b[2] = { (uint8_t)(addr16 >> 8), (uint8_t)(addr16 & 0xFF) };
-            uint8_t rbuf[64];
-            if (!M5.Ex_I2C.start(0x33, false, GROVE_I2C_HZ) || !M5.Ex_I2C.write(reg_b, 2)) {
-                M5.Ex_I2C.stop();
-                ok_33 = false;
-                break;
-            }
-            M5.Ex_I2C.stop();
-            if (!M5.Ex_I2C.start(0x33, true, GROVE_I2C_HZ) || !M5.Ex_I2C.read(rbuf, 64, true)) {
-                M5.Ex_I2C.stop();
-                ok_33 = false;
-                break;
-            }
-            M5.Ex_I2C.stop();
-            for (int col = 0; col < 32; ++col) {
-                int16_t raw = (int16_t)(((uint16_t)rbuf[col * 2] << 8) | rbuf[col * 2 + 1]);
-                float tc = s_grove.ambient_temp_c + (float)raw * 0.025f;
-                if (tc < -15.0f) tc = -15.0f;
-                if (tc >  65.0f) tc =  65.0f;
-                s_grove.thermal_grid_c[row * 32 + col] = tc;
-                if (tc < min_t) min_t = tc;
-            }
-        }
-        if (ok_33) {
-            s_grove.spot_temp_c = min_t;
-        }
-    }
+    s_grove.humidity_pct = humidity;
+    s_grove.ncir_connected = s_has_mlx90614_0x5a;
+    s_grove.thermal_grid_valid = s_has_mlx90640_0x33 && thermal_read_grid(s_grove, now);
+    if (s_grove.thermal_grid_valid) return;
+    s_grove.ambient_temp_c = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_AMBIENT) : ambient;
+    s_grove.spot_temp_c = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_OBJECT) : NAN;
 }
 
-static void read_live_grove_tof_0x29(void) {
-    if (!s_has_vl53_0x29) return;
-    if (!s_vl53_inited) {
-        ex_i2c_write8(0x29, 0x80, 0x01);
-        ex_i2c_write8(0x29, 0xFF, 0x01);
-        ex_i2c_write8(0x29, 0x00, 0x00);
-        ex_i2c_write8(0x29, 0x00, 0x01);
-        ex_i2c_write8(0x29, 0xFF, 0x00);
-        ex_i2c_write8(0x29, 0x80, 0x00);
-        s_vl53_inited = true;
+static void read_live_grove_tof_0x29(uint32_t now) {
+    if (!s_tof.poll(now)) {
+        s_grove.detected_i2c_mask &= ~0x04u;
+        s_grove.live_hw_connected = s_grove.detected_i2c_mask != 0;
+        if (!s_grove.sim_enabled) tab5_grove_ghost_arm_tripwire(false);
     }
-    if (!ex_i2c_write8(0x29, 0x00, 0x01)) return;
-    vTaskDelay(pdMS_TO_TICKS(22));
-    uint8_t res[12];
-    if (ex_i2c_read_regs(0x29, 0x14, res, 12)) {
-        uint16_t mm = ((uint16_t)res[10] << 8) | res[11];
-        if (mm >= 20u && mm <= 4000u) {
-            s_grove.tof_distance_mm = mm;
-        }
-    }
+    if (!s_grove.sim_enabled) s_grove.tof_distance_mm = s_tof.distance();
 }
 
 /* Update realistic Bench-Sim waveforms with exact SO(3) constant-magnitude Earth field (zero tilt error!) */
@@ -381,8 +305,11 @@ static void update_grove_bench_simulation(uint32_t now_ms, float spike_env) {
         }
     }
     s_grove.spot_temp_c = min_spot;
+    s_grove.ncir_connected = false;
+    s_grove.thermal_grid_valid = s_grove.sim_enabled;
 
     /* 3. Simulated 4m Hallway Laser Tripwire (breaches beam down to ~540 mm on TEST SPIKE!) */
+    if (!s_grove.sim_enabled) return;
     float base_mm = (s_grove.tof_baseline_mm >= 400u) ? (float)s_grove.tof_baseline_mm : 2460.0f;
     float jitter  = 14.0f * sinf(t * 3.8f) + 7.0f * cosf(t * 8.3f);
     float cur_mm  = base_mm + jitter;
@@ -394,23 +321,14 @@ static void update_grove_bench_simulation(uint32_t now_ms, float spike_env) {
     s_grove.tof_distance_mm = (uint16_t)cur_mm;
 }
 
-/* Honest unplugged Port-A state: 0 EMF / 0 ToF, thermal mirrored cleanly to real BMI270 die temp */
-static void clear_unplugged_grove_state(float real_imu_temp_c) {
+static void clear_unplugged_grove_state() {
+    // A camera frame remains valid between subpages.
+    if (!(s_grove.detected_i2c_mask & 2u)) clear_thermal_readings();
     s_grove.emf_bx_ut         = 0.0f;
     s_grove.emf_by_ut         = 0.0f;
     s_grove.emf_bz_ut         = 0.0f;
     s_grove.emf_mag_ut        = 0.0f;
     s_grove.emf_delta_mg      = 0.0f;
-    s_grove.ambient_temp_c    = real_imu_temp_c;
-    s_grove.spot_temp_c       = real_imu_temp_c;
-    s_grove.humidity_pct      = 0.0f;
-    s_grove.cold_drop_c       = 0.0f;
-    s_grove.cold_spot_alert   = false;
-    s_grove.tof_distance_mm   = 0u;
-    s_grove.tripwire_breached = false;
-    for (int i = 0; i < 24 * 32; ++i) {
-        s_grove.thermal_grid_c[i] = real_imu_temp_c;
-    }
 }
 
 static void lock_rf_baseline_now(const tab5_wireless_state_t* wls) {
@@ -558,55 +476,52 @@ static void ghost_worker_task(void* arg) {
         const tab5_power_state_t*    pwr = tab5_power_get_state();
         const tab5_wireless_state_t* wls = tab5_wireless_get_state();
         const tab5_evp_state_t*      evp = tab5_evp_get_state();
-        const float real_temp_c = (imu && imu->temp_c > 1.0f) ? imu->temp_c : 28.0f;
 
-        /* 3. Update Grove Port A channels:
-         *    - Live I2C sensors when physically plugged in (and sim_enabled == false)
-         *    - Bench-Sim ONLY when user explicitly enables BENCH SIM or triggers TEST SPIKE!
-         *    - Honest zeroed / real-BMI270-temp state when Port A is unplugged & sim_enabled == false! */
-        const bool grove_active = s_grove.live_hw_connected || s_grove.sim_enabled || s_sim_spike_active;
+        /* 3. Use simulated readings only while Bench sim is on. */
+        if (s_grove.detected_i2c_mask & 0x04u) read_live_grove_tof_0x29(now);
+        const bool grove_active = s_grove.live_hw_connected || s_grove.sim_enabled;
         if (!grove_active) {
-            clear_unplugged_grove_state(real_temp_c);
+            clear_unplugged_grove_state();
         } else {
-            if (s_grove.sim_enabled || s_sim_spike_active) {
+            if (s_grove.sim_enabled) {
+                thermal_reset();
                 update_grove_bench_simulation(now, spike_env);
             } else {
-                clear_unplugged_grove_state(real_temp_c);
+                clear_unplugged_grove_state();
             }
+            bool hasField = s_grove.sim_enabled;
             if (!s_grove.sim_enabled && s_grove.live_hw_connected) {
                 uint8_t mask = s_grove.detected_i2c_mask;
-                if (mask & 0x01u) read_live_grove_emf();
-                if (mask & 0x02u) read_live_grove_thermal();
-                if (mask & 0x04u) read_live_grove_tof_0x29();
+                if (mask & 0x01u) hasField = read_live_grove_emf();
+                if (mask & 0x02u) read_live_grove_thermal(now);
             }
 
             /* Tilt-invariant scalar EMF magnitude & tare delta (1 uT == 10.0 mG) */
             s_grove.emf_mag_ut = sqrtf(s_grove.emf_bx_ut * s_grove.emf_bx_ut +
                                        s_grove.emf_by_ut * s_grove.emf_by_ut +
                                        s_grove.emf_bz_ut * s_grove.emf_bz_ut);
-            if (s_want_emf_tare) {
+            if (hasField && s_want_emf_tare) {
                 s_want_emf_tare = false;
                 s_tare_mag_ut   = s_grove.emf_mag_ut;
             }
-            s_grove.emf_delta_mg = fabsf(s_grove.emf_mag_ut - s_tare_mag_ut) * 10.0f;
+            s_grove.emf_delta_mg = hasField ? fabsf(s_grove.emf_mag_ut - s_tare_mag_ut) * 10.0f : 0.0f;
 
             /* Cold-Spot Drop & Alert */
-            float drop_c = s_grove.ambient_temp_c - s_grove.spot_temp_c;
-            if (drop_c < 0.0f) drop_c = 0.0f;
+            const float drop_c = fmaxf(0.0f, s_grove.ambient_temp_c - s_grove.spot_temp_c);
             s_grove.cold_drop_c     = drop_c;
             s_grove.cold_spot_alert = (drop_c >= 2.2f);
 
-            /* Hallway Laser Tripwire Breach Detection -> Alarm + Auto Trap-Cam Evidence Snap! */
-            if (s_grove.tripwire_armed && s_grove.tof_baseline_mm >= 300u && s_grove.tof_distance_mm > 0u) {
-                uint16_t thresh_mm = (uint16_t)((s_grove.tof_baseline_mm * 72u) / 100u);
-                if (s_grove.tof_distance_mm < thresh_mm) {
-                    if (!s_grove.tripwire_breached && (now - s_last_breach_ms) > 2200u) {
-                        s_last_breach_ms = now;
-                        s_grove.tripwire_breached = true;
-                        s_grove.tripwire_breach_count++;
-                        tab5_ghost_play_tripwire_alarm();
-                        tab5_camera_trigger_evidence_snap("LASER");
-                    }
+            // A continuous obstruction counts once. A clear reading permits the next crossing.
+            if (s_grove.tripwire_armed && s_grove.tof_distance_mm) {
+                if (!tripwireCrossed(s_grove.tof_baseline_mm, s_grove.tof_distance_mm)) {
+                    s_grove.tripwire_breached = false;
+                } else if (!s_grove.tripwire_breached &&
+                           (!s_last_breach_ms || now - s_last_breach_ms > 2200u)) {
+                    s_last_breach_ms = now;
+                    s_grove.tripwire_breached = true;
+                    s_grove.tripwire_breach_count++;
+                    tab5_ghost_play_tripwire_alarm();
+                    tab5_camera_trigger_evidence_snap("LASER");
                 }
             }
         }
@@ -677,16 +592,14 @@ void hal_ghost_init(void) {
     s_ghost.pke_index_0_100 = 4.5f;
 
     /* Default Bench-Sim OFF (`sim_enabled = false`): 100% honest real onboard sensors out of the box! */
-    const tab5_imu_state_t* imu = tab5_imu_get_state();
-    const float init_temp_c = (imu && imu->temp_c > 1.0f) ? imu->temp_c : 28.0f;
     s_grove.live_hw_connected = false;
     s_grove.sim_enabled       = false;
     s_grove.active_module     = TAB5_GROVE_MODULE_EMF;
-    s_grove.tof_baseline_mm   = 2460u;
     s_tare_mag_ut             = kSimEarthFieldUt;
-    clear_unplugged_grove_state(init_temp_c);
+    clear_unplugged_grove_state();
 
-    xTaskCreatePinnedToCore(ghost_worker_task, "tab5_ghost", 6144, nullptr, 1, nullptr, 0);
+    // The Melexis calibration routine needs a 768-float work array on the stack.
+    xTaskCreatePinnedToCore(ghost_worker_task, "tab5_ghost", 8192, nullptr, 1, nullptr, 0);
     Serial.println("[TAB5-GHOST] Core-0 PKE Fusion (100% Real Default, Bench-Sim OFF) + Ex_I2C Port A started");
 }
 
@@ -727,6 +640,11 @@ extern "C" void tab5_grove_ghost_set_sim(bool sim_on, tab5_grove_module_t focus)
         focus = TAB5_GROVE_MODULE_EMF;
     }
     bool prev_sim         = s_grove.sim_enabled;
+    if (prev_sim != sim_on) {
+        clear_thermal_readings();
+        s_grove.tof_distance_mm = 0;
+        tab5_grove_ghost_arm_tripwire(false);
+    }
     s_user_forced_sim     = sim_on;
     s_grove.sim_enabled   = sim_on;
     s_grove.active_module = focus;
@@ -749,15 +667,13 @@ extern "C" void tab5_grove_ghost_tare_emf(void) {
 }
 
 extern "C" void tab5_grove_ghost_set_cam_overlay(bool enabled) {
-    s_grove.overlay_on_camera = enabled;
+    s_grove.overlay_on_camera = enabled && s_grove.thermal_grid_valid;
 }
 
 extern "C" void tab5_grove_ghost_arm_tripwire(bool armed) {
+    const uint16_t mm = s_grove.tof_distance_mm;
+    const bool connected = s_grove.sim_enabled || (s_grove.detected_i2c_mask & 0x04u);
     s_grove.tripwire_breached = false;
-    if (armed) {
-        uint16_t base = s_grove.tof_distance_mm;
-        if (base < 400u) base = 2460u;
-        s_grove.tof_baseline_mm = base;
-    }
-    s_grove.tripwire_armed = armed;
+    s_grove.tripwire_armed = armed && connected && mm >= 400u;
+    s_grove.tof_baseline_mm = s_grove.tripwire_armed ? mm : 0u;
 }

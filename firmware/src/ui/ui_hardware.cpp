@@ -57,7 +57,7 @@ constexpr const char* kNames[] = {"EMF meter", "Thermal sensor", "Tripwire"};
 
 struct PortState {
     tab5_grove_module_t selected;
-    bool sim, overlay, armed, crossed, canArm;
+    bool sim, overlay, gridValid, armed, crossed, canArm;
     uint8_t mask;
     uint32_t sampleTime, thermalTime;
     int field[4], level, change;
@@ -185,6 +185,7 @@ void magnetic(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
 }
 
 uint16_t heat_color(float delta) {
+    if (!isfinite(delta)) return g_pal.bg_track;
     const float fraction = ui_clampf(fabsf(delta) / 5, 0, 1);
     const uint16_t color = delta < 0 ? g_pal.primary : g_pal.amber;
     return bm_blend565(color, g_pal.bg_track, (uint8_t)(fraction * 255));
@@ -198,8 +199,8 @@ void thermal(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
     if (full) {
         panel(portrait ? kPortThermPanel : kLandWorkPanel, 1, connected);
         ui_draw_pill(overlay, state.overlay ? "Overlay on" : "Overlay off",
-                     connected ? g_pal.secondary : g_pal.line, state.overlay);
-        action(portrait ? kPortGoCamBtn : kLandGoCamBtn, "Trap Cam", connected);
+                     state.gridValid ? g_pal.secondary : g_pal.line, state.overlay);
+        action(portrait ? kPortGoCamBtn : kLandGoCamBtn, "Trap Cam", state.gridValid);
         ui_draw_inset(info);
         if (!connected) {
             empty(grid, "Connect a thermal sensor.");
@@ -207,45 +208,55 @@ void thermal(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
             return;
         }
         ui_draw_inset(grid);
-        int x = portrait ? grid.x : info.x, y = portrait ? 826 : 642;
-        text(x, y, "Cooler", g_pal.primary, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
-        for (int i = 0; i < 32; ++i) bm_fill_rect(x + 76 + i * 5, y - 5, 5, 10, heat_color((i - 16) / 3.1f));
-        text(x + 248, y, "Warmer", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+        if (state.gridValid) {
+            int x = portrait ? grid.x : info.x, y = portrait ? 826 : 642;
+            text(x, y, "Cooler", g_pal.primary, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+            for (int i = 0; i < 32; ++i) bm_fill_rect(x + 76 + i * 5, y - 5, 5, 10, heat_color((i - 16) / 3.1f));
+            text(x + 248, y, "Warmer", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_LEFT, false);
+        }
     }
     if (!connected) return;
     const int size = portrait ? 10 : 16;
     const float base = g.ambient_temp_c;
-    bool varied = false;
-    for (int i = 1; i < 768 && !varied; ++i) varied = g.thermal_grid_c[i] != g.thermal_grid_c[0];
-    if (varied) {
+    if (state.gridValid) {
         for (int i = 0; i < 768; ++i) {
             bm_fill_rect(grid.x + 4 + i % 32 * size, grid.y + 4 + i / 32 * size, size - 1, size - 1,
                          heat_color(g.thermal_grid_c[i] - base));
         }
     } else {
-        // A humidity sensor can report air temperature without a thermal grid.
         ui_draw_inset(grid);
-        text(grid.x + grid.w / 2, grid.y + grid.h / 2, "No thermal map", g_pal.text_muted,
-             BM_FONT_18, BM_ALIGN_MID_CENTER);
+        const int cx = grid.x + grid.w / 2, cy = grid.y + grid.h / 2;
+        if (g.ncir_connected) {
+            text(cx, cy - 20, "U028 NCIR", g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_CENTER);
+            text(cx, cy + 20, "One spot", g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        } else {
+            text(cx, cy, "No thermal map", g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        }
     }
     ui_mark_rect_dirty(grid);
     ui_draw_inset(info);
     char buffer[56];
     const int x = info.x + 16, y = info.y + (portrait ? 24 : 44), step = portrait ? 34 : 56;
-    const float spot = g.spot_temp_c;
-    snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", spot, spot * 1.8 + 32);
-    text(x, y, varied ? buffer : "Temperature", g_pal.primary, portrait ? BM_FONT_24 : BM_FONT_40);
-    if (varied) snprintf(buffer, sizeof(buffer), "Reference  %.1f C", base);
-    else if (g.humidity_pct > 0) snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", base, base * 1.8 + 32);
+    const bool hasSpot = state.gridValid || g.ncir_connected;
+    const float reading = hasSpot ? g.spot_temp_c : base;
+    const char* label = state.gridValid ? "Lowest temperature" :
+                        (g.ncir_connected ? "Object temperature" : "Ambient temperature");
+    text(x, y, label, g_pal.text_primary);
+    if (isfinite(reading)) snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", reading, reading * 1.8 + 32);
     else snprintf(buffer, sizeof(buffer), "Waiting for data");
-    text(x, y + step, buffer, g_pal.text_primary);
-    if (varied) {
-        snprintf(buffer, sizeof(buffer), "Drop  %.1f C", g.cold_drop_c);
-        text(x, y + 2 * step, buffer, g.cold_spot_alert ? g_pal.amber : g_pal.text_muted);
+    text(x, y + step, buffer, g_pal.primary, portrait ? BM_FONT_24 : BM_FONT_40);
+    if (hasSpot) {
+        if (isfinite(base)) snprintf(buffer, sizeof(buffer), "%s  %.1f C", state.gridValid ? "Reference" : "Ambient", base);
+        else snprintf(buffer, sizeof(buffer), "Ambient  --");
+        text(x, y + 2 * step, buffer, g_pal.text_primary);
     }
-    if (g.humidity_pct > 0) {
+    if (hasSpot && isfinite(reading) && isfinite(base)) {
+        snprintf(buffer, sizeof(buffer), "Drop  %.1f C", g.cold_drop_c);
+        text(x, y + 3 * step, buffer, g.cold_spot_alert ? g_pal.amber : g_pal.text_muted);
+    }
+    if (isfinite(g.humidity_pct)) {
         snprintf(buffer, sizeof(buffer), "Humidity  %.0f%%", g.humidity_pct);
-        text(x, y + 3 * step, buffer, g_pal.text_muted);
+        text(info.x + info.w - 16, y + 3 * step, buffer, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     }
     ui_mark_rect_dirty(info);
 }
@@ -342,8 +353,8 @@ void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_re
         }
     }
     const uint8_t active = g->sim_enabled ? 7u : g->detected_i2c_mask;
-    if (!(active & 2u) && g->overlay_on_camera) {
-        tab5_grove_ghost_set_cam_overlay(false);
+    if (!g->thermal_grid_valid) {
+        if (g->overlay_on_camera) tab5_grove_ghost_set_cam_overlay(false);
         if (tab5_camera_get_filter() == TAB5_CAM_FILTER_THERMAL) tab5_camera_set_filter(TAB5_CAM_FILTER_NORMAL);
     }
     if (!(active & 4u) && g->tripwire_armed) tab5_grove_ghost_arm_tripwire(false);
@@ -352,7 +363,7 @@ void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_re
         tab5_grove_ghost_tare_emf();
         tab5_audio_play_tone(784, 65);
     }
-    if ((portrait || state.selected == TAB5_GROVE_MODULE_THERMAL) && (active & 2u)) {
+    if ((portrait || state.selected == TAB5_GROVE_MODULE_THERMAL) && g->thermal_grid_valid) {
         if (tapped(portrait ? kPortOverlayBtn : kLandOverlayBtn)) {
             bool show = !g->overlay_on_camera;
             tab5_grove_ghost_set_cam_overlay(show);
@@ -375,13 +386,15 @@ void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_re
     }
     if (changed) tab5_audio_play_sfx(TAB5_SFX_CLICK);
     const bool full = full_redraw || changed || state.mask != g->detected_i2c_mask ||
-                      state.sim != g->sim_enabled || state.overlay != g->overlay_on_camera;
+                      state.sim != g->sim_enabled || state.overlay != g->overlay_on_camera ||
+                      state.gridValid != g->thermal_grid_valid;
     const uint32_t now = tab5_hal_millis();
     if (full_redraw) ui_draw_lab_header("Grove Port A", "External sensors", g_pal.primary);
     if (full) {
         state.mask = g->detected_i2c_mask;
         state.sim = g->sim_enabled;
         state.overlay = g->overlay_on_camera;
+        state.gridValid = g->thermal_grid_valid;
         controls(portrait);
     }
     if (full || now - state.sampleTime >= 100 || state.armed != g->tripwire_armed) {

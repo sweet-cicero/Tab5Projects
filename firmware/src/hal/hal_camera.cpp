@@ -676,11 +676,11 @@ static void downsample_frame_to_thumb160x90(const uint16_t* src640, uint16_t* ds
 /* Precompute 32x24 cold-spot blend weights (-255 = icy cold spot, +255 = warm body, 0 = ambient) */
 static void build_coldspot_cell_map(int16_t out_delta[24 * 32], bool* out_active) {
     const tab5_grove_ghost_state_t* grv = tab5_grove_ghost_get_state();
-    if (!grv) {
+    if (!grv || !grv->thermal_grid_valid || !isfinite(grv->ambient_temp_c)) {
         *out_active = false;
         return;
     }
-    float amb = (grv->ambient_temp_c > 1.0f) ? grv->ambient_temp_c : 22.5f;
+    const float amb = grv->ambient_temp_c;
     for (int i = 0; i < 24 * 32; ++i) {
         float dt = grv->thermal_grid_c[i] - amb; /* negative = COLD SPOT! */
         int v = (int)(dt * 42.0f);
@@ -830,7 +830,7 @@ static void apply_camera_filter(tab5_cam_filter_t filter) {
             uint32_t lum = (r0 * 77u + g0 * 150u + b0 * 29u) >> 8;
 
             if (!ir_ok) {
-                s_cam_row_sram[x] = s_thermal_lut[lum];
+                s_cam_row_sram[x] = p;
                 continue;
             }
 

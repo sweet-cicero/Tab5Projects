@@ -136,7 +136,7 @@ static void draw_filters(const CameraLayout& layout, bool portrait, tab5_cam_fil
     for (int i = 0; i < TAB5_CAM_FILTER_COUNT; ++i) {
         const UiRect button = filter_button(i, portrait);
         const bool unavailable = i == TAB5_CAM_FILTER_THERMAL && !thermal;
-        ui_draw_pill(button, unavailable ? "Thermal (Port A)" : kFilters[i],
+        ui_draw_pill(button, unavailable ? "Thermal (U016)" : kFilters[i],
                      unavailable ? g_pal.line : g_pal.primary, i == filter, BM_FONT_18, 6);
         ui_mark_rect_dirty(button);
     }
@@ -155,7 +155,7 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
     const bool live = cam && cam->available && cam->streaming_live && cam->frame_rgb565 &&
                       cam->width == TAB5_CAM_PREVIEW_W && cam->height == TAB5_CAM_PREVIEW_H;
     const bool busy = capture::active();
-    const int thermal = grove && grove->sim_enabled ? 2 : (grove && (grove->detected_i2c_mask & 2u) ? 1 : 0);
+    const int thermal = grove && grove->thermal_grid_valid ? (grove->sim_enabled ? 2 : 1) : 0;
     tab5_cam_filter_t filter = tab5_camera_get_filter();
     bool overlay = grove && grove->overlay_on_camera;
     if (!thermal && (overlay || filter == TAB5_CAM_FILTER_THERMAL)) {

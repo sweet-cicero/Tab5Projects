@@ -170,29 +170,6 @@
 #boot {
   position: absolute;
   inset: 0;
-  background: #020506;
-  container-type: size;
+  background: #030810;
 }
 #boot canvas { position: absolute; width: 100%; height: 100%; }
-#boot span {
-  position: absolute;
-  top: 25%;
-  transform: translateY(-50%);
-  width: 100%;
-  color: #6bd6ff;
-  font: 600 clamp(12px, 2cqw, 28px) var(--mono);
-  text-align: center;
-}
-#boot p {
-  position: absolute;
-  top: 58%;
-  width: 100%;
-  color: #e2f1fb;
-  text-align: center;
-  font: 500 min(4cqw, max(12px, 2.15cqw)) var(--mono);
-  letter-spacing: .035em;
-  text-shadow: 0 1px 4px #020506;
-}
-@container (aspect-ratio < 1) {
-  #boot p { top: 62%; font-size: 4.1cqw; }
-}

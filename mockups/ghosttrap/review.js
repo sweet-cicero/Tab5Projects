@@ -243,7 +243,7 @@
     GhostSound.stop();
     tablet.hidden = true;
     boot.hidden = false;
-    byId('announce').textContent = 'Ghost Trap. ' + boot.querySelector('p').textContent;
+    byId('announce').textContent = bootCanvas.getAttribute('aria-label');
     bootStart = performance.now();
     Ghost.boot.draw(bootCanvas, s, 0, reduced.matches);
     session.cue('boot');
@@ -381,6 +381,7 @@
 
   function interact(name, value) {
     if (name === 'help') { help.show(); session.cue('open'); return; }
+    if (name === 'guide') { help.showGuide(); session.cue('open'); return; }
     if (name === 'webcam') { cameraTest(); return; }
     if (['tool','sessions','home','demo'].includes(name)) stopCamera();
     if (name === 'download') { downloadSession(); return; }

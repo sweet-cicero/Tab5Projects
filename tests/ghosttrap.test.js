@@ -57,33 +57,62 @@ test('Manual tuning stops the sweep. Sensor spikes do not add words.', () => {
   assert.deepEqual(cues, []);
 });
 
-test('The boot screen lasts three seconds in both orientations, including with reduced motion.', () => {
+test('Ice Cut shows both credits for the same three-second boot in both orientations.', () => {
   const { api, s } = simulation();
-  const file = join(__dirname, '..', 'mockups', 'ghosttrap', 'loss.js');
-  vm.runInNewContext(readFileSync(file, 'utf8'), { Ghost: api }, { filename: file });
-  let strokes = 0;
+  const scope = vm.createContext({ Ghost: api, Path2D: class {} });
+  scope.window = scope;
+  for (const name of ['ice-cut', 'loss']) {
+    const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
+    vm.runInContext(readFileSync(file, 'utf8'), scope, { filename: file });
+  }
+  const gradient = () => ({ addColorStop() {} });
+  const layers = [];
+  const letters = new Set();
+  const credits = [];
   const ctx = {
-    clearRect() { strokes = 0; },
-    stroke() { strokes++; },
-    save() {}, restore() {}, translate() {}, scale() {}, fillRect() {},
-    beginPath() {}, moveTo() {}, lineTo() {},
+    globalAlpha: 1,
+    save() { layers.push(this.globalAlpha); },
+    restore() { this.globalAlpha = layers.pop(); },
+    createLinearGradient: gradient, createRadialGradient: gradient,
+    translate() {}, transform() {}, scale() {}, fillRect() {}, setLineDash() {},
+    beginPath() {}, rect() {}, clip() {}, stroke() {},
+    fill(path) { if (this.globalAlpha) letters.add(path); },
+    fillText(text, x, y) { if (this.globalAlpha) credits.push([text, x, y]); },
   };
   const canvas = { getContext: () => ctx };
+  function draw(ms, reduced) {
+    credits.length = 0;
+    letters.clear();
+    const active = api.boot.draw(canvas, s, ms, reduced);
+    assert.equal(layers.length, 0);
+    return active;
+  }
+  assert.equal(api.boot.timeScale, 3000 / 5600);
   for (const portrait of [false, true]) {
     s.portrait = portrait;
-    assert.equal(api.boot.draw(canvas, s, 0, false), true);
-    assert.equal(strokes, 0);
+    const complete = [
+      ['Official DON-tech', portrait ? 360 : 640, portrait ? 340 : 180],
+      ['Property of Donald Lloyd Massey III', portrait ? 360 : 640, portrait ? 925 : 521],
+    ];
+    assert.equal(draw(0, false), true);
+    assert.equal(letters.size, 0);
+    assert.deepEqual(credits, []);
     assert.equal(canvas.width, portrait ? 720 : 1280);
-    assert.equal(api.boot.draw(canvas, s, 2000, false), true);
-    const title = strokes;
-    assert.ok(title > 0);
-    assert.equal(api.boot.draw(canvas, s, 0, true), true);
-    assert.equal(strokes, title);
+    assert.equal(canvas.height, portrait ? 1280 : 720);
+    assert.equal(draw(1000, false), true);
+    assert.ok(letters.size > 0 && letters.size < 8);
+    assert.equal(draw(0, true), true);
+    assert.deepEqual(credits, complete);
+    assert.equal(letters.size, 8); // The title uses T twice.
     for (const reduced of [false, true]) {
-      assert.equal(api.boot.draw(canvas, s, 2999, reduced), true);
-      assert.equal(strokes, title);
-      assert.equal(api.boot.draw(canvas, s, 3000, reduced), false);
+      assert.equal(draw(2999, reduced), true);
+      assert.deepEqual(credits, complete);
+      assert.equal(letters.size, 8);
+      assert.equal(draw(3000, reduced), false);
     }
+    scope.GhostBootArt.iceCut(ctx, 3000, portrait, true);
+    assert.equal(letters.size, 0);
+    assert.deepEqual(credits, []);
   }
 });
 

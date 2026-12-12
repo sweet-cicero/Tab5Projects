@@ -172,6 +172,8 @@ Connect the M5Stack Tab5 via USB-C and run:
 - `firmware/flash.sh` automatically locates the `Espressif USB JTAG/serial debug unit` (`303a:1001`) serial port and prompts for confirmation before flashing (pass `./firmware/flash.sh --yes` for non-interactive flashing).
 
 ### 4.4 View Live Serial Telemetry
+
+For a diagnostic command, send `!GT` followed by one command character and a line break. For example, `!GT6` opens Home. The tablet ignores individual characters so a USB echo cannot start a recording.
 ```bash
 cd firmware
 pio device monitor --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:E2:F7:1B-if00 --baud 115200

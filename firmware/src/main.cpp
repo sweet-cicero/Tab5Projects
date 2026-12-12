@@ -12,6 +12,7 @@
 #include "hal/hal_internal.h"
 #include "ui/ui_common.h"
 #include "tab5_capture.h"
+#include "tab5_serial.h"
 #include "ui/ui_boot.h"
 
 extern uint32_t g_prof_pres_us;
@@ -24,7 +25,7 @@ static uint64_t s_win_hal_us        = 0;
 static uint64_t s_win_ui_us         = 0;
 static uint64_t s_win_pres_us       = 0;
 
-/* Serial commands for the seven screens and four orientations.
+/* Send !GT and one command character on a line. For example, !GT6 opens Home.
  *   '6'      : Home
  *   '0'..'5' : navigate to PKE HUB, EVP LAB, MUSIC BOX, TRAP CAM, RF & DRAIN, PORT A
  *   'R'      : cycle display orientation 0 (Portrait 720x1280) -> 1 (Landscape 1280x720) -> 2 (Inv Portrait) -> 3 (Inv Landscape)
@@ -37,9 +38,15 @@ static uint64_t s_win_pres_us       = 0;
  *   'V' / 'H': play back EVP clip in Reverse ('V') or 0.5x Half-Speed ('H')
  *   'P'      : fire Geiger click + trigger ESP32-C6 Wi-Fi RF scan */
 static void poll_serial_diag_commands(void) {
+    static Tab5Command command;
     while (Serial.available() > 0) {
-        int ch = Serial.read();
-        if (capture::active()) continue;
+        const int byte = Serial.read();
+        if (capture::active()) {
+            command = {};
+            continue;
+        }
+        const int ch = command.read(byte);
+        if (ch < 0) continue;
         if (ch >= '0' && ch <= '6') {
             Tab5ScreenId target = (Tab5ScreenId)(ch - '0');
             ui_navigate(target, true);

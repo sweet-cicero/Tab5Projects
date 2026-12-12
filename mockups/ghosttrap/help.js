@@ -210,17 +210,17 @@
   }
 
   function createHelp(root, s, cue) {
-    const pages = Ghost.guidePages.map(page => page.split('\n'));
+    const guide = Ghost.createGuide();
     const popup = document.createElement('section');
     popup.className = 'help-layer';
     popup.setAttribute('role','dialog');
     popup.setAttribute('aria-modal','true');
-    let index = 0, view = '', guide = false, topic = 0;
+    let index = 0, view = '', guideOpen = false;
     const key = () => s.tool+'-'+s.captureView+'-'+s.panel+'-'+s.asleep;
 
     function open(isGuide) {
-      guide=isGuide;
-      popup.setAttribute('aria-label',guide?'How to use your Tab5':'Screen help');
+      guideOpen=isGuide;
+      popup.setAttribute('aria-label',guideOpen?'How to use your Tab5':'Screen help');
       if (!s.helpOpen) view=key();
       s.helpOpen=true;
       const parent=root.querySelector('.overlay') || root.querySelector('.console');
@@ -234,45 +234,19 @@
       popup.remove();
       const parent=root.querySelector('.overlay') || root.querySelector('.console');
       parent.inert=false;
-      if (focus) parent.querySelector(guide?'.how-key':'.help-key')?.focus({preventScroll:true});
+      if (focus) parent.querySelector(guideOpen?'.how-key':'.help-key')?.focus({preventScroll:true});
     }
 
-    function showGuide(n=-1) {
-      if (!s.helpOpen) topic=0;
-      else if (index>=0) topic=index;
+    function renderGuide() {
       open(true);
-      index=n;
-      const last=n===pages.length-1;
-      const [title,...lines]=pages[n] || [];
-      const content=n<0 ? `
-        <p>Pick a topic. For the browser controls, tap Help.</p>
-        <div class="guide-topics">${pages.map(([name],i)=>`
-          <button class="pad" data-tip="topic" data-page="${i}">
-            <span>${two(i+1)}</span>${name}${icon('right')}
-          </button>`).join('')}
-        </div>` : `
-        <div id="guide-page">
-          <div class="guide-steps">
-            <h3>${title}</h3>
-            ${lines.map(line=>`<p>${line}</p>`).join('')}
-          </div>
-          ${Ghost.guideExample(n)}
-        </div>
-        <footer>
-          <button data-tip="back" class="pad" ${n===0?'disabled':''}>${icon('left')}Back</button>
-          <button data-tip="topics" class="pad">${icon('log')}Topics</button>
-          <button data-tip="next" class="pad primary" aria-describedby="guide-page">
-            ${last?'Done':'Next'}${icon(last?'tick':'right')}
-          </button>
-        </footer>`;
-      popup.innerHTML=`<div class="tab5-guide">
-        <header>${icon('grid')}<h2>How to use your Tab5</h2>${n<0?'':`<span>${n+1} / ${pages.length}</span>`}
-          <button data-tip="exit" class="pad">${icon('close')}Close</button>
-        </header>
-        ${content}
-      </div>`;
-      const focus=n<0 ? popup.querySelectorAll('[data-page]')[topic] : popup.querySelector('[data-tip="next"]');
+      popup.innerHTML=guide.render();
+      const focus=guide.topicsOpen ? popup.querySelectorAll('[data-page]')[guide.topic] : popup.querySelector('[data-tip="next"]');
       focus.focus({preventScroll:true});
+    }
+
+    function showGuide() {
+      guide.move('hunt');
+      renderGuide();
     }
 
     function show(n=0) {
@@ -320,12 +294,15 @@
       popup.querySelector('[data-tip="next"]').focus({ preventScroll:true });
     }
 
-    function step(delta) {
-      const next=index+delta;
-      if (guide && index<0) return;
-      if (next >= (guide?pages.length:popup.querySelector('select').options.length)) close();
-      else if (guide) showGuide(Math.max(0,next));
-      else show(next);
+    function move(action,page) {
+      if (guideOpen) {
+        if (guide.move(action,page)) renderGuide();
+        else close();
+      } else {
+        const next=index+(action==='next'?1:-1);
+        if (next>=popup.querySelector('select').options.length) close();
+        else show(next);
+      }
       cue('select');
     }
 
@@ -334,48 +311,44 @@
       const button=e.target.closest('button');
       const name=button?.dataset.tip;
       if (name==='exit' || e.target===popup) close();
-      if (name==='topic' || name==='topics') {
-        showGuide(name==='topic'?Number(button.dataset.page):-1);
-        cue('select');
-      }
-      if (name==='next') step(1);
-      if (name==='back') step(-1);
+      else if (name) move(name,button.dataset.page);
     });
     popup.addEventListener('change',e=>{
       const select=e.target;
       if (select.nodeName==='SELECT') show(Number(select.value));
     });
     popup.addEventListener('focusin',e=>{
-      if (e.target.hasAttribute('data-page')) topic=Number(e.target.dataset.page);
+      if (e.target.hasAttribute('data-page')) guide.topic=Number(e.target.dataset.page);
     });
 
     function keydown(e) {
       if (!s.helpOpen) return false;
-      if (guide && ['r','f'].includes(e.key.toLowerCase())) return false;
+      if (guideOpen && ['r','f'].includes(e.key.toLowerCase())) return false;
       if (e.key==='Escape' || e.key==='?') close();
       else if (e.key==='Tab') {
         const controls=[...popup.querySelectorAll('select,button:enabled')];
         const start=controls.indexOf(document.activeElement);
         controls[(start+controls.length+(e.shiftKey?-1:1))%controls.length].focus({preventScroll:true});
       } else if (e.target.nodeName==='SELECT') return true;
-      else if (guide && index<0 && e.key.startsWith('Arrow')) {
+      else if (guideOpen && guide.topicsOpen && e.key.startsWith('Arrow')) {
         const row=s.portrait?2:3;
-        const move={ArrowUp:-row,ArrowDown:row,ArrowLeft:-1,ArrowRight:1}[e.key];
-        const target=Number(e.target.dataset.page)+move;
+        const delta={ArrowUp:-row,ArrowDown:row,ArrowLeft:-1,ArrowRight:1}[e.key];
+        const target=Number(e.target.dataset.page)+delta;
         popup.querySelectorAll('[data-page]')[target]?.focus({preventScroll:true});
-      } else if (e.key==='ArrowRight') step(1);
-      else if (e.key==='ArrowLeft') step(-1);
+      } else if (e.key==='ArrowRight') move('next');
+      else if (e.key==='ArrowLeft') move('back');
       else return true;
       e.preventDefault();
       return true;
     }
 
     return { show,showGuide,close,keydown,
-      get guideOpen() { return guide && s.helpOpen; },
+      resetGuide: guide.reset,
+      get guideOpen() { return guideOpen && s.helpOpen; },
       refresh() {
         if (!s.helpOpen) return;
         if (view!==key()) close();
-        else if (guide) showGuide(index);
+        else if (guideOpen) renderGuide();
         else show(index);
       },
     };

@@ -6,7 +6,7 @@
 
 GhostTrap has four interactive interface designs. **Home** opens in **Trace View**. The browser simulates the Tab5 sensors and microSD card. **Trap Cam** also has a separate test for a real browser camera.
 
-The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice Cut** title. The tablet plays the startup sound automatically. On Home, **How to use** opens 24 full-screen lessons with examples. **Help** explains the current screen.
+The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice Cut** title. The tablet plays the startup sound automatically. On Home, **How to use** starts a 16-step practice hunt. **Ghost lore** explains 12 ghost-hunting beliefs and tests. **Topics** opens 24 illustrated reference lessons. **Help** explains the current screen.
 
 ## Use the Tab5
 

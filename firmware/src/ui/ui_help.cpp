@@ -243,7 +243,16 @@ const char* const* pages;
 constexpr int indexPage = -1;
 int page;
 int pageCount;
+int huntStep;
 bool redraw;
+
+template<size_t N>
+void openGuide(const char* const (&lessons)[N], int startPage) {
+    pages = lessons;
+    pageCount = N - 1;
+    page = startPage;
+    redraw = true;
+}
 
 const char* const* topics(Tab5ScreenId screen) {
     switch (screen) {
@@ -309,7 +318,7 @@ void drawLesson() {
     const UiRect steps = portrait ? UiRect{24, 112, 672, 496} : UiRect{24, 112, 614, 482};
     const UiRect example = portrait ? UiRect{24, 628, 672, 522} : UiRect{658, 112, 598, 482};
     char line[80];
-    const char* text = readLine(guidePages[page], line);
+    const char* text = readLine(pages[page], line);
     const int left = steps.x + 10;
     const int width = steps.w - 20;
     const auto title = bm_text_width(line, BM_FONT_40) <= width ? BM_FONT_40 : BM_FONT_24;
@@ -329,11 +338,18 @@ void drawLesson() {
         bm_draw_string(left, y, line, g_pal.text_primary, g_pal.bg_ink, font, BM_ALIGN_MID_LEFT);
         y += portrait ? 53 : 51;
     }
-    ui_guide_example(example, page + 1);
+    const auto section = pages == firstHunt ? GuideSection::FirstHunt :
+                         pages == ghostLore ? GuideSection::GhostLore : GuideSection::Topics;
+    ui_guide_example(example, page + 1, section);
 }
 
 bool guideFrame(const tab5_touch_state_t* touch, bool full) {
-    const UiRect close = {int16_t(g_fb_w - 174), 12, 150, 64};
+    const bool portrait = ui_is_portrait();
+    const int16_t closeW = portrait ? 106 : 150;
+    const int16_t actionW = portrait ? 140 : 180;
+    const UiRect close = {int16_t(g_fb_w - closeW - (portrait ? 16 : 24)), 12, closeW, 64};
+    const UiRect action = {int16_t(close.x - actionW - 14), 12, actionW, 64};
+    const UiRect lore = {int16_t(action.x - actionW - 14), 12, actionW, 64};
     const int16_t buttonWidth = (g_fb_w - 80) / 3;
     const UiRect back = {24, int16_t(g_fb_h - 100), buttonWidth, 76};
     const UiRect index = {int16_t(g_fb_w / 2 - buttonWidth / 2), back.y, buttonWidth, back.h};
@@ -342,34 +358,59 @@ bool guideFrame(const tab5_touch_state_t* touch, bool full) {
     // Only the navigation controls accept taps. The example cannot change the tablet settings.
     if (ui_rect_tapped(close, touch)) return true;
     const int previous = page;
-    if (page == indexPage) {
+    if ((page == indexPage || pages == firstHunt) && ui_rect_tapped(lore, touch)) {
+        openGuide(ghostLore, 0);
+    } else if (page == indexPage && ui_rect_tapped(action, touch)) {
+        openGuide(firstHunt, huntStep);
+    } else if (page == indexPage) {
         for (int i = 0; i < pageCount; ++i) {
             if (!ui_rect_tapped(indexButton(i), touch, 0)) continue;
             page = i;
             break;
         }
+    } else if (pages == firstHunt && page > 0 && ui_rect_tapped(action, touch)) {
+        page = 0;
+    } else if (pages == ghostLore && ui_rect_tapped(action, touch)) {
+        openGuide(guidePages, indexPage);
+    } else if (pages == ghostLore && (ui_rect_tapped(index, touch) ||
+               (page + 1 == pageCount && ui_rect_tapped(next, touch)))) {
+        openGuide(firstHunt, huntStep);
     } else if (ui_rect_tapped(index, touch)) {
-        page = indexPage;
+        openGuide(guidePages, indexPage);
     } else if (ui_rect_tapped(next, touch)) {
-        if (page + 1 == pageCount) return true;
+        if (page + 1 == pageCount) {
+            if (pages == firstHunt) huntStep = 0;
+            return true;
+        }
         ++page;
     } else if (page > 0 && ui_rect_tapped(back, touch)) {
         --page;
     }
     if (!full && !redraw && previous == page) return false;
     redraw = false;
+    const bool tutorial = pages == firstHunt;
+    const bool story = pages == ghostLore;
+    const bool compact = portrait && (tutorial || page == indexPage);
+    if (tutorial) huntStep = page;
     bm_fill_rect(0, 0, g_fb_w, g_fb_h, g_pal.bg_ink);
     bm_fill_rect(0, 0, g_fb_w, 88, g_pal.bg_topbar);
-    ui_trace_icon(TraceIcon::Grid, 42, 44, g_pal.primary, g_pal.bg_topbar);
-    bm_draw_string(72, 44, "How to use", g_pal.text_primary, g_pal.bg_topbar, BM_FONT_40, BM_ALIGN_MID_LEFT);
+    const auto icon = tutorial ? TraceIcon::Home : story ? TraceIcon::Night : TraceIcon::Grid;
+    const char* heading = tutorial ? "First hunt" : story ? "Ghost lore" : "How to use";
+    ui_trace_icon(icon, compact ? 30 : 42, 44, g_pal.primary, g_pal.bg_topbar);
+    bm_draw_string(compact ? 56 : 72, 44, heading, g_pal.text_primary, g_pal.bg_topbar,
+                   compact ? BM_FONT_24 : BM_FONT_40, BM_ALIGN_MID_LEFT);
     ui_draw_pill(close, "Close", g_pal.primary, false, BM_FONT_24);
+    if (tutorial || page == indexPage) ui_draw_pill(lore, "Ghost lore", g_pal.primary, false, BM_FONT_24);
     if (page == indexPage) {
-        bm_draw_string(352, 44, "Tap a topic.", g_pal.primary, g_pal.bg_topbar, BM_FONT_24, BM_ALIGN_MID_LEFT);
+        ui_draw_pill(action, "First hunt", g_pal.primary, false, BM_FONT_24);
         drawIndex();
     } else {
         char progress[32];
         snprintf(progress, sizeof progress, "%d / %d", page + 1, pageCount);
-        bm_draw_string(352, 44, progress, g_pal.primary, g_pal.bg_topbar, BM_FONT_24, BM_ALIGN_MID_LEFT);
+        bm_draw_string(compact ? 190 : 352, 44, progress, g_pal.primary, g_pal.bg_topbar,
+                       BM_FONT_24, BM_ALIGN_MID_LEFT);
+        if (tutorial && page > 0) ui_draw_pill(action, "Restart", g_pal.primary, false, BM_FONT_24);
+        if (story) ui_draw_pill(action, "Topics", g_pal.primary, false, BM_FONT_24);
         for (int i = 0; i < pageCount; ++i) {
             const int left = g_fb_w * i / pageCount;
             const int right = g_fb_w * (i + 1) / pageCount;
@@ -380,8 +421,9 @@ bool guideFrame(const tab5_touch_state_t* touch, bool full) {
             ui_draw_pill(back, "Back", g_pal.primary, false, BM_FONT_24);
         else
             ui_draw_button(back, "Back", g_pal.bg_panel, g_pal.text_muted, false, BM_FONT_24);
-        ui_draw_pill(index, "Topics", g_pal.primary, false, BM_FONT_24);
-        ui_draw_button(next, page + 1 < pageCount ? "Next" : "Done", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_pill(index, story ? "First hunt" : "Topics", g_pal.primary, false, BM_FONT_24);
+        const char* last = tutorial ? "Go to Home" : "Done";
+        ui_draw_button(next, page + 1 < pageCount ? "Next" : last, g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
     }
     tab5_fb_mark_all_dirty();
     return false;
@@ -411,10 +453,7 @@ void drawTopic(const UiRect& panel, const char* text) {
 } // namespace
 
 void ui_help_open_guide() {
-    pages = guidePages;
-    pageCount = sizeof guidePages / sizeof guidePages[0] - 1;
-    page = indexPage;
-    redraw = true;
+    openGuide(firstHunt, huntStep);
 }
 
 void ui_help_open(Tab5ScreenId screen, bool review, bool running, int startPage) {
@@ -427,7 +466,7 @@ void ui_help_open(Tab5ScreenId screen, bool review, bool running, int startPage)
 }
 
 bool ui_help_frame(const tab5_touch_state_t* touch, bool full) {
-    if (pages == guidePages) return guideFrame(touch, full);
+    if (pages == firstHunt || pages == ghostLore || pages == guidePages) return guideFrame(touch, full);
     const bool portrait = ui_is_portrait();
     const int16_t width = portrait ? 680 : 860;
     const int16_t height = portrait ? 660 : 568;

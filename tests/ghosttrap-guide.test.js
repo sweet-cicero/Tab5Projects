@@ -8,11 +8,71 @@ const vm = require('node:vm');
 
 const scope = vm.createContext({});
 scope.window = scope;
-for (const name of ['icons', 'guide-pages', 'guide', 'readings']) {
+for (const name of ['icons', 'guide-pages', 'guide', 'readings', 'views']) {
   const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
   vm.runInContext(readFileSync(file, 'utf8'), scope, { filename: file });
 }
-const { guidePages, guideExample } = scope.Ghost;
+const { createGuide, firstHunt, ghostLore, guidePages, guideExample } = scope.Ghost;
+
+test('First hunt opens before Topics and returns to Home without a Capture action.', () => {
+  const guide = createGuide();
+  assert.equal(firstHunt.length, 16);
+  assert.match(guide.render(), /<h2>First hunt<\/h2>/);
+  guide.move('back');
+  for (const [index, page] of firstHunt.entries()) {
+    const html = guide.render();
+    assert.ok(html.includes(`<h3>${page.split('\n')[0]}</h3>`));
+    assert.ok(html.includes(`${index + 1} / ${firstHunt.length}`));
+    assert.match(html, /<figcaption>/);
+    assert.doesNotMatch(html, /data-act=|undefined|NaN/);
+    if (index === firstHunt.length - 1) assert.match(html, /Go to Home/);
+    assert.equal(guide.move('next'), index < firstHunt.length - 1);
+  }
+  assert.match(guide.render(), /<span>1 \/ 16<\/span>/);
+});
+
+test('The reference topics keep the current first hunt step. Restart returns to step one.', () => {
+  const guide = createGuide();
+  const start = guide.render();
+  guide.move('next');
+  const lesson = guide.render();
+  guide.move('topics');
+  assert.equal(guide.topicsOpen, true);
+  assert.equal(guide.render().match(/data-page=/g).length, 24);
+  assert.match(guide.render(), /data-tip="hunt"/);
+  guide.move('topic', 9);
+  assert.match(guide.render(), /<span>10 \/ 24<\/span>/);
+  guide.move('next');
+  assert.equal(guide.topic, 10);
+  guide.move('topics');
+  guide.move('hunt');
+  assert.equal(guide.render(), lesson);
+  guide.move('restart');
+  assert.equal(guide.render(), start);
+});
+
+test('Ghost lore covers 12 measurements. Done returns to the current First hunt lesson.', () => {
+  const guide = createGuide();
+  guide.move('next');
+  const lesson = guide.render();
+  assert.match(lesson, /data-tip="lore"/);
+  guide.move('topics');
+  assert.match(guide.render(), /data-tip="lore"/);
+  guide.move('lore');
+  const samples = ['Record 5 s', '102 mg', 'At trigger', 'Brightness', '1 dB', '3137 mW',
+    '31.8 C', '36 / 100', '10.4 mG', '20.9 C', '26.7 C', '550 mm'];
+  assert.equal(ghostLore.length, samples.length);
+  for (const [i, page] of ghostLore.entries()) {
+    const html = guide.render();
+    assert.match(html, /<h2>Ghost lore<\/h2>/);
+    assert.ok(html.includes(`<h3>${page.split('\n')[0]}</h3>`));
+    assert.ok(html.includes(samples[i]), samples[i]);
+    assert.match(html, /data-tip="hunt"/);
+    assert.doesNotMatch(html, /data-act=|undefined|NaN/);
+    assert.equal(guide.move('next'), true);
+  }
+  assert.equal(guide.render(), lesson);
+});
 
 test('Every lesson has an example with no active controls.', () => {
   assert.equal(guidePages.length, 24);

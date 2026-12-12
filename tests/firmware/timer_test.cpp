@@ -183,10 +183,30 @@ static void rotateScreen() {
     tab5_ui_update();
 }
 
-static void checkGuide() {
-    tapLabel("Set timer");
-    tapLabel("Use timer");
-    tapLabel("How to use");
+static void checkLines(const char *text) {
+    std::istringstream page(text);
+    for (std::string line; std::getline(page, line);) assert(labels.count(line));
+}
+
+static void checkLesson(const char *text, bool armExample) {
+    if (armExample) {
+        // The example must not start a capture or leave the lesson.
+        duration = UINT32_MAX;
+        ui_request_full_redraw();
+        tapLabel("ARM ALL SENSORS");
+        assert(duration == UINT32_MAX);
+    }
+    checkLines(text);
+    const auto end = strrchr(text, '\n');
+    assert(end);
+    const auto last = labels.at(end + 1);
+    assert(last.color == g_pal.amber);
+    const auto example = labels.at("Example");
+    assert(example.x < g_fb_w && example.y < labels.at("Back").y);
+    assert(ui_is_portrait() ? example.y > last.y : example.x > g_fb_w / 2);
+}
+
+static void checkTopics() {
     constexpr size_t count = std::size(guidePages) - 1;
     static_assert(count == 24);
     const size_t columns = ui_is_portrait() ? 2 : 3;
@@ -209,22 +229,89 @@ static void checkGuide() {
     tapLabel("Topics");
     tapLabel(title(0));
     for (size_t i = 0; i < count; ++i) {
-        assert(labels.count("How to use") && labels.count("Example"));
-        std::istringstream page(guidePages[i]);
-        for (std::string line; std::getline(page, line);) assert(labels.count(line));
-        const char *last = strrchr(guidePages[i], '\n');
-        assert(last && labels.at(last + 1).color == g_pal.amber);
-        // A tap on the button in lesson 6 must not start a capture.
-        if (i == 5) {
-            duration = UINT32_MAX;
-            ui_request_full_redraw();
-            tapLabel("ARM ALL SENSORS");
-            assert(duration == UINT32_MAX && labels.count(title(i)));
-        }
+        assert(labels.count("How to use"));
+        checkLesson(guidePages[i], i == 5);
         tapLabel(i + 1 == count ? "Done" : "Next");
     }
     assert(labels.count("ARM ALL SENSORS"));
+}
+
+static void checkStep(size_t step) {
+    constexpr const char *examples[] = {
+        "Watch the room", "Wireless signals", "36 dB", "Live view",
+        "Use timer", "ON", "Card ready", "10 s",
+        "19:31:10", "At trigger", "99 mg", "Play sound",
+        "Clap", "No findings", "STOP AND SAVE", "Review"
+    };
+    static_assert(std::size(examples) + 1 == std::size(firstHunt));
+    assert(labels.count("First hunt") && labels.count("Close"));
+    assert(labels.count(std::to_string(step) + " / 16"));
+    assert(labels.count("Restart") == (step > 1));
+    assert(labels.count(examples[step - 1]));
+    checkLesson(firstHunt[step - 1], step == 7);
+}
+
+static void checkLore(size_t huntStep) {
+    constexpr const char *examples[] = {
+        "Record 5 s", "Peak  102 mg", "At trigger", "Brightness",
+        "1 dB", "3137 mW", "31.8 C", "36 / 100",
+        "10.4 mG", "20.9 C", "26.7 C", "550 mm"
+    };
+    constexpr size_t count = std::size(ghostLore) - 1;
+    static_assert(count == 12 && !ghostLore[count]);
+    static_assert(std::size(examples) == count);
+    tapLabel("Ghost lore");
+    assert(labels.count("1 / 12"));
+    tapLabel("Next");
+    tapLabel("First hunt");
+    checkStep(huntStep);
+    tapLabel("Topics");
+    tapLabel("Ghost lore");
+    tapLabel("Next");
+    tapLabel("Back");
+    for (size_t i = 0; i < count; ++i) {
+        assert(labels.count("Ghost lore") && labels.count(std::to_string(i + 1) + " / 12"));
+        assert(labels.count(examples[i]));
+        checkLesson(ghostLore[i], false);
+        tapLabel(i + 1 == count ? "Done" : "Next");
+    }
+    checkStep(huntStep);
+}
+
+static void checkGuide() {
+    static_assert(std::size(firstHunt) == 17 && !firstHunt[16]);
+    tapLabel("Set timer");
+    tapLabel("Use timer");
     tapLabel("How to use");
+    checkStep(1);
+    tapLabel("Next");
+    rotateScreen();
+    checkStep(2);
+    tapLabel("Next");
+    tapLabel("Back");
+    rotateScreen();
+    checkStep(2);
+    tapLabel("Close");
+    assert(labels.count("ARM ALL SENSORS"));
+    tapLabel("How to use");
+    checkStep(2);
+    tapLabel("Topics");
+    tapLabel("First hunt");
+    checkStep(2);
+    checkLore(2);
+    tapLabel("Ghost lore");
+    tapLabel("Topics");
+    checkTopics();
+    tapLabel("How to use");
+    checkStep(2);
+    tapLabel("Restart");
+    for (size_t step = 1; step <= 16; ++step) {
+        checkStep(step);
+        tapLabel(step == 16 ? "Go to Home" : "Next");
+    }
+    assert(labels.count("ARM ALL SENSORS") && duration == UINT32_MAX);
+    tapLabel("How to use");
+    checkStep(1);
     tapLabel("Close");
     assert(labels.count("ARM ALL SENSORS"));
 }

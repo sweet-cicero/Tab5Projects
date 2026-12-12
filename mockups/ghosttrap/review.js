@@ -236,6 +236,7 @@
   }
 
   function startBoot() {
+    help.resetGuide();
     if (compare) comparison(false);
     stopCamera();
     if (s.captureView) session.capture.action('home');

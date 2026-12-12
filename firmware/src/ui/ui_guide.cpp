@@ -6,6 +6,7 @@ using Icon = TraceIcon;
 struct Lesson {
     Icon icon;
     const char* screen;
+    int reference = 0;
 };
 
 constexpr Lesson lessons[] = {
@@ -17,6 +18,25 @@ constexpr Lesson lessons[] = {
     {Icon::Mic, "EVP Lab"},       {Icon::Camera, "Trap Cam"},   {Icon::Note, "Music Box"},
     {Icon::Radio, "RF & Drain"},  {Icon::Port, "Port A"},       {Icon::Temp, "Thermal sensor"},
     {Icon::Port, "Tripwire"},     {Icon::Temp, "Thermal sensor"}, {Icon::Folder, "Review"}
+};
+
+constexpr Lesson reference(int n) {
+    return {lessons[n - 1].icon, lessons[n - 1].screen, n};
+}
+
+constexpr Lesson huntSteps[] = {
+    {Icon::Home, "One minute"},    {Icon::Pke, "Home"},      {Icon::Mic, "Sound"},
+    reference(2),                 reference(4),            {Icon::Grid, "Options"},
+    reference(6),                 reference(7),            {Icon::Folder, "Review"},
+    reference(11),                reference(12),           {Icon::Mic, "Review"},
+    {Icon::Pke, "Two tests"},     {Icon::Folder, "Review"}, reference(8),
+    {Icon::Home, "Home"}
+};
+
+constexpr Lesson loreSteps[] = {
+    reference(16), reference(18), reference(11), reference(13),
+    reference(19), reference(19), reference(19), reference(15),
+    {Icon::Port, "EMF meter"}, reference(21), reference(23), reference(22)
 };
 
 // A fixed drawing area keeps the controls at the same size when the tablet turns.
@@ -47,6 +67,25 @@ struct Example {
     void playSound(int left) const {
         ui_draw_button(box(left, 299, 268, 66), "Play sound", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
         bm_fill_triangle(x + left + 26, y + 319, x + left + 26, y + 345, x + left + 46, y + 332, g_pal.text_dark);
+    }
+
+    void media() const {
+        playSound(0);
+        button(282, 299, 268, "View photo");
+        icon(Icon::Camera, 306, 332);
+    }
+
+    void options(bool clips) const {
+        for (int i = 0; i < 2; ++i) {
+            const int top = i * 132;
+            ui_draw_inset(box(0, top, width, 112));
+            icon(i ? Icon::Mic : Icon::Camera, 34, top + 56);
+            text(70, top + 56, i ? "Save sound clips" : "Save photos");
+            const bool enabled = clips && i;
+            button(394, top + 23, 132, enabled ? "ON" : "OFF", enabled);
+        }
+        button(0, 299, 268, "Cancel");
+        button(282, 299, 268, "Apply", true);
     }
 
     void row(int top, const char* name, const char* value, uint16_t color = g_pal.text_primary) const {
@@ -86,6 +125,8 @@ struct Example {
     void grid(bool thermal) const;
     void spectrum() const;
     void socket() const;
+    void drawHunt(int step) const;
+    void magneticField() const;
     void draw(int lesson) const;
 };
 
@@ -239,6 +280,122 @@ void Example::socket() const {
     button(399, 294, 151, "Tripwire");
 }
 
+void Example::magneticField() const {
+    button(0, 0, width, "Zero magnetic field", true);
+    text(6, 139, "Magnetic field change");
+    text(546, 139, "10.4 mG", g_pal.secondary, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+    for (int i = 0; i < 5; ++i) {
+        const int left = i * 112;
+        const char level[] = {char('1' + i), 0};
+        bm_fill_round_rect(x + left, y + 211, 102, 132, 3, i < 2 ? g_pal.secondary : g_pal.bg_track);
+        text(left + 51, 277, level, i < 2 ? g_pal.text_dark : g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_CENTER);
+    }
+}
+
+void Example::drawHunt(int step) const {
+    const auto blue = g_pal.primary, green = g_pal.secondary, gold = g_pal.amber;
+    const auto muted = g_pal.text_muted;
+    switch (step) {
+    case 1: {
+        const Icon icons[] = {Icon::Camera, Icon::Timer, Icon::Folder};
+        const char* actions[] = {"Watch the room", "Mark a time", "Review the clues"};
+        const uint16_t colors[] = {green, gold, blue};
+        bm_fill_rect(x + 37, y + 57, 4, 256, g_pal.line);
+        for (int i = 0; i < 3; ++i) {
+            const int top = 57 + i * 128;
+            bm_fill_circle(x + 39, y + top, 35, g_pal.bg_panel);
+            bm_draw_circle(x + 39, y + top, 34, colors[i]);
+            icon(icons[i], 39, top, colors[i]);
+            text(99, top, actions[i]);
+        }
+        plot(338, 17, 212, 80, green, 74);
+        text(534, 185, "19:31:30", gold, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        button(338, 280, 212, "2 findings", true);
+        break;
+    }
+    case 2: {
+        const uint16_t colors[] = {green, gold, blue, muted};
+        const char* labels[] = {"Sound", "Vibration", "Motion", "Radio"};
+        const char* signals[] = {"Noise", "Shakes", "Picture changes", "Wireless signals"};
+        for (int i = 0; i < 4; ++i) {
+            const int top = i * 96;
+            text(0, top + 21, labels[i], colors[i]);
+            text(0, top + 55, signals[i]);
+            plot(230, top, 320, 76, colors[i], i < 2 ? 76 : 0);
+        }
+        break;
+    }
+    case 3:
+        reading(0, 0, 268, "Quiet room", "36 dB", green);
+        reading(282, 0, 268, "Knock", "69 dB", gold);
+        plot(0, 158, width, 138, green, 76);
+        bm_fill_circle(x + 275, y + 182, 7, gold);
+        icon(Icon::Timer, 25, 338);
+        text(60, 338, "Finding");
+        text(543, 338, "19:31:30", gold, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        break;
+    case 6:
+        options(true);
+        break;
+    case 9:
+        button(0, 0, 268, "Findings", true);
+        button(282, 0, 268, "All readings");
+        for (int i = 0; i < 2; ++i) {
+            const int top = 94 + 95 * i;
+            ui_draw_inset(box(0, top, width, 80));
+            if (!i) bm_fill_rect(x, y + top, 5, 80, blue);
+            icon(i ? Icon::Mic : Icon::Camera, 36, top + 40, i ? green : blue);
+            text(72, top + 40, i ? "19:31:30" : "19:31:10", i ? muted : blue);
+            text(215, top + 40, i ? "Sound + Vibration" : "Motion");
+            if (!i) text(526, top + 40, "24%", blue, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        }
+        button(0, 299, width, "Motion replay", true);
+        break;
+    case 12:
+        icon(Icon::Mic, 24, 35, green);
+        text(62, 35, "19:31:30", blue, BM_FONT_40);
+        text(540, 35, "69 dB", green, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        row(111, "Sound level", "69 dB", green);
+        text(8, 220, "Sound clip");
+        for (int i = 0; i < 112; ++i) {
+            const int envelope = 70 - 5 * abs(i - 44);
+            const int amplitude = 2 + i % 4 + (envelope > 0 ? envelope * (4 + i * 7 % 8) / 14 : 0);
+            bm_fill_rect(x + 210 + 3 * i, y + 220 - amplitude, 2, amplitude * 2, green);
+        }
+        media();
+        break;
+    case 13:
+        text(233, 27, "Tap", blue, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        text(449, 27, "Clap", blue, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        for (int i = 0; i < 2; ++i) {
+            const int top = 75 + i * 153;
+            const auto color = i ? gold : green;
+            text(0, top + 63, i ? "Vibration" : "Sound", color);
+            plot(134, top, 199, 126, color, 76);
+            plot(350, top, 199, 126, color, i ? 0 : 76);
+        }
+        break;
+    case 14:
+        text(275, 36, "No findings", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
+        button(0, 101, width, "All readings", true);
+        reading(0, 221, 268, "Sound", "36 dB", green);
+        reading(282, 221, 268, "Motion", "0%", blue);
+        break;
+    case 16: {
+        const char* actions[] = {"Set timer", "Options", "ARM ALL SENSORS", "Review"};
+        bm_fill_rect(x + 31, y + 36, 4, 294, g_pal.line);
+        for (int i = 0; i < 4; ++i) {
+            const int top = i * 99;
+            bm_fill_circle(x + 33, y + top + 33, 25, blue);
+            const char number[] = {char('1' + i), 0};
+            text(33, top + 33, number, g_pal.text_dark, BM_FONT_24, BM_ALIGN_MID_CENTER);
+            button(95, top, 455, actions[i], i == 2);
+        }
+        break;
+    }
+    }
+}
+
 void Example::draw(int lesson) const {
     const auto fg = g_pal.text_primary, muted = g_pal.text_muted;
     const auto blue = g_pal.primary, green = g_pal.secondary, gold = g_pal.amber;
@@ -277,15 +434,7 @@ void Example::draw(int lesson) const {
         button(282, 299, 268, "Use timer", true);
         break;
     case 5:
-        for (int i = 0; i < 2; ++i) {
-            const int top = i * 132;
-            ui_draw_inset(box(0, top, width, 112));
-            icon(i ? Icon::Mic : Icon::Camera, 34, top + 56);
-            text(70, top + 56, i ? "Save sound clips" : "Save photos");
-            button(394, top + 23, 132, "OFF");
-        }
-        button(0, 299, 268, "Cancel");
-        button(282, 299, 268, "Apply", true);
+        options(false);
         break;
     case 6:
         row(30, "CAPTURE", "Card ready", green);
@@ -345,9 +494,7 @@ void Example::draw(int lesson) const {
         bm_fill_triangle(x + 263, y + 99, x + 287, y + 99, x + 275, y + 111, gold);
         row(241, "Motion", "24%", blue);
         if (lesson == 10) {
-            playSound(0);
-            button(282, 299, 268, "View photo");
-            icon(Icon::Camera, 306, 332);
+            media();
         } else {
             icon(Icon::Port, 22, 328);
             text(56, 328, "ToF");
@@ -455,13 +602,23 @@ TraceIcon ui_guide_icon(int lesson) {
     return lessons[lesson - 1].icon;
 }
 
-void ui_guide_example(const UiRect& panel, int lesson) {
+void ui_guide_example(const UiRect& panel, int lesson, GuideSection section) {
     ui_draw_panel(panel, g_pal.secondary);
     const int x = panel.x + (panel.w - width) / 2;
-    const auto& info = lessons[lesson - 1];
+    const auto* entries = section == GuideSection::FirstHunt ? huntSteps :
+                          section == GuideSection::GhostLore ? loreSteps : lessons;
+    const auto& info = entries[lesson - 1];
     ui_trace_icon(info.icon, x + 16, panel.y + 38, g_pal.secondary, g_pal.bg_panel);
     bm_draw_string(x + 48, panel.y + 38, "Example", g_pal.secondary, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_LEFT);
     bm_draw_string(x + width, panel.y + 38, info.screen, g_pal.text_muted, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_RIGHT);
     bm_hline(x, panel.y + 70, width, g_pal.line);
-    Example{x, panel.y + 70 + (panel.h - 70 - height) / 2}.draw(lesson);
+    const Example example{x, panel.y + 70 + (panel.h - 70 - height) / 2};
+    if (info.reference)
+        example.draw(info.reference);
+    else if (section == GuideSection::FirstHunt)
+        example.drawHunt(lesson);
+    else if (section == GuideSection::GhostLore)
+        example.magneticField();
+    else
+        example.draw(lesson);
 }

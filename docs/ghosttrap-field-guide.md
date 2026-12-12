@@ -6,7 +6,7 @@ The [Tab5 sensors](https://docs.m5stack.com/en/core/Tab5) can find changes in a 
 
 ## Your first hunt
 
-On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. Tap **Topics** to choose a page. Tap **Help** for the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
+On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. Start with **First hunt**. Tap **Ghost lore** to compare a ghost story with a sensor reading. Tap **Topics** for a tool. Tap **Help** for the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
 
 1. Choose a quiet room with an adult. Ask everyone before you use the camera or microphones.
 2. Put the tablet on a steady table. Keep the microphones clear. Aim the camera at a plain wall in steady light.

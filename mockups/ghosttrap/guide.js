@@ -187,5 +187,167 @@
       value('ToF','550 mm','port')+value('Motion','24%','motion')+row(key('Arm all sensors','rec','filled'))),
   ];
 
+  function sensorLines() {
+    const names=['Noise','Shakes','Picture changes','Wireless signals'];
+    const samples=[sound,shake,motion,radio];
+    return Ghost.channels.map(({name,icon:symbol,color},i)=>`
+      <div class="example-sensor">
+        <div>${icon(symbol)}${name}<small>${names[i]}</small></div>
+        ${chart(name,trace(color,samples[i]),100,true)}
+      </div>`).join('');
+  }
+
+  function flow(...steps) {
+    return `<div class="example-flow">${steps.join(icon('right'))}</div>`;
+  }
+
+  function knock() {
+    const samples=[1,2,3,2,1,2,3,2,1,2,3,1,6,26,42,19,33,19,22,17,7,12,5,3,6,4,2,3,2,1,3,1,2,3,1,2,1,2,1,3,2,1,2,1,2,3,1,2];
+    return chart('One short knock in a five-second clip.',samples.map((a,i)=>
+      `<path d="M${5+i*10} ${50-a}v${a*2}" stroke="currentColor" stroke-width="6"/>`).join(''),100,true);
+  }
+
+  function compareSounds() {
+    const quiet=[8,10,7,9,11,8,9,8,10,7,9,8,11,10,7,9,8];
+    const graph=levels=>chart('Sound and vibration',trace('#61eac1',sound,0,0,480,48)+
+      trace('#f9c15f',levels,0,52,480,48),100,true);
+    return row(icon('evp')+'<b>Tap</b>Sound and vibration')+graph(shake)+
+      row(icon('evp')+'<b>Clap</b>Sound only')+graph(quiet);
+  }
+
+  const huntExamples = [
+    () => example('First hunt','home',flow(
+      key('Watch the room','camera'),key('Mark a time','clock'),key('Review the clues','folder','on'))),
+    () => example('Home','home',sensorLines()),
+    () => example('Sound','evp',
+      value('Quiet room','36 dB','evp')+chart('The sound rises from 36 dB to 69 dB.',trace('#61eac1',sound)+pin,100,true)+
+      value('19:31:30','69 dB','clock')),
+    examples[1],
+    examples[3],
+    () => example('Capture options','grid',
+      row(key('Options','grid','on'))+value('Save photos',key('OFF'),'camera')+
+      value('Save sound clips',key('ON','','on'),'evp')+row(key('Apply','','filled'))),
+    () => example('Capture','rec',
+      value('Card','Card ready','card')+row(key('Arm all sensors','rec','filled'))+number('Time left','00:01:00')),
+    examples[6],
+    examples[9],
+    examples[10],
+    examples[11],
+    () => example('19:31:30','clock',
+      value('Sound level','69 dB','evp')+row(key('Play sound','play','on')+key('View photo','camera'))+
+      knock()+row(icon('radioWaves')+'<b>Sound clip</b>5 s')),
+    () => example('Two tests','vibration',compareSounds()),
+    () => example('Review','folder',
+      number('Quiet room','No findings')+row(key('All readings','log','on'))),
+    examples[7],
+    () => example('Home','home',flow(
+      row(key('Set timer','clock')+key('Options','grid')),key('Arm all sensors','rec','filled'),key('Review','folder'))),
+  ];
+
+  const loreExamples = [
+    examples[15], examples[17], examples[10], examples[12],
+    examples[18], examples[18], examples[18], examples[14],
+    () => example('EMF meter','port',
+      row(key('Port A','port')+key('EMF meter','','on'))+number('Magnetic field change','10.4 mG')+
+      row(key('Zero magnetic field','zero','filled'))),
+    examples[20], examples[22], examples[21],
+  ];
+
+  function section(name, pages, visuals) {
+    return { name, pages: pages.map(page=>page.split('\n')), visuals, index: 0 };
+  }
+
+  function createGuide() {
+    const sections = {
+      hunt: section('First hunt', Ghost.firstHunt, huntExamples),
+      topic: section('Topic', Ghost.guidePages, examples),
+      lore: section('Ghost lore', Ghost.ghostLore, loreExamples),
+    };
+    let mode='hunt';
+
+    function reset() {
+      mode='hunt';
+      for (const group of Object.values(sections)) group.index=0;
+    }
+
+    // Return false to close the guide. Close keeps the position until the next boot.
+    function move(action, selection) {
+      const group=sections[mode];
+      if (action==='restart') reset();
+      else if (action==='topic') {
+        mode='topic';
+        sections.topic.index=Number(selection);
+      } else if (action==='lore') {
+        mode='lore';
+        sections.lore.index=0;
+      } else if (action==='hunt' || action==='topics') mode=action;
+      else if (group && action==='back') group.index=Math.max(0,group.index-1);
+      else if (group && action==='next') {
+        if (group.index+1<group.pages.length) group.index++;
+        else if (mode==='lore') mode='hunt';
+        else {
+          if (mode==='hunt') reset();
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const button = (action, label, symbol) =>
+      `<button data-tip="${action}" class="pad">${icon(symbol)}${label}</button>`;
+    const huntButton = button('hunt','First hunt','left');
+    const topicsButton = button('topics','Topics','log');
+
+    function topicList() {
+      return `<p>Pick a topic. For the browser controls, tap Help.</p>
+        <div class="guide-topics">${sections.topic.pages.map(([name],i)=>`
+          <button class="pad" data-tip="topic" data-page="${i}">
+            <span>${Ghost.two(i+1)}</span>${name}${icon('right')}
+          </button>`).join('')}
+        </div>`;
+    }
+
+    function lesson({pages, visuals, index}) {
+      const [title,...lines]=pages[index];
+      const last=index===pages.length-1;
+      const done=mode==='hunt'?'Go to Home':'Done';
+      const symbol=mode==='hunt'?'home':'tick';
+      return `<div id="guide-page">
+          <div class="guide-steps">
+            <h3>${title}</h3>
+            ${lines.map(line=>`<p>${line}</p>`).join('')}
+          </div>
+          ${visuals[index]()}
+        </div>
+        <footer>
+          <button data-tip="back" class="pad" ${index===0?'disabled':''}>${icon('left')}Back</button>
+          ${mode==='lore'?huntButton:topicsButton}
+          <button data-tip="next" class="pad primary" aria-describedby="guide-page">
+            ${last?done:'Next'}${icon(last?symbol:'right')}
+          </button>
+        </footer>`;
+    }
+
+    function render() {
+      const group=sections[mode];
+      const links=mode==='lore' ? topicsButton :
+        button('lore','Ghost lore','star')+(mode==='hunt'?button('restart','Restart','reset'):huntButton);
+      return `<div class="tab5-guide">
+        <header>${icon(mode==='hunt'?'pke':'grid')}<h2>${group?group.name:'Topics'}</h2>
+          ${group?`<span>${group.index+1} / ${group.pages.length}</span>`:''}
+          ${links}${button('exit','Close','close')}
+        </header>
+        ${group?lesson(group):topicList()}
+      </div>`;
+    }
+
+    return {move, render, reset,
+      get topicsOpen() { return mode==='topics'; },
+      get topic() { return sections.topic.index; },
+      set topic(i) { sections.topic.index=i; },
+    };
+  }
+
   Ghost.guideExample = index => examples[index]();
+  Ghost.createGuide = createGuide;
 })();

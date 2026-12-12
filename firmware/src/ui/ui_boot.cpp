@@ -1,342 +1,252 @@
 #include "ui_boot.h"
 #include "ui_gfx.h"
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
 
 namespace {
 
-constexpr int64_t DurationUs = 3000 * 1000;
-constexpr uint16_t Background = BM_RGB565(0x08, 0x12, 0x1e);
-constexpr uint16_t Accent = BM_RGB565(0x6b, 0xd6, 0xff);
-constexpr uint16_t White = BM_RGB565(0xea, 0xff, 0xff);
-constexpr char Owner[] = "Property of Donald Lloyd Massey III";
+// The generator uses the same Ice Cut paths, fonts and light as the browser.
+extern const uint8_t art[] asm("_binary_src_ui_ice_rgb_start");
+constexpr int64_t DurationUs = 3000000;
+constexpr int Impact = 225, Sweep = 1715, Shine = 1971, End = Shine + 780;
+constexpr int Surface = 1280 * 720;
 
-// GHOST TRAP uses the outlines, slant, and stroke order from mockups/ghosttrap/loss.js.
-struct Point { uint8_t x, y; };
-struct Contour { int x, count; Point points[16]; };
-
-constexpr Contour Ghost[] = {
-    {  0, 14, {{81,0},{16,0},{0,16},{0,76},{16,92},{81,92},{81,38},{39,38},{39,56},{60,56},{60,73},{21,73},{21,19},{81,19}}},
-    { 93, 12, {{0,0},{21,0},{21,36},{61,36},{61,0},{82,0},{82,92},{61,92},{61,55},{21,55},{21,92},{0,92}}},
-    {187,  8, {{0,16},{16,0},{66,0},{82,16},{82,76},{66,92},{16,92},{0,76}}},
-    {187,  4, {{22,19},{60,19},{60,73},{22,73}}},
-    {281, 16, {{80,0},{14,0},{0,14},{0,45},{12,56},{59,56},{59,73},{0,73},{0,92},{66,92},{80,78},{80,49},{68,37},{21,37},{21,19},{80,19}}},
-    {373,  8, {{0,0},{84,0},{84,19},{53,19},{53,92},{31,92},{31,19},{0,19}}}
-};
-constexpr Contour Trap[] = {
-    {  0,  8, {{0,0},{84,0},{84,19},{53,19},{53,92},{31,92},{31,19},{0,19}}},
-    { 96, 12, {{0,0},{66,0},{82,16},{82,45},{68,59},{61,59},{84,92},{59,92},{37,60},{21,60},{21,92},{0,92}}},
-    { 96,  4, {{21,19},{61,19},{61,41},{21,41}}},
-    {192, 10, {{0,92},{0,16},{16,0},{66,0},{82,16},{82,92},{61,92},{61,62},{21,62},{21,92}}},
-    {192,  4, {{21,19},{61,19},{61,44},{21,44}}},
-    {286,  8, {{0,0},{66,0},{82,16},{82,46},{66,62},{21,62},{21,92},{0,92}}},
-    {286,  4, {{21,19},{61,19},{61,43},{21,43}}}
-};
-constexpr int GhostWidth = 469;
-constexpr int TrapWidth = 380;
-constexpr int Gap = 32;
-
-struct Tint { uint16_t color; uint8_t alpha; };
-
-struct Frame {
-    // Keep finished letters in the work buffer. Redraw tiles under the old and new effects.
-    uint64_t tiles[40] = {};
-    uint64_t repaint[40] = {};
-    bool measure = false;
-    float progress = 0;
-    Tint glow[256];
-    uint16_t glowOnBackground[256];
-
-    Frame() {
-        // Index the gradient by squared distance to avoid a square root per pixel.
-        for (int i = 0; i < 256; ++i) {
-            float r = sqrtf(i / 255.0f);
-            if (r < .26f) {
-                float t = r / .26f;
-                glow[i] = {bm_blend565(BM_RGB565(41,140,255), BM_RGB565(203,254,255), t * 255),
-                           (uint8_t)(242 - 104 * t)};
-            } else {
-                float t = (1 - r) / .74f;
-                glow[i] = {bm_blend565(BM_RGB565(41,140,255), BM_RGB565(19,96,223), t * 255),
-                           (uint8_t)(138 * t)};
-            }
-            glowOnBackground[i] = bm_blend565(glow[i].color, Background, glow[i].alpha);
-        }
-    }
-
-    void mark(int x0, int y0, int x1, int y1) {
-        if (x0 < 0) x0 = 0;
-        if (y0 < 0) y0 = 0;
-        if (x1 >= g_fb_w) x1 = g_fb_w - 1;
-        if (y1 >= g_fb_h) y1 = g_fb_h - 1;
-        if (x0 > x1 || y0 > y1) return;
-        const uint64_t mask = (2ULL << (y1 / 32)) - (1ULL << (y0 / 32));
-        for (int i = x0 / 32; i <= x1 / 32; ++i) tiles[i] |= mask;
-        if (!measure) tab5_fb_mark_dirty(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-    }
-
-    void clear(bool full) {
-        if (full) {
-            bm_fill_rect(0, 0, g_fb_w, g_fb_h, Background);
-            tab5_fb_mark_all_dirty();
-            memset(repaint, 0xff, sizeof(repaint));
-        } else {
-            for (int i = 0; i < 40; ++i) {
-                repaint[i] |= tiles[i];
-                uint64_t bits = repaint[i];
-                while (bits) {
-                    int first = __builtin_ctzll(bits);
-                    int count = __builtin_ctzll(~(bits >> first));
-                    bits &= ~(((1ULL << count) - 1) << first);
-                    bm_fill_rect(32 * i, 32 * first, 32, 32 * count, Background);
-                    tab5_fb_mark_dirty(32 * i, 32 * first, 32, 32 * count);
-                }
-            }
-        }
-        measure = false;
-    }
-
-    void flash(float cx, float cy, float scale) {
-        float radius = 148 * scale;
-        int x0 = (int)fmaxf(0, cx - .32f * radius);
-        int x1 = (int)fminf(g_fb_w - 1, cx + .32f * radius);
-        int y0 = (int)fmaxf(0, cy - radius);
-        int y1 = (int)fminf(g_fb_h - 1, cy + radius);
-        if (measure) {
-            mark(x0, y0, x1, y1);
-            return;
-        }
-        const float k = 255 / (radius * radius);
-        // The widest flash spans 108 pixels on the Tab5.
-        float distance[112];
-        for (int x = x0; x <= x1; ++x)
-            distance[x - x0] = (x - cx) * (x - cx) * (k / (.32f * .32f));
-        uint16_t* pixels = bm_gfx_fb();
-        for (int y = y0; y <= y1; ++y) {
-            uint16_t* row = pixels + y * g_fb_w;
-            float d = (y - cy) * (y - cy) * k;
-            for (int x = x0; x <= x1; ++x) {
-                int index = (int)(d + distance[x - x0]);
-                if (index < 256) {
-                    const Tint& tint = glow[index];
-                    row[x] = row[x] == Background ? glowOnBackground[index]
-                                                  : bm_blend565(tint.color, row[x], tint.alpha);
-                }
-            }
-        }
-        bm_vline(lroundf(cx), cy - 75 * scale, 150 * scale, BM_RGB565(166,255,255));
-    }
-
-    // Integrate coverage across the narrow axis. A beam fades at both ends.
-    void line(float x0, float y0, float x1, float y1, float width, uint16_t color, float alpha, bool beam = false) {
-        const bool steep = fabsf(y1 - y0) > fabsf(x1 - x0);
-        const float u = steep ? y0 : x0;
-        const float v = steep ? x0 : y0;
-        const float end = steep ? y1 : x1;
-        const float slope = ((steep ? x1 : y1) - v) / (end - u);
-        const float half = .5f * width * sqrtf(1 + slope * slope);
-        int first = (int)fmaxf(0, fminf(u, end));
-        int last = (int)fminf((steep ? g_fb_h : g_fb_w) - 1, fmaxf(u, end) + .5f);
-        if (measure) {
-            // Bound a diagonal beam one tile at a time.
-            for (int a = first; a <= last; a = (a | 31) + 1) {
-                int b = (a | 31) < last ? (a | 31) : last;
-                float start = v + (a - u) * slope;
-                float stop = v + (b - u) * slope;
-                int lo = (int)((start < stop ? start : stop) - half);
-                int hi = (int)((start > stop ? start : stop) + half + .5f);
-                if (steep) mark(lo, a, hi, b);
-                else mark(a, lo, b, hi);
-            }
-            return;
-        }
-        const bool fixed = color == Accent;
-        if (fixed) {
-            // Finished strokes are always inside the screen.
-            int left = (int)(x0 < x1 ? x0 : x1) - 3;
-            int right = (int)(x0 > x1 ? x0 : x1) + 3;
-            int top = (int)(y0 < y1 ? y0 : y1) - 3;
-            int bottom = (int)(y0 > y1 ? y0 : y1) + 3;
-            uint64_t mask = (2ULL << (bottom / 32)) - (1ULL << (top / 32));
-            int col = left / 32;
-            while (col <= right / 32 && !(repaint[col] & mask)) ++col;
-            if (col > right / 32) return;
-        }
-        const int limit = steep ? g_fb_w : g_fb_h;
-        const float edge = 2 / fabsf(end - u);
-        uint16_t* pixels = bm_gfx_fb();
-        for (int i = first; i <= last; ++i) {
-            float center = v + (i - u) * slope;
-            float opacity = alpha * 255;
-            if (beam) {
-                opacity *= 1 - fabsf(i - (u + end) * .5f) * edge;
-                if (opacity < 8) continue;
-            }
-            int a = (int)(center - half);
-            int b = (int)(center + half + .5f);
-            if (a < 0) a = 0;
-            if (b >= limit) b = limit - 1;
-            for (int j = a; j <= b; ++j) {
-                float coverage = half + .5f - fabsf(j - center);
-                if (coverage <= 0) continue;
-                int x = steep ? j : i, y = steep ? i : j;
-                if (fixed && !(repaint[x / 32] & (1ULL << (y / 32)))) continue;
-                int index = y * g_fb_w + x;
-                uint8_t weight = (uint8_t)(opacity * (coverage < 1 ? coverage : 1));
-                pixels[index] = weight == 255 ? color : bm_blend565(color, pixels[index], weight);
-            }
-        }
-    }
-};
-
-struct Label {
-    Frame& frame;
-    float scale, width, y, phase, step;
-    int index = 0;
-
-    template<size_t N>
-    void word(const Contour (&paths)[N], int offset = 0) {
-        for (const Contour& path : paths) {
-            for (int j = 0; j < path.count; ++j, ++index) {
-                const Point& a = path.points[j];
-                const Point& b = path.points[(j + 1) % path.count];
-                float x = offset + path.x + a.x + (92 - a.y) * .16f;
-                float dy = b.y - a.y;
-                float dx = b.x - a.x - dy * .16f;
-                float dist = width * phase - (x + dx * .5f);
-                if (dist < -120) continue;
-                // A late frame can skip the change from white to blue.
-                if (frame.measure && dist >= 48 + step * width) continue;
-
-                float length = sqrtf(dx * dx + dy * dy);
-                float k = fmaxf(0, -dist / 123);
-                float slide = ((index % 3 == 0 ? -1 : 1) * (190 + index * 13 % 270)) * k * k / length;
-                float x0 = g_fb_w * .5f + (x + dx * slide - width * .5f) * scale;
-                float y0 = g_fb_h * .5f + (y + a.y + dy * slide) * scale;
-                dx *= scale;
-                dy *= scale;
-                frame.line(x0, y0, x0 + dx, y0 + dy, 1.9f * scale,
-                           dist < 38 ? White : Accent, fminf(1, 1.08f - k));
-                if (fabsf(dist) < 48 && length > 20) {
-                    float cx = x0 + dx * .5f;
-                    float cy = y0 + dy * .5f;
-                    frame.line(cx - dx * (142 / length), cy - dy * (142 / length),
-                               cx + dx * (145 / length), cy + dy * (145 / length),
-                               8 * scale, BM_RGB565(55,139,255), .58f * (1 - fabsf(dist) / 48), true);
-                }
-            }
-        }
-    }
-
-    void light() {
-        if (phase > -.03f && phase < 1.05f) {
-            frame.flash(g_fb_w * .5f + (phase - .5f) * width * scale, g_fb_h * .5f + (y + 46) * scale, scale);
-        }
-    }
-};
-
-void draw(Frame& frame, int64_t elapsed, bool full) {
-    const bool tall = g_fb_h > g_fb_w;
-    const float t = 5.6f * elapsed / DurationUs;
-    memcpy(frame.repaint, frame.tiles, sizeof(frame.tiles));
-    memset(frame.tiles, 0, sizeof(frame.tiles));
-    if (t < .42f) {
-        frame.clear(full);
-        float fade = 1 - t / .42f;
-        uint16_t color = bm_blend565(BM_RGB565(184,255,237), Background, 61 * fade);
-        for (int i = 0; i < 70; ++i) {
-            int x = rand() % g_fb_w, y = g_fb_h / 2 + (rand() % g_fb_h - g_fb_h / 2) * fade;
-            int w = 1 + rand() % 265, h = 1 + rand() % 3;
-            bm_fill_rect(x, y, w, h, color);
-            frame.mark(x, y, x + w - 1, y + h - 1);
-        }
-        bm_fill_rect(0, g_fb_h / 2, g_fb_w, 3, color);
-        frame.mark(0, g_fb_h / 2, g_fb_w - 1, g_fb_h / 2 + 2);
-    } else {
-        float progress = (t - .42f) / 3.2f;
-        const float step = (progress - frame.progress) * 1.12f;
-        frame.progress = progress;
-        auto titlePass = [&]() {
-            if (tall) {
-                float scale = g_fb_w * .74f / (GhostWidth + 3);
-                Label top{frame, scale, GhostWidth + 3, -146, progress / .58f * 1.12f - .06f, step / .58f};
-                top.word(Ghost);
-                top.light();
-                Label bottom{frame, scale, TrapWidth + 3, -27, (progress - .58f) / .42f * 1.12f - .06f, step / .42f};
-                bottom.word(Trap);
-                bottom.light();
-            } else {
-                constexpr float width = GhostWidth + Gap + TrapWidth + 3;
-                Label title{frame, g_fb_w * .66f / width, width, -94, progress * 1.12f - .06f, step};
-                title.word(Ghost);
-                title.word(Trap, GhostWidth + Gap);
-                title.light();
-            }
-        };
-        frame.measure = true;
-        titlePass();
-        frame.clear(full);
-        titlePass();
-    }
-    bm_draw_string(g_fb_w / 2, g_fb_h * .25f, "Official DON-tech", Accent, Background, BM_FONT_24,
-                   BM_ALIGN_MID_CENTER);
-    // Fixed character positions match the spacing of the browser's monospaced font.
-    const int advance = tall ? 18 : 17;
-    int x = (g_fb_w - (int)(sizeof(Owner) - 2) * advance) / 2;
-    for (const char* p = Owner; *p; ++p) {
-        char letter[] = {*p, 0};
-        bm_draw_string(x, g_fb_h * (tall ? .62f : .58f), letter, BM_RGB565(226,241,251),
-                       Background, BM_FONT_24, BM_ALIGN_TOP_CENTER);
-        x += advance;
-    }
-    tab5_display_present();
+int phase(int ms, int start, int duration) {
+    return std::clamp((ms - start) * 256 / duration, 0, 256);
 }
+
+int ease(int t) {
+    int u = 256 - t;
+    return 256 - ((u * u * u) >> 16);
+}
+
+struct Blade {
+    int x, y;
+};
+
+struct Scene {
+    uint16_t* background;
+    const uint16_t* title = nullptr;
+    bool portrait = false;
+    int width = 0, height = 0;
+    int previous = -1;
+
+    void load() {
+        width = g_fb_w;
+        height = g_fb_h;
+        portrait = width < height;
+        uint32_t offset;
+        memcpy(&offset, art + (portrait ? 4 : 0), sizeof(offset));
+        const uint8_t* rgb = art + offset;
+        // Ordered dithering keeps the dark blue gradient smooth on an RGB565 panel.
+        constexpr uint8_t dither[4][4] = {{0,4,1,5}, {6,2,7,3}, {1,5,0,4}, {7,3,6,2}};
+        for (int y = 0; y < height; y += 4) {
+            for (int x = 0; x < width; x += 4, rgb += 3) {
+                for (int j = 0; j < 4; ++j) {
+                    auto* out = background + (y + j) * width + x;
+                    for (int i = 0; i < 4; ++i) {
+                        int step = dither[j][i];
+                        out[i] = BM_RGB565(rgb[0] + step, rgb[1] + step / 2, rgb[2] + step);
+                    }
+                }
+            }
+        }
+        title = reinterpret_cast<const uint16_t*>(rgb);
+        previous = -1;
+    }
+
+    Blade position(int ms) const {
+        if (ms < Impact) {
+            int distance = portrait ? 343 : 618;
+            return {width / 2 - distance * ease(phase(ms, 0, Impact)) / 256, portrait ? 526 : 347};
+        }
+        int t = std::min(ms - Impact, Sweep);
+        if (!portrait) return {22 + t * 1236 / Sweep, 347};
+        constexpr int turn = Sweep * 55 / 100;
+        if (t < turn) return {17 + t * 686 / turn, 526};
+        return {79 + (t - turn) * 562 / (Sweep - turn), 736};
+    }
+
+    void light(Blade head, bool opening) {
+        auto* fb = bm_gfx_fb();
+        if (opening) {
+            for (int j = -58; j <= 58; ++j) {
+                int dy = j * j / 14;
+                for (int i = std::max(-124, -head.x); i <= 124 && head.x + i < width; ++i) {
+                    int fade = 128 - dy - i * i / 98;
+                    if (abs(j) < 3) fade = std::max(fade, 255 - abs(i) - 52 * abs(j));
+                    if (fade <= 0) continue;
+                    auto& pixel = fb[(head.y + j) * width + head.x + i];
+                    pixel = bm_blend565(0x9fff, pixel, fade);
+                }
+            }
+            return;
+        }
+        // The sparse light sprite contains pairs of color and opacity values.
+        const uint16_t* p = reinterpret_cast<const uint16_t*>(art + 8);
+        while (*p != 65535) {
+            int y = head.y + p[0] - 210, x = head.x + p[1] - 176, count = p[2];
+            p += 3;
+            auto* line = fb + y * width;
+            for (int i = std::max(0, -x); i < count && x + i < width; ++i) {
+                auto& pixel = line[x + i];
+                pixel = bm_blend565(p[2*i], pixel, p[2*i + 1]);
+            }
+            p += count * 2;
+        }
+    }
+
+    void draw(int ms) {
+        const bool full = previous < 0;
+        const int maker = portrait ? 340 : 180, owner = portrait ? 925 : 521;
+        const int rise = ease(phase(ms, 40, 420)), fade = ease(phase(ms, 1440, 620));
+        const int shine = phase(ms, Shine, 780);
+        const int burst = int(87 * sinf(phase(ms, Shine, 360) * 0.0122718463f));
+        const int flash = 256 - phase(ms, Shine, 360);
+        const Blade head = position(ms), last = position(std::max(0, previous));
+        const int center = width / 2;
+        const bool move = previous < Impact + Sweep && ms < Shine;
+        const int left = move ? std::max(0, std::min(head.x, last.x) - 180) : 0;
+        const int right = move ? std::min(width, std::max(head.x, last.x) + 180) : width;
+        auto* pixels = bm_gfx_fb();
+        auto restore = [&](int x, int y, int w, int h) {
+            for (int j = y; j < y + h; ++j)
+                memcpy(pixels + width * j + x, background + width * j + x, 2 * w);
+            tab5_fb_mark_dirty(x, y, w, h);
+        };
+        // Restore moving areas only. A late frame must also clear the previous blade.
+        if (full) {
+            memcpy(pixels, background, Surface * 2);
+            tab5_fb_mark_all_dirty();
+        } else {
+            if (previous < Impact + Sweep) {
+                int first = std::min(last.y, head.y) - 210;
+                restore(left, first, right - left, std::max(last.y, head.y) + 210 - first);
+            }
+            if (previous < 460) restore(0, maker - 42, width, 70);
+            if (ms >= 1440 && previous < 2060) restore(center - 330, owner - 28, 660, 76);
+            if (ms >= Shine && previous < 2500) restore(center - 232, maker - 20, 464, 40);
+            if (ms >= Shine) {
+                tab5_fb_mark_dirty(0, portrait ? 451 : 272, width, portrait ? 372 : 160);
+            }
+        }
+
+        // The spans preserve antialiased edges, metallic fills and both text lines.
+        const uint16_t* p = title;
+        while (*p != 65535) {
+            int y = p[0], x = p[1], n = p[2];
+            const uint16_t* src = p + 3;
+            p = src + n;
+            const bool top = y < maker + 48;
+            if (top || y > owner - 48) {
+                const bool word = top && abs(x - center) < 182;
+                const int offset = top ? (word ? -20 * (256 - rise) / 256 : 0) : 17 * (256 - fade) / 256;
+                const int opacity = top ? ease(phase(ms, 0, Impact)) : fade;
+                if (!opacity) continue;
+                auto* out = pixels + (y + offset) * width;
+                const auto* bg = background + (y + offset) * width;
+                for (int i = x; i < x + n; ++i) {
+                    int distance = abs(i - center);
+                    uint16_t color = src[i - x];
+                    if (top && distance >= 222 && (distance - 222) * 256 > (portrait ? 122 : 322) * rise) continue;
+                    if (top && distance >= 182 && distance < 222) {
+                        int tick = std::clamp((distance - 182) / 12, 0, 2);
+                        int delta = ms - (tick == 0 ? Shine : tick == 1 ? 2079 : 2154);
+                        if (delta < 0) color = BM_RGB565(48,90,118);
+                        else if (delta < 240) color = bm_blend565(0xbfff, color, (240 - delta) / 2);
+                    }
+                    out[i] = opacity == 256 ? color : bm_blend565(color, bg[i], opacity);
+                }
+                continue;
+            }
+
+            const int cy = portrait ? (y < 640 ? 526 : 736) : 347;
+            if (ms < Impact || cy > head.y) continue;
+            const int edge = cy < head.y ? width + 300 : head.x - (y - cy) * 16 / 100;
+            const int glint = shine * 1593 / 256 - 90 - (y - cy) * 55 / 100 -
+                              (portrait && cy == 736 ? 610 : 0);
+            auto* out = pixels + y * width;
+            const int first = full || !move ? x : std::max(left, x);
+            const int stop = full || !move ? x + n : std::min(right, x + n);
+            if (stop <= first) continue;
+            if (edge - stop > 140 && burst == 0 && (shine == 0 || shine == 256 || glint + 143 < first || glint - 143 > stop)) {
+                memcpy(out + first, src + first - x, (stop - first) * 2);
+                continue;
+            }
+            for (int i = first; i < stop; ++i) {
+                const int d = edge - i;
+                uint16_t color = src[i - x];
+                if (d < 0) {
+                    // Draw the leading outline before the light fills each letter.
+                    if (d >= -110 && (color & 0x7e0) > 0x4a0)
+                        out[i] = bm_blend565(0x7eff, background[y * width + i], 155 + d);
+                    continue;
+                }
+                if (d < 136 && flash) color = bm_blend565(0x97ff, color, (136 - d) * flash / 137);
+                if (burst > 0) color = bm_blend565(0xdfff, color, burst);
+                if (shine > 0 && shine < 256) {
+                    int amount = 142 - abs(i - glint);
+                    if (amount > 0) color = bm_blend565(0xcfff, color, amount);
+                }
+                out[i] = color;
+            }
+        }
+        if (ms < Impact + Sweep) light(head, ms < Impact);
+        previous = ms;
+        tab5_display_present();
+    }
+};
 
 } // namespace
 
 void ui_boot_run(void (*prepareHome)()) {
     bm_gfx_init();
-    if (!bm_gfx_begin_frame(tab5_display_width(), tab5_display_height())) {
+    auto* bg = static_cast<uint16_t*>(heap_caps_malloc(Surface * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!bg || !bm_gfx_begin_frame(tab5_display_width(), tab5_display_height())) {
+        free(bg);
         prepareHome();
+        tab5_fb_present_dirty();
         return;
     }
-    Frame frame;
+    Scene scene{bg};
+    scene.load();
     auto orientation = tab5_display_get_orientation();
-    draw(frame, 0, true);
+    scene.draw(0);
     const int64_t start = esp_timer_get_time();
     tab5_audio_play_sfx(TAB5_SFX_POWERUP);
     unsigned frames = 1;
-
-    // Keep time from the first visible frame. Skip late frames without extending the sound.
-    bool settled = false;
     int64_t next = 1000000 / 60;
     while (true) {
         int64_t elapsed = esp_timer_get_time() - start;
         if (elapsed >= DurationUs - 180000) break;
-        // If a frame takes more than one interval, yield for only one tick.
         TickType_t delay = next > elapsed ? pdMS_TO_TICKS((next - elapsed + 999) / 1000) : 1;
         vTaskDelay(delay ? delay : 1);
         elapsed = esp_timer_get_time() - start;
-        if (elapsed >= DurationUs) break;
         next = (elapsed * 60 / 1000000 + 1) * 1000000 / 60;
         tab5_hal_update();
         auto current = tab5_display_get_orientation();
-        if (settled && current == orientation) continue;
+        if (scene.previous >= End && current == orientation) continue;
         if (!bm_gfx_begin_frame(tab5_display_width(), tab5_display_height())) break;
-        draw(frame, elapsed, current != orientation);
+        if (current != orientation) {
+            scene.load();
+            orientation = current;
+        }
+        scene.draw(elapsed / 1000);
         ++frames;
-        orientation = current;
-        settled = elapsed >= 2000000;
     }
+    if (scene.previous < End) scene.draw(End);
+    free(bg);
     prepareHome();
     while (esp_timer_get_time() - start < DurationUs) vTaskDelay(1);
     const int64_t ready = esp_timer_get_time();
     tab5_fb_present_dirty();
-    Serial.printf("[TRACE] Title visible for %lld ms. Frames=%u. Home transfer=%lld us\n",
+    Serial.printf("[TRACE] Ice Cut title visible for %lld ms. Frames=%u. Home transfer=%lld us\n",
                   (ready-start)/1000,frames,esp_timer_get_time()-ready);
 }

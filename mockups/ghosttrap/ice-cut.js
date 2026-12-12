@@ -216,5 +216,5 @@ window.GhostBootArt = (() => {
     ctx.restore();
   }
 
-  return { maker, owner, title, impact, sweep, chords, phase, ease, label, shade, light, ground, glyph, machine, iceCut };
+  return { maker, owner, title, impact, sweep, chords, phase, ease, label, shade, light, ground, glyph, machine, blade, iceCut };
 })();

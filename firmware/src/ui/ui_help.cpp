@@ -28,15 +28,24 @@ constexpr const char* home[] = {
     "Ask everyone before you record.\n"
     "Tap Save photos to keep pictures.\n"
     "Tap Save sound clips to keep sounds.\n"
-    "You can leave both options off.\n"
-    "The tablet still saves sensor readings.\n"
-    "Tap Apply to keep your changes.\n"
-    "Tap Cancel to keep the old settings.",
+    "Tap Apply to use the options for one capture.\n"
+    "Tap Cancel to keep the old settings.\n"
+    "The tablet keeps card space for readings.\n"
+    "If space gets low, it saves only readings.",
+
+    "Alert limits\n"
+    "For fewer alerts from a sensor, tap +.\n"
+    "To find smaller changes, tap -.\n"
+    "Hold + or - to change the number faster.\n"
+    "Wait time sets the gap between findings.\n"
+    "Tap Defaults to see the starting limits.\n"
+    "Tap Apply to save the limits.\n"
+    "Tap Cancel to keep the old limits.",
 
     "Read the lines\n"
     "Each line shows the last eight seconds.\n"
     "Read from left to right.\n"
-    "Sound (dBFS) rises with louder sounds.\n"
+    "Sound (dB) rises with louder sounds.\n"
     "Vibration (mg) rises when the tablet shakes.\n"
     "Motion (%) shows how much the picture changed.\n"
     "Radio (dB) shows changes in signal strength.",

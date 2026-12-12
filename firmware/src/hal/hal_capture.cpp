@@ -2,6 +2,7 @@
 #include "hal_internal.h"
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <SD_MMC.h>
 #include <esp_heap_caps.h>
 #include <esp_rom_crc.h>
@@ -24,7 +25,13 @@
 namespace capture {
 namespace {
 constexpr uint32_t Part = 8 * 3600;
-constexpr int MaxSessions = 64, MaxMedia = 100;
+constexpr int MaxSessions = 64;
+constexpr int TestFindings = (60 + MinThresholds.interval - 1) / MinThresholds.interval;
+constexpr Replay CurrentReplay{60, 15, 30}, OldReplay{15, 4, 7};
+constexpr uint32_t GridRate = CurrentReplay.fps;
+constexpr uint64_t LogReserve = 8u << 20;
+// One complete set needs less than 1 MiB, including FAT32 cluster rounding.
+constexpr uint64_t MediaReserve = LogReserve + (1u << 20);
 constexpr uint32_t Depth = 16, Rate = 16000;
 // A 256-frame block can span two seconds. Allow for a late microphone callback.
 constexpr uint32_t AudioSlot = Rate + 1024, ClipSamples = 5 * Rate;
@@ -34,14 +41,14 @@ constexpr char Columns[] = "elapsed_s,available,sources,sound_dB10,vibration_mg,
     "light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,crc32\n";
 
 struct Trail {
-    Frame steps[15];
-    uint16_t valid;
+    Frame steps[CurrentReplay.steps];
+    uint64_t valid;
 };
 struct Review {
     Finding rows[Part];
     uint16_t indices[MaxFindings];
-    uint8_t trailIndex[MaxFindings];
-    Trail trails[MaxMedia];
+    // A memory test keeps all its grids. Card sessions use two slots for asynchronous playback.
+    Trail trails[TestFindings];
     uint8_t bins[320];
     int count;
     uint32_t length;
@@ -58,7 +65,7 @@ struct Grid {
     uint32_t tick;
     Frame frame;
 };
-enum class Command { Start, List, Open };
+enum class Command { Start, List, Open, Replay };
 struct Request {
     Command command;
     uint32_t id;
@@ -76,6 +83,18 @@ Status state;
 Session sessions[MaxSessions];
 int sessionTotal;
 Review *cache;
+Thresholds limits;
+std::atomic<uint32_t> legacyId;
+int loadedIndex = -1, loadingIndex = -1;
+unsigned loadedSlot;
+
+bool validLimits(const Thresholds &v) {
+    return v.sound >= MinThresholds.sound && v.sound <= MaxThresholds.sound &&
+           v.vibration >= MinThresholds.vibration && v.vibration <= MaxThresholds.vibration &&
+           v.motion >= MinThresholds.motion && v.motion <= MaxThresholds.motion &&
+           v.radio >= MinThresholds.radio && v.radio <= MaxThresholds.radio &&
+           v.interval >= MinThresholds.interval && v.interval <= MaxThresholds.interval;
+}
 
 // Hardware workers fill one slot per elapsed second. Only the card task removes slots.
 Interval pending[Depth];
@@ -137,6 +156,24 @@ void clearSensors() {
 
 bool active() { return busy.load(); }
 
+Thresholds thresholds() {
+    Guard lock;
+    return limits;
+}
+
+bool setThresholds(const Thresholds &v) {
+    if (!validLimits(v) || active()) return false;
+    Preferences prefs;
+    if (!prefs.begin("ghosttrap", false)) return false;
+    const bool ok = prefs.putBytes("limits1", &v, sizeof(v)) == sizeof(v);
+    prefs.end();
+    if (ok) {
+        Guard lock;
+        limits = v;
+    }
+    return ok;
+}
+
 Status status() {
     Guard lock;
     return state;
@@ -188,7 +225,7 @@ void acceleration(float x, float y, float z) {
     if (Interval *slot = interval(elapsedMs() / 1000)) {
         slot->row.available |= Vibration;
         slot->row.mg = std::max(slot->row.mg, latest.mg);
-        if (latest.mg >= 45) slot->row.sources |= Vibration;
+        if (latest.mg >= limits.vibration) slot->row.sources |= Vibration;
     }
 }
 
@@ -217,7 +254,7 @@ void microphone(const int16_t *stereo, uint32_t frames) {
         if (Interval *slot = interval(second)) {
             slot->row.available |= Sound;
             slot->row.db = std::max(slot->row.db, db);
-            if (db >= 62 || db - ambient >= 15) slot->row.sources |= Sound;
+            if (db - ambient >= limits.sound) slot->row.sources |= Sound;
             if (wantAudio && !state.mediaFull) {
                 const uint32_t count = std::min(n, AudioSlot - slot->samples);
                 memcpy(pcm + (second % Depth) * AudioSlot + slot->samples, mono, count * sizeof(int16_t));
@@ -246,7 +283,7 @@ void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
         r.available |= mask;
         (ble ? r.bleDelta : r.wifiDelta) = delta;
         (ble ? r.bleCount : r.wifiCount) = count;
-        if (delta >= 6) r.sources |= mask;
+        if (delta >= limits.radio) r.sources |= mask;
     }
 }
 
@@ -261,7 +298,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
     static uint8_t lastOrientation;
     static uint32_t lastMs, lastGeneration, exposureMs;
     const uint32_t now = millis();
-    if ((!rgb565 && !levels) || now - lastMs < 110) return;
+    if (!rgb565 && !levels) return;
     uint32_t epoch;
     {
         Guard lock;
@@ -269,6 +306,8 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
     }
     // After rotation, the cells no longer measure the same parts of the scene.
     bool reset = now - lastMs > 1000 || lastGeneration != epoch || !lastMs || lastOrientation != orientation;
+    // Use the same background time constant when the camera changes its frame rate.
+    const int weight = std::clamp<int>((now - lastMs) / 2, 1, 128);
     lastOrientation = orientation;
     if (reset) exposureMs = now;
     lastGeneration = epoch;
@@ -297,7 +336,8 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
     frame.light = (sum * 100 + 42840) / (336 * 255);
     reset |= now - exposureMs < 2000 || frame.light < 8 || std::max(brighter, darker) > 252;
     for (int i = 0; i < 336; ++i) {
-        background[i] = reset ? luma[i] : (background[i] * 3 + luma[i] + 2) / 4;
+        background[i] = reset ? luma[i] :
+            (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
     }
     uint32_t second;
     bool copy;
@@ -317,8 +357,8 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
         Interval *slot = interval(second);
         if (!slot) return;
         Finding &row = slot->row;
-        const uint32_t tick = ms / 250;
-        Grid &grid = grids[tick % (Depth * 4)];
+        const uint32_t tick = ms * GridRate / 1000;
+        Grid &grid = grids[tick % (Depth * GridRate)];
         if (grid.tick != tick || grid.frame.level <= frame.level) grid = {tick, frame};
         copy = rgb565 && wantPhotos && !state.mediaFull && (!(row.available & Motion) || row.motion < frame.level);
         if (!(row.available & Motion) || row.motion <= frame.level) {
@@ -326,7 +366,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
             row.light = frame.light;
         }
         row.available |= Motion;
-        if (frame.level >= 10) row.sources |= Motion;
+        if (frame.level >= limits.motion) row.sources |= Motion;
     }
     if (copy && xSemaphoreTake(photoLock, 0) == pdTRUE) {
         Photo &p = photos[second % 3];
@@ -336,8 +376,22 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
     }
 }
 
+// Split new media into ten-minute folders. A FAT directory lookup scans the names in order.
+static void mediaFolder(uint32_t id, uint32_t at, char out[32]) {
+    if (legacyId.load() == id)
+        snprintf(out, 32, "%s/%08u", Root, unsigned(id));
+    else
+        snprintf(out, 32, "%s/%08u/M%02u", Root, unsigned(id), unsigned(at / 600));
+}
+
+static void filePath(uint32_t id, uint32_t at, const char *extension, char out[48]) {
+    char folder[32];
+    mediaFolder(id, at, folder);
+    snprintf(out, 48, "%s/%05u.%s", folder, unsigned(at), extension);
+}
+
 void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]) {
-    snprintf(out, 48, "%s/%08u/%05u.%s", Root, unsigned(id), unsigned(at), audio ? "WAV" : "BMP");
+    filePath(id, at, audio ? "WAV" : "BMP", out);
 }
 
 namespace {
@@ -363,7 +417,7 @@ void logPath(uint32_t id, char path[48]) {
 }
 
 void gridPath(uint32_t id, uint32_t at, char path[48]) {
-    snprintf(path, 48, "%s/%08u/%05u.GRD", Root, unsigned(id), unsigned(at));
+    filePath(id, at, "GRD", path);
 }
 
 uint64_t freeSpace() {
@@ -438,13 +492,24 @@ bool loadGrid(uint32_t id, uint32_t at, Trail &trail) {
     gridPath(id, at, path);
     FILE *file = fopen(path, "rb");
     if (!file) return false;
+    const bool old = legacyId.load() == id;
+    constexpr size_t oldFrames = sizeof(Frame) * OldReplay.steps;
+    const size_t bytes = old ? oldFrames + sizeof(uint16_t) : sizeof(trail);
     uint32_t check;
-    bool ok = fread(&trail, 1, sizeof(trail), file) == sizeof(trail) &&
+    bool ok = fread(&trail, 1, bytes, file) == bytes &&
               fread(&check, 1, sizeof(check), file) == sizeof(check) &&
-              check == crc(&trail, sizeof(trail));
+              check == crc(&trail, bytes) && fgetc(file) == EOF && !ferror(file);
     fclose(file);
-    if (!ok || !trail.valid) return false;
-    for (const Frame &f : trail.steps) {
+    if (!ok) return false;
+    if (old) {
+        uint16_t mask;
+        memcpy(&mask, reinterpret_cast<const uint8_t *>(&trail) + oldFrames, sizeof(mask));
+        trail.valid = mask;
+    }
+    const int steps = old ? OldReplay.steps : CurrentReplay.steps;
+    if (!trail.valid || (trail.valid >> steps)) return false;
+    for (int i = 0; i < steps; ++i) {
+        const Frame &f = trail.steps[i];
         if (f.light > 100 || f.level > 100) return false;
     }
     return true;
@@ -459,13 +524,16 @@ bool mediaPresent(uint32_t id, uint32_t at, bool audio) {
                    info.st_size == 54 + Width * Height * 3;
 }
 
-bool readHeader(FILE *file, Session &s) {
+bool readHeader(FILE *file, Session &s, bool full) {
     char line[192];
     unsigned id, duration;
     char stamp[20]{};
+    unsigned version;
     if (!fgets(line, sizeof(line), file) || !verified(line) ||
-        sscanf(line, "GT1,%8u,%5u,%19[0-9: -]", &id, &duration, stamp) != 3 ||
+        sscanf(line, "GT%1u,%8u,%5u,%19[0-9: -]", &version, &id, &duration, stamp) != 4 ||
+        (version != 1 && version != 2) ||
         id != s.id || duration > Part) return false;
+    if (full) legacyId.store(version == 1 ? s.id : 0);
     if (strlen(stamp) == 19) memcpy(s.start, stamp, sizeof(stamp));
     s.duration = duration;
     return fgets(line, sizeof(line), file) && !strcmp(line, Columns);
@@ -490,14 +558,15 @@ bool readLog(Session &s, bool full) {
     logPath(s.id, path);
     FILE *file = fopen(path, "rb");
     if (!file) return false;
-    if (!readHeader(file, s)) {
+    if (!readHeader(file, s, full)) {
         fclose(file);
         return false;
     }
     s.elapsed = s.findings = 0;
     s.interrupted = true;
-    int trails = 0;
     if (full) {
+        loadedIndex = loadingIndex = -1;
+        loadedSlot = 0;
         cache->count = 0;
         memset(cache->bins, 255, sizeof(cache->bins));
     } else {
@@ -521,11 +590,13 @@ bool readLog(Session &s, bool full) {
         if (full) {
             if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
             if (row.sources) {
+                if (cache->count >= MaxFindings) break;
                 if (row.photo) row.photo = mediaPresent(s.id, row.at, false);
                 if (row.audio) row.audio = mediaPresent(s.id, row.at, true);
-                if (row.trail && trails < MaxMedia && loadGrid(s.id, row.at, cache->trails[trails])) {
-                    cache->trailIndex[cache->count] = trails++;
-                } else row.trail = false;
+                if (row.trail && loadedIndex < 0) {
+                    row.trail = loadGrid(s.id, row.at, cache->trails[0]);
+                    if (row.trail) loadedIndex = cache->count;
+                }
                 cache->indices[cache->count++] = row.at;
             }
             cache->rows[row.at] = row;
@@ -599,8 +670,9 @@ FILE *newFile(Session &s) {
     if (mkdir(path, 0775) != 0) return nullptr;
 
     setStart(s);
-    int n = snprintf(header, sizeof(header), "GT1,%u,%u,%s", unsigned(s.id),
-                     unsigned(s.duration), s.start[0] ? s.start : "-");
+    int n = snprintf(header, sizeof(header), "GT2,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
+                     unsigned(s.duration), s.start[0] ? s.start : "-", limits.sound, limits.vibration,
+                     limits.motion, limits.radio, limits.interval);
     if (!appendChecksum(header, sizeof(header), n)) return nullptr;
     size_t size = n + 10 + sizeof(Columns) - 1;
     memcpy(header + n + 10, Columns, sizeof(Columns) - 1);
@@ -621,39 +693,38 @@ bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
     const bool temporary = id == UINT32_MAX;
     Trail &trail = cache->trails[temporary ? cache->count : 0];
     memset(&trail, 0, sizeof(trail));
-    // Center the replay on the strongest quarter of the trigger second.
-    uint32_t trigger = second * 4;
-    for (int i = 0; i < 4; ++i) {
+    // Put the strongest change in the middle of a four-second replay.
+    uint32_t trigger = second * GridRate;
+    for (uint32_t i = 0; i < GridRate; ++i) {
         Guard lock;
-        uint32_t tick = second * 4 + i;
-        const Grid &grid = grids[tick % (Depth * 4)];
+        uint32_t tick = second * GridRate + i;
+        const Grid &grid = grids[tick % (Depth * GridRate)];
         if (grid.tick == tick && grid.frame.level == row.motion) {
             trigger = tick;
             break;
         }
     }
-    const uint32_t end = trigger + 8;
+    const uint32_t end = trigger + CurrentReplay.steps - CurrentReplay.trigger;
     while (true) {
         {
             Guard lock;
             uint64_t ms = elapsedMs();
-            if (state.phase != Phase::Running || ms / 250 >= end ||
+            if (state.phase != Phase::Running || ms * GridRate / 1000 >= end ||
                 (state.duration && ms / 1000 >= state.duration)) break;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    for (int i = 0; i < 15; ++i) {
-        if (end + i < 15) continue;
-        uint32_t tick = end + i - 15;
+    for (int i = 0; i < CurrentReplay.steps; ++i) {
+        if (end + i < CurrentReplay.steps) continue;
+        uint32_t tick = end + i - CurrentReplay.steps;
         Guard lock;
-        const Grid &grid = grids[tick % (Depth * 4)];
+        const Grid &grid = grids[tick % (Depth * GridRate)];
         if (grid.tick != tick) continue;
         trail.steps[i] = grid.frame;
-        trail.valid |= 1u << i;
+        trail.valid |= uint64_t(1) << i;
     }
     if (!trail.valid) return true;
     if (temporary) {
-        cache->trailIndex[cache->count] = cache->count;
         row.trail = true;
         return true;
     }
@@ -750,20 +821,27 @@ bool saveAudio(uint32_t id, uint32_t second, Finding &row) {
     return row.audio;
 }
 
-bool saveMedia(const Session &s, uint32_t second, Finding &row, int &sets) {
+bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder) {
     const bool grid = row.sources & Motion;
     const bool clip = wantAudio && (row.available & Sound);
     const bool photo = wantPhotos && (row.available & Motion);
     if (!grid && !clip && !photo) return true;
-    if (sets >= MaxMedia || freeSpace() < (9u << 20)) {
+    if (freeSpace() < MediaReserve) {
         Guard lock;
         state.mediaFull = true;
         return true;
     }
-    if (grid && !saveGrid(s.id, row.at, second, row)) return false;
-    if (clip && !saveAudio(s.id, second, row)) return false;
+    const int folder = row.at / 600;
+    if (lastFolder != folder) {
+        char path[32];
+        mediaFolder(s.id, row.at, path);
+        if (mkdir(path, 0775) && errno != EEXIST) return false;
+        lastFolder = folder;
+    }
+    // Copy the photo before the replay waits for the two seconds after the trigger.
     if (photo && !savePhoto(s.id, second, row)) return false;
-    if (row.trail || row.photo || row.audio) ++sets;
+    if (clip && !saveAudio(s.id, second, row)) return false;
+    if (grid && !saveGrid(s.id, row.at, second, row)) return false;
     return true;
 }
 
@@ -773,22 +851,24 @@ void endSampling(uint32_t target) {
 }
 
 const char *record(uint32_t highest) {
-    if (!reserve(cache) || !reserve(grids, Depth * 4) ||
+    if (!reserve(cache) || !reserve(grids, Depth * GridRate) ||
         (wantPhotos && (!photoLock || !reserve(photos, 4))) ||
         (wantAudio && !reserve(pcm, Depth * AudioSlot + ClipSamples))) return "Capture needs more memory.";
     const bool temporary = status().temporary;
+    legacyId.store(0);
     if (temporary) {
         cache->count = 0;
         memset(cache->bins, 255, sizeof(cache->bins));
     }
     if (!temporary && mkdir(Root, 0775) && errno != EEXIST) return "Check the microSD card.";
-    memset(grids, 0xFF, sizeof(Grid) * Depth * 4);
+    memset(grids, 0xFF, sizeof(Grid) * Depth * GridRate);
     if (wantPhotos) {
         xSemaphoreTake(photoLock, portMAX_DELAY);
         for (int i = 0; i < 3; ++i) photos[i].at = UINT32_MAX;
         xSemaphoreGive(photoLock);
     }
     uint32_t second = 0;
+    uint32_t nextEvent = 0;
     const uint32_t duration = status().duration;
     for (;;) {
         Session part{};
@@ -799,7 +879,7 @@ const char *record(uint32_t highest) {
             part.id = UINT32_MAX;
             setStart(part);
         } else {
-            if (freeSpace() < (8u << 20)) return "Capture needs 8 MiB of free card space.";
+            if (freeSpace() < LogReserve) return "Capture needs 8 MiB of free card space.";
             file = newFile(part);
             if (!file) return "The microSD card failed the write test.";
         }
@@ -818,8 +898,7 @@ const char *record(uint32_t highest) {
             }
         }
         if (!second) tab5_wireless_trigger_full_scan();
-        uint32_t nextEvent = 0;
-        int mediaSets = 0;
+        int lastFolder = -1;
         bool done = false;
         const char *error = nullptr;
         while (part.elapsed < Part) {
@@ -845,14 +924,14 @@ const char *record(uint32_t highest) {
             }
             row.at = part.elapsed;
             row.peak = score(row);
-            if (row.at < nextEvent || second < 3) row.sources = 0;
+            if (second < nextEvent || second < 3) row.sources = 0;
             if (row.sources) {
-                nextEvent = row.at + 8;
+                nextEvent = second + limits.interval;
                 if (temporary) {
                     // The trigger interval limits a 60-second test to eight findings.
                     if (row.sources & Motion) saveGrid(part.id, row.at, second, row);
                     cache->indices[cache->count++] = row.at;
-                } else if (!status().mediaFull && !saveMedia(part, second, row, mediaSets)) {
+                } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder)) {
                     error = "The media write failed.";
                 }
                 ++part.findings;
@@ -904,10 +983,40 @@ const char *record(uint32_t highest) {
     return nullptr;
 }
 
+// Keep the displayed slot intact until the next grid passes its checksum.
+void readReplay(int index) {
+    uint32_t id, at;
+    unsigned slot;
+    {
+        Guard lock;
+        if (!state.selected || busy.load() || state.loading || index < 0 || index >= cache->count) {
+            loadingIndex = -1;
+            return;
+        }
+        id = state.selected;
+        at = cache->indices[index];
+        slot = loadedSlot ^ 1;
+    }
+    const bool ok = loadGrid(id, at, cache->trails[slot]);
+    Guard lock;
+    loadingIndex = -1;
+    if (state.selected != id || busy.load() || state.loading) return;
+    if (ok) {
+        loadedSlot = slot;
+        loadedIndex = index;
+    } else {
+        cache->rows[at].trail = false;
+    }
+}
+
 void worker(void *) {
     Request request;
     while (true) {
         if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE) continue;
+        if (request.command == Command::Replay) {
+            readReplay(request.id);
+            continue;
+        }
         const char *error = nullptr;
         uint32_t highest;
         if (request.command == Command::Start && status().temporary) {
@@ -954,6 +1063,15 @@ bool reviewReady() {
 
 void init() {
     if (requests) return;
+    Preferences prefs;
+    if (prefs.begin("ghosttrap", true)) {
+        Thresholds saved;
+        if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {
+            Guard lock;
+            limits = saved;
+        }
+        prefs.end();
+    }
     requests = xQueueCreate(2, sizeof(Request));
     photoLock = xSemaphoreCreateMutex();
     if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
@@ -1058,12 +1176,30 @@ bool timeline(uint8_t out[320]) {
     return true;
 }
 
+ReplayState replay(int index, Replay &out) {
+    {
+        Guard lock;
+        if (!reviewReady() || index < 0 || index >= cache->count ||
+            !cache->rows[cache->indices[index]].trail) return ReplayState::Missing;
+        out = legacyId.load() == state.selected ? OldReplay : CurrentReplay;
+        if (loadingIndex >= 0) return ReplayState::Loading;
+        if (state.temporary || loadedIndex == index) return ReplayState::Ready;
+        loadingIndex = index;
+    }
+    const Request request{Command::Replay, uint32_t(index)};
+    if (xQueueSend(requests, &request, 0) != pdTRUE) {
+        Guard lock;
+        loadingIndex = -1;
+    }
+    return ReplayState::Loading;
+}
+
 bool frame(int index, int step, Frame &out) {
     Guard lock;
-    if (!reviewReady() || index < 0 || index >= cache->count || step < 0 || step >= 15 ||
-        !cache->rows[cache->indices[index]].trail) return false;
-    const Trail &trail = cache->trails[cache->trailIndex[index]];
-    if (!(trail.valid & (1u << step))) return false;
+    if (!reviewReady() || index < 0 || index >= cache->count || step < 0 || step >= CurrentReplay.steps ||
+        !cache->rows[cache->indices[index]].trail || (!state.temporary && loadedIndex != index)) return false;
+    const Trail &trail = cache->trails[state.temporary ? index : loadedSlot];
+    if (!(trail.valid & (uint64_t(1) << step))) return false;
     out = trail.steps[step];
     return true;
 }

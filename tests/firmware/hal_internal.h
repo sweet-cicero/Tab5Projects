@@ -6,6 +6,24 @@
 #include <stdint.h>
 #include <string.h>
 #include <zlib.h>
+
+struct Preferences {
+    static inline uint8_t stored[32];
+    static inline size_t length;
+    static inline bool writable = true;
+    bool begin(const char *, bool readOnly) { return readOnly ? length != 0 : writable; }
+    size_t getBytes(const char *, void *dest, size_t n) {
+        if (n < length) return 0;
+        memcpy(dest, stored, length);
+        return length;
+    }
+    size_t putBytes(const char *, const void *data, size_t n) {
+        if (!writable || n > sizeof(stored)) return 0;
+        memcpy(stored, data, n);
+        return length = n;
+    }
+    void end() {}
+};
 struct Card {
     bool sd_mounted = true;
     uint64_t free = 100 << 20;

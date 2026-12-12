@@ -4,7 +4,18 @@
 
 namespace capture {
 
-constexpr int MaxFindings = 3600;
+struct Thresholds {
+    int sound = 15;      // Rise above ambient sound in dB.
+    int vibration = 45;  // Acceleration in mg.
+    int motion = 10;     // Percent of the image that changed.
+    int radio = 6;       // Absolute change in dB.
+    int interval = 8;    // Minimum seconds between findings.
+};
+constexpr Thresholds MinThresholds{5, 5, 1, 1, 8};
+constexpr Thresholds MaxThresholds{40, 500, 80, 40, 120};
+constexpr int MaxFindings = 8 * 3600 / MinThresholds.interval;
+Thresholds thresholds();
+bool setThresholds(const Thresholds &limits);
 
 enum class Phase : uint8_t { Idle, Starting, Running, Stopping, Done, Error };
 enum Source : uint16_t {
@@ -42,6 +53,11 @@ struct Frame {
     uint8_t level, light;    // Percent.
 };
 
+enum class ReplayState { Loading, Ready, Missing };
+struct Replay {
+    int steps, fps, trigger;
+};
+
 // Call init after HAL startup. Call update after each HAL update.
 void init();
 void update();
@@ -63,7 +79,9 @@ int findingCount();
 bool finding(int index, Finding &out);
 bool reading(uint32_t at, Finding &out);
 bool timeline(uint8_t out[320]);  // Each bin contains the peak score or 255 for a gap.
-bool frame(int index, int step, Frame &out);  // Steps 0 through 14.
+// Request a replay by finding index. Poll until the card worker finishes.
+ReplayState replay(int index, Replay &out);
+bool frame(int index, int step, Frame &out);
 void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]);
 
 // Only the hardware workers supply samples. Never pass simulated or repeated data.

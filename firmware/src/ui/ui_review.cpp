@@ -2,10 +2,12 @@
 #include "ui_trace.h"
 #include "tab5_capture.h"
 #include <esp_heap_caps.h>
+#include <stdlib.h>
 #include <time.h>
 
 namespace {
 using capture::Finding;
+using capture::ReplayState;
 using capture::Session;
 
 enum class View { Scan, Open, Library, Findings, Readings, Motion };
@@ -15,9 +17,6 @@ enum class Action {
 };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, FilterCount };
 
-constexpr int Trigger = 7;
-constexpr int Steps = 15;
-constexpr unsigned StepMs = 250;
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
 constexpr uint16_t SoundColor = BM_RGB565(0x61, 0xea, 0xc1);
 constexpr uint16_t VibrationColor = BM_RGB565(0xf9, 0xc1, 0x5f);
@@ -64,9 +63,11 @@ static bool latest, redraw, playing;
 static char error[96];
 static Target targets[28];
 static int targetCount;
-static UiRect grid;
+static UiRect preview, grid;
+static capture::Replay replay;
+static ReplayState replayState;
 static int step;
-static uint32_t lastFrame;
+static uint32_t lastFrame, frameRemainder;
 
 UiRect box(int x, int y, int w, int h) {
     return {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
@@ -103,7 +104,7 @@ void target(UiRect r, Action action, int value = 0) {
 
 enum Style { Plain, Active, Primary, Disabled };
 
-void button(UiRect r, const char* text, Action action, int value = 0, Style style = Plain) {
+void drawButton(UiRect r, const char* text, Style style) {
     const uint16_t bg = style == Primary ? g_pal.primary :
                         style == Active ? g_pal.bg_elevated : g_pal.bg_panel;
     const uint16_t fg = style == Primary ? g_pal.bg_ink : style == Active ? g_pal.primary :
@@ -112,6 +113,10 @@ void button(UiRect r, const char* text, Action action, int value = 0, Style styl
     bm_draw_rect(r.x, r.y, r.w, r.h, style == Active || style == Primary ? g_pal.primary : g_pal.line);
     BmFontId font = r.h > 60 && bm_text_width(text, BM_FONT_24) < r.w - 16 ? BM_FONT_24 : BM_FONT_18;
     bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, text, fg, bg, font, BM_ALIGN_MID_CENTER);
+}
+
+void button(UiRect r, const char* text, Action action, int value = 0, Style style = Plain) {
+    drawButton(r, text, style);
     if (style != Disabled) target(r, action, value);
 }
 
@@ -167,8 +172,7 @@ void selectFinding(int position) {
     cursor = position;
     selected = {};
     if (count) capture::finding(matches[cursor].index, selected);
-    step = Trigger;
-    lastFrame = tab5_hal_millis();
+    replayState = selected.trail ? ReplayState::Loading : ReplayState::Missing;
 }
 
 void applyFilter(Filter choice, int position = 0) {
@@ -282,21 +286,27 @@ void drawLibrary() {
     button(column(bar, 2, 3), "Refresh", Action::Refresh, 0, Primary);
 }
 
+UiRect timelinePlot(UiRect area) {
+    // Leave space for the diamonds at both ends of the timeline.
+    return box(area.x + 12, area.y, area.w - 24, area.h);
+}
+
 int pinX(UiRect track, int index) {
     const unsigned duration = run.elapsed ? run.elapsed : 1;
     unsigned at = matches[index].at;
     if (at > duration) at = duration;
-    return track.x + ui_clampi(at * track.w / duration, 12, track.w - 12);
+    return track.x + (at * track.w + duration / 2) / duration;
 }
 
-void drawTimeline(UiRect r) {
+void drawTimeline(UiRect area) {
+    const UiRect r = timelinePlot(area);
     for (int i = 0; i < 5; ++i) {
         char time[32];
         stamp(time, run.elapsed * i / 4);
         label(r.x + r.w * i / 4, r.y - 19, time, g_pal.text_muted, BM_FONT_18,
               i == 0 ? BM_ALIGN_MID_LEFT : i == 4 ? BM_ALIGN_MID_RIGHT : BM_ALIGN_MID_CENTER);
     }
-    fill(r, g_pal.bg_panel);
+    fill(area, g_pal.bg_panel);
     const uint16_t accent = ui_is_night_red() ? g_pal.amber : BM_RGB565(255, 157, 112);
     if (run.elapsed) {
         const uint16_t normal = bm_blend565(g_pal.primary, g_pal.bg_panel, 112);
@@ -323,8 +333,8 @@ void drawTimeline(UiRect r) {
         bm_fill_triangle(x - 7, y, x, y - 7, x + 7, y, color);
         bm_fill_triangle(x - 7, y, x, y + 7, x + 7, y, color);
     }
-    bm_hline(r.x, r.y + r.h, r.w, g_pal.line);
-    if (count || run.elapsed) target(r, Action::Timeline);
+    bm_hline(area.x, area.y + area.h, area.w, g_pal.line);
+    if (count || run.elapsed) target(area, Action::Timeline);
 }
 
 void drawList(UiRect r) {
@@ -419,6 +429,24 @@ void drawTraces(UiRect r) {
     }
 }
 
+void drawPreview() {
+    fill(preview, g_pal.bg_panel);
+    ui_mark_rect_dirty(preview);
+    if (replayState != ReplayState::Ready) {
+        const char* message = replayState == ReplayState::Loading ? "Loading replay..." : "Replay unavailable";
+        bm_draw_string(preview.x + preview.w / 2, preview.y + preview.h / 2, message, g_pal.text_muted,
+                       g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        return;
+    }
+    const int height = 14 * (preview.w / 24);
+    grid = box(preview.x, preview.y + (preview.h - height - 42) / 2, preview.w, height);
+    const int cy = preview.y + preview.h - 22;
+    bm_fill_triangle(preview.x + 46, cy - 9, preview.x + 46, cy + 9, preview.x + 60, cy, g_pal.primary);
+    bm_draw_string(preview.x + preview.w / 2 + 12, cy, "Motion replay", g_pal.primary,
+                   g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
+    target(preview, Action::Motion);
+}
+
 void drawEvent(UiRect r) {
     bool port = ui_is_portrait();
     int h = port ? 72 : 55;
@@ -437,14 +465,8 @@ void drawEvent(UiRect r) {
     if (selected.trail) {
         int unit = port ? 11 : 12;
         traceWidth -= 24 * unit + 18;
-        UiRect card = box(r.x + r.w - 24 * unit, y, 24 * unit, height);
-        fill(card, g_pal.bg_panel);
-        grid = box(card.x, y + (height - 14 * unit - 42) / 2, card.w, 14 * unit);
-        int cy = card.y + card.h - 22;
-        bm_fill_triangle(card.x + 46, cy - 9, card.x + 46, cy + 9, card.x + 60, cy, g_pal.primary);
-        bm_draw_string(card.x + card.w / 2 + 12, cy, "Motion replay", g_pal.primary,
-                       g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
-        target(card, Action::Motion);
+        preview = box(r.x + r.w - 24 * unit, y, 24 * unit, height);
+        drawPreview();
     }
     drawTraces(box(r.x, y, traceWidth, height));
     UiRect row = box(r.x, r.y + r.h - h, r.w, h);
@@ -553,6 +575,22 @@ void drawReadings() {
     }
 }
 
+void drawMotionControls(bool full) {
+    const UiRect bar = footer();
+    const char* names[] = {"Before", "At trigger", "After"};
+    const int offset = replay.steps / 3;
+    for (int i = 0; i < 3; ++i) {
+        const int position = replay.trigger + (i - 1) * offset;
+        const UiRect r = column(bar, i, 4);
+        drawButton(r, names[i], !playing && step == position ? Active : Plain);
+        if (full) target(r, Action::Position, position);
+    }
+    const UiRect pause = column(bar, 3, 4);
+    drawButton(pause, playing ? "Pause" : "Replay", Primary);
+    if (full) target(pause, Action::Pause);
+    ui_mark_rect_dirty(bar);
+}
+
 void drawMotion() {
     bool port = ui_is_portrait();
     detailTitle("MOTION REPLAY", selected.at);
@@ -569,16 +607,19 @@ void drawMotion() {
     y += port ? 85 : 78;
     label(x, y, "Bright cells show changes in the image.", g_pal.text_muted);
     label(x, y + 32, "The grid cannot identify the cause.", g_pal.text_muted);
-    label(x, y + 64, "Each step takes 0.25 seconds.", g_pal.text_muted);
+    char rate[48];
+    snprintf(rate, sizeof(rate), "Replay rate    %d frames per second", replay.fps);
+    label(x, y + 64, rate, g_pal.text_muted);
+    drawMotionControls(true);
+}
 
-    const UiRect bar = footer();
-    const char* names[] = {"Before", "At trigger", "After"};
-    const int positions[] = {2, Trigger, 12};
-    for (int i = 0; i < 3; ++i) {
-        button(column(bar, i, 4), names[i], Action::Position, positions[i],
-               !playing && step == positions[i] ? Active : Plain);
-    }
-    button(column(bar, 3, 4), playing ? "Pause" : "Replay", Action::Pause, 0, Primary);
+void drawMotionValue(int row, const char* text) {
+    const bool port = ui_is_portrait();
+    const int y = (port ? 730 : 199) + (row + 1) * (port ? 76 : 65);
+    const UiRect value = box(g_fb_w - footer().x - 148, y - 20, 148, 40);
+    fill(value, g_pal.bg_ink);
+    label(value.x + value.w - 2, y, text, g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    ui_mark_rect_dirty(value);
 }
 
 void drawFrame(bool full) {
@@ -620,42 +661,42 @@ void drawFrame(bool full) {
             fill(cell, v >= 210 ? tint : bm_blend565(tint, bg, v * 255 / 210));
             if (!reset) ui_mark_rect_dirty(cell);
         }
-        previous = frame;
     }
-    hadFrame = valid;
-    if (view != View::Motion) return;
-    const bool port = ui_is_portrait();
-    char values[3][20];
-    snprintf(values[0], 20, "%+.2f s", (step - Trigger) * 0.25);
-    if (valid) {
-        snprintf(values[1], 20, "%u %%", (unsigned)frame.level);
-        snprintf(values[2], 20, "%u %%", (unsigned)frame.light);
-    }
-    for (int i = 0; i < 3; ++i) {
-        int y = (port ? 730 : 199) + (i + 1) * (port ? 76 : 65);
-        UiRect value = box(g_fb_w - footer().x - 148, y - 20, 148, 40);
-        fill(value, g_pal.bg_ink);
-        label(value.x + value.w - 2, y, i && !valid ? "-" : values[i], g_pal.text_primary,
-              BM_FONT_24, BM_ALIGN_MID_RIGHT);
-        ui_mark_rect_dirty(value);
-    }
-}
-
-void timelineTap(UiRect track, int x) {
-    int nearest = -1;
-    int distance = 24;
-    for (int i = 0; i < count; ++i) {
-        int dx = pinX(track, i) - x;
-        if (dx < 0) dx = -dx;
-        if (dx < distance) {
-            nearest = i;
-            distance = dx;
+    if (view == View::Motion) {
+        char text[20];
+        snprintf(text, sizeof(text), "%+.2f s", double(step - replay.trigger) / replay.fps);
+        drawMotionValue(0, text);
+        if (reset || (valid && frame.level != previous.level)) {
+            if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.level);
+            drawMotionValue(1, valid ? text : "-");
+        }
+        if (reset || (valid && frame.light != previous.light)) {
+            if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.light);
+            drawMotionValue(2, valid ? text : "-");
         }
     }
-    if (nearest >= 0) {
+    if (valid) previous = frame;
+    hadFrame = valid;
+}
+
+void timelineTap(UiRect area, int x) {
+    // Several findings can share one pixel. Use the time to choose the nearest finding.
+    const UiRect track = timelinePlot(area);
+    const int pixel = ui_clampi(x - track.x, 0, track.w);
+    const int at = (pixel * run.elapsed + track.w / 2) / track.w;
+    int nearest = -1;
+    int distance = run.elapsed + 1;
+    for (int i = 0; i < count; ++i) {
+        const int delta = abs(matches[i].at - at);
+        if (delta < distance) {
+            nearest = i;
+            distance = delta;
+        }
+    }
+    if (nearest >= 0 && abs(pinX(track, nearest) - x) < 24) {
         selectFinding(nearest);
     } else if (run.elapsed) {
-        second = (x - track.x) * run.elapsed / track.w;
+        second = ui_clampi(at, 0, run.elapsed - 1);
         view = View::Readings;
     }
 }
@@ -692,10 +733,19 @@ bool activate(const Target& item, int x) {
             step = 0;
             break;
         case Action::Position:
-            step = value;
-            playing = false;
+        case Action::Pause:
+            if (item.action == Action::Position) {
+                step = value;
+                playing = false;
+                drawFrame(false);
+            } else {
+                playing = !playing;
+            }
+            drawMotionControls(false);
+            lastFrame = tab5_hal_millis();
+            frameRemainder = 0;
+            redraw = false;
             break;
-        case Action::Pause: playing = !playing; break;
     }
     return false;
 }
@@ -727,7 +777,15 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         }
     }
 
-    if (redraw || full) {
+    bool previewChanged = false;
+    if (view == View::Findings && replayState == ReplayState::Loading) {
+        replayState = capture::replay(matches[cursor].index, replay);
+        if (replayState == ReplayState::Ready) step = replay.trigger;
+        previewChanged = replayState != ReplayState::Loading;
+    }
+
+    const bool bodyChanged = redraw || full;
+    if (bodyChanged) {
         redraw = false;
         targetCount = 0;
         grid = {};
@@ -741,17 +799,23 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             case View::Readings: drawReadings(); break;
             case View::Motion: drawMotion(); break;
         }
-        if (grid.w) {
-            drawFrame(true);
-            lastFrame = tab5_hal_millis();
-        }
-        ui_mark_rect_dirty(body);
-    } else if (grid.w && (view == View::Findings || playing)) {
+        tab5_fb_mark_all_dirty();
+    } else if (previewChanged) {
+        drawPreview();
+    }
+    if (!grid.w) return false;
+    if (bodyChanged || previewChanged) {
+        drawFrame(true);
+        lastFrame = tab5_hal_millis();
+        frameRemainder = 0;
+    } else if (view == View::Findings || playing) {
+        // Keep the fraction of a frame. At 15 fps, a frame lasts 66 2/3 ms.
         const uint32_t now = tab5_hal_millis();
-        const unsigned frames = (now - lastFrame) / StepMs;
-        if (frames) {
-            lastFrame += frames * StepMs;
-            step = (step + frames) % Steps;
+        frameRemainder += (now - lastFrame) * replay.fps;
+        lastFrame = now;
+        if (frameRemainder >= 1000) {
+            step = (step + frameRemainder / 1000) % replay.steps;
+            frameRemainder %= 1000;
             drawFrame(false);
         }
     }
@@ -798,8 +862,8 @@ const char* ui_review_help(int page) {
                    "Select Findings to return to the list.";
         case View::Motion:
             if (page) return nullptr;
-            return "Bright cells show changes in the camera image.\n"
-                   "Zero seconds marks the trigger.\n"
+            return "Zero seconds marks the trigger.\n"
+                   "No reading means the step has no grid.\n"
                    "Select Before, At trigger, or After to stop.\n"
                    "Select Pause to keep the current grid.\n"
                    "Select Replay to continue.\n"

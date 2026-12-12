@@ -11,10 +11,15 @@ static bool dirty;
 static char timer[32] = "", screen[32] = "";
 static tab5_touch_state_t touch;
 static capture::Status state{};
+static capture::Thresholds savedLimits;
+static bool failSave, saveError, photos, clips;
+static int helpPage;
 int16_t g_fb_w = 1280, g_fb_h = 720;
 uint16_t tab5_display_width() { return g_fb_w; }
 uint16_t tab5_display_height() { return g_fb_h; }
-tab5_orientation_t tab5_display_get_orientation() { return TAB5_ORIENT_LANDSCAPE; }
+tab5_orientation_t tab5_display_get_orientation() {
+    return g_fb_h > g_fb_w ? TAB5_ORIENT_PORTRAIT : TAB5_ORIENT_LANDSCAPE;
+}
 bool tab5_display_is_orientation_locked() { return false; }
 void tab5_display_set_orientation_lock(bool) {}
 void tab5_display_set_brightness(uint8_t b) { brightness = b; }
@@ -67,9 +72,10 @@ int16_t bm_text_width(const char *, BmFontId) { return 0; }
 void bm_draw_string(int16_t, int16_t, const char *str, uint16_t, uint16_t, BmFontId font, BmTextAlign) {
     if (font == BM_FONT_40 && strchr(str, ':'))
         snprintf(timer, sizeof(timer), "%s", str);
+    if (strstr(str, "could not save the limits")) saveError = true;
 }
-void ui_help_open(Tab5ScreenId, bool, bool, int) {}
-bool ui_help_frame(const tab5_touch_state_t *, bool) { return false; }
+void ui_help_open(Tab5ScreenId, bool, bool, int page) { helpPage = page; }
+bool ui_help_frame(const tab5_touch_state_t *t, bool) { return t->primary_just_pressed; }
 bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
 void ui_review_open(bool) {}
 void ui_plots_frame(const UiRect &, bool, bool) {}
@@ -88,7 +94,17 @@ MOCK(grove)
 namespace capture {
 Status status() { return state; }
 bool active() { return state.phase == Phase::Running; }
-bool start(uint32_t, bool, bool) { return true; }
+bool start(uint32_t, bool savePhotos, bool saveClips) {
+    photos = savePhotos;
+    clips = saveClips;
+    return true;
+}
+Thresholds thresholds() { return savedLimits; }
+bool setThresholds(const Thresholds &limits) {
+    if (failSave) return false;
+    savedLimits = limits;
+    return true;
+}
 void stop() { ++stops; }
 int sessionCount() { return 0; }
 bool session(int, Session &) { return false; }
@@ -121,9 +137,80 @@ static void checkTimer(bool timed, bool night, uint32_t start) {
     tab5_ui_update();
 }
 
+static void tap(int x, int y, int holdMs = 0) {
+    touch.primary_x = x;
+    touch.primary_y = y;
+    touch.primary_down = touch.primary_just_pressed = true;
+    tab5_ui_update();
+    touch.primary_just_pressed = false;
+    for (int ms = 0; ms < holdMs; ms += 10) {
+        now += 10;
+        tab5_ui_update();
+    }
+    touch = {};
+    tab5_ui_update();
+}
+
+static void checkLimits(bool portrait) {
+    g_fb_w = portrait ? 720 : 1280;
+    g_fb_h = portrait ? 1280 : 720;
+    tab5_ui_update();
+    const int x = g_fb_w / 2, y = g_fb_h / 2;
+    const int optionsY = portrait ? 1012 : 467;
+    const int limitsX = portrait ? 522 : 1140;
+    tap(portrait ? 198 : 950, optionsY);
+    assert(ui_trace_panel() == TracePanel::Options);
+    tap(x, y - 50);
+    tap(x, y + 64);
+    tap(x + 156, y + 247);
+
+    tap(limitsX, optionsY);
+    assert(ui_trace_panel() == TracePanel::Limits);
+    const int plus = x + 272, minus = x + 12;
+    now = UINT32_MAX - 200;
+    tap(plus, y - 127, 550); // The hold adds two steps across the clock wrap.
+    tap(minus, y - 49);
+    tap(plus, y + 29);
+    tap(minus, y + 107);
+    tap(minus, y + 185); // The wait time starts at the minimum.
+    tap(plus, y + 185);
+    tap(portrait ? 403 : 866, 38);
+    assert(helpPage == 3);
+    tap(x, y);
+    failSave = true;
+    saveError = false;
+    tap(x + 216, y + 280);
+    assert(saveError && ui_trace_panel() == TracePanel::Limits && savedLimits.sound == 15);
+    failSave = false;
+    tap(x + 216, y + 280);
+    assert(ui_trace_panel() == TracePanel::Main);
+    assert(savedLimits.sound == 18 && savedLimits.vibration == 40 && savedLimits.motion == 11);
+    assert(savedLimits.radio == 5 && savedLimits.interval == 12);
+
+    tap(limitsX, optionsY);
+    tap(x, y + 280);
+    tap(x - 216, y + 280);
+    assert(savedLimits.sound == 18);
+    tap(limitsX, optionsY);
+    tap(x, y + 280);
+    tap(x + 216, y + 280);
+    assert(savedLimits.sound == 15 && savedLimits.vibration == 45 && savedLimits.motion == 10);
+    assert(savedLimits.radio == 6 && savedLimits.interval == 8);
+
+    // Changes to alert limits must preserve consent for exactly one capture.
+    const int armX = portrait ? 360 : 1045;
+    tap(armX, optionsY + 90);
+    assert(photos && clips);
+    tap(armX, optionsY + 90);
+    assert(!photos && !clips);
+}
+
 int main() {
     tab5_ui_init();
     checkTimer(true, false, 0);
     checkTimer(false, true, UINT32_MAX - 15000);
     puts("The timer stayed current while the screen was dim.");
+    checkLimits(false);
+    checkLimits(true);
+    puts("The alert limits and capture options worked in both screen orientations.");
 }

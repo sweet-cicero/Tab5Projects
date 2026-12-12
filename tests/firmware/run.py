@@ -15,13 +15,14 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
         raise RuntimeError("Check the card path before you run the test.")
     (build / "capture.cpp").write_text(source.replace('"/sdcard/GT"', '"GT"'))
     (build / "freertos").mkdir()
-    for name in ("Arduino", "SD_MMC", "esp_heap_caps", "esp_rom_crc", "esp_timer",
+    for name in ("Arduino", "Preferences", "SD_MMC", "esp_heap_caps", "esp_rom_crc", "esp_timer",
                  "freertos/FreeRTOS", "freertos/queue", "freertos/semphr", "freertos/task"):
         (build / (name + ".h")).touch()
     (build / "M5Unified.h").touch()
     (build / "M5GFX.h").write_text("class M5GFX; class M5Canvas;\n")
     ui = firmware / "src/ui"
-    for test in ("camera_test", "capture_test", "write_test", "timer_test"):
+    for test in ("serial_test", "camera_test", "camera_rate_test", "capture_test", "media_test",
+                 "write_test", "timer_test"):
         root = build / (test + "_card")
         root.mkdir()
         sources = [tests / (test + ".cpp")]

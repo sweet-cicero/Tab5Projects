@@ -249,6 +249,7 @@ static bool shell_touch(const tab5_touch_state_t* t) {
         ui_help_open(s_active_screen, panel == TracePanel::Review, armed,
                      panel == TracePanel::Timer     ? 1
                      : panel == TracePanel::Options ? 2
+                     : panel == TracePanel::Limits  ? 3
                                                     : 0);
         ui_request_full_redraw();
         return true;
@@ -309,6 +310,7 @@ static void header(bool full) {
             const char* title = s_active_screen != TAB5_SCREEN_TRACE ? short_names[s_active_screen + 1]
                                 : panel == TracePanel::Review        ? "REVIEW"
                                 : panel == TracePanel::Timer         ? "TIMER"
+                                : panel == TracePanel::Limits        ? "ALERT LIMITS"
                                                                      : "OPTIONS";
             bm_draw_string(165, 38, title, fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         }

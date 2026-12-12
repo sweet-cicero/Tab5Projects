@@ -1,6 +1,5 @@
 #include "capture.cpp"
 #include <filesystem>
-#include <vector>
 #include <fstream>
 using namespace capture;
 using namespace std::filesystem;
@@ -53,6 +52,20 @@ void waitWorker() {
            state.id, state.elapsed, state.saved, state.findings, sessionTotal, state.error);
     fflush(stdout);
 }
+void checkReplay() {
+    Replay clip{};
+    assert(replay(0, clip) == ReplayState::Ready);
+    assert(clip.steps == 60 && clip.fps == 15 && clip.trigger == 30);
+    Frame g;
+    assert(!frame(0, -1, g) && !frame(0, clip.steps, g));
+    assert(frame(0, clip.trigger, g) && g.level > 10);
+    assert(g.cells[0] > g.cells[24 * 14 - 1]);
+    assert(frame(0, 2, g) && g.level == 0);
+    assert(frame(0, 59, g) && g.level == 0);
+    // The camera can still adjust the exposure in the first replay step.
+    for (int step = 1; step < clip.steps; ++step)
+        assert(frame(0, step, g));
+}
 int main() {
     init();
     waitWorker();
@@ -63,9 +76,8 @@ int main() {
     assert(state.temporary && state.phase == Phase::Done && state.elapsed == 60);
     assert(state.saved == 0 && !exists("GT"));
     Finding test;
-    Frame motion;
     assert(finding(0, test) && test.trail && !test.photo && !test.audio);
-    assert(frame(0, 7, motion) && motion.level > 10);
+    checkReplay();
     SD_MMC.sd_mounted = true;
     refresh();
     waitWorker();
@@ -83,12 +95,7 @@ int main() {
     assert(finding(0, f));
     printf("First event %u: %u %u %d %d %d\n", f.at, f.available, f.sources, f.audio, f.photo, f.trail);
     assert(f.at == 4 && f.sources == 15 && f.audio && f.photo && f.trail);
-    Frame g;
-    assert(frame(0, 7, g));
-    assert(g.level > 10);
-    assert(g.cells[0] > g.cells[24 * 14 - 1]);
-    assert(frame(0, 13, g));
-    assert(frame(0, 2, g));
+    checkReplay();
     char path[48];
     mediaPath(1, 4, true, path);
     assert(file_size(path) > 44);

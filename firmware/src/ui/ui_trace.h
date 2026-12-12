@@ -2,7 +2,7 @@
 
 #include "ui_common.h"
 
-enum class TracePanel { Main, Timer, Options, Review };
+enum class TracePanel { Main, Timer, Options, Limits, Review };
 TracePanel ui_trace_panel();
 void ui_trace_home();
 void ui_trace_review(bool latest);

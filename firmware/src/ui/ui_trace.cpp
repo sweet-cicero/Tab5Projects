@@ -7,6 +7,8 @@ namespace {
 TracePanel panel;
 int minutes, draft;
 bool photos, clips, draftPhotos, draftClips;
+capture::Thresholds draftLimits;
+bool saveFailed;
 uint32_t lastDraw;
 
 UiRect rect(int x, int y, int w, int h) {
@@ -109,7 +111,108 @@ void settings(const tab5_touch_state_t* t, bool full) {
                 ui_mark_rect_dirty(r);
             }
         }
-        if (full) text(x + 24, y + 397, "The card always saves readings and motion grids.", g_pal.text_muted);
+        if (full) text(x + 24, y + 397, "These options apply to one capture.", g_pal.text_muted);
+    }
+}
+
+void alertLimits(const tab5_touch_state_t* t, bool full) {
+    using capture::Thresholds;
+    static constexpr struct {
+        TraceIcon icon;
+        const char *name, *hint, *unit;
+        int Thresholds::*field;
+        int step;
+    } rows[] = {
+        {TraceIcon::Mic, "Sound", "Above background noise", "dB", &Thresholds::sound, 1},
+        {TraceIcon::Pke, "Vibration", "Tablet movement", "mg", &Thresholds::vibration, 5},
+        {TraceIcon::Camera, "Motion", "Change in the picture", "%", &Thresholds::motion, 1},
+        {TraceIcon::Radio, "Radio", "Wi-Fi or Bluetooth change", "dB", &Thresholds::radio, 1},
+        {TraceIcon::Timer, "Wait time", "Between findings", "s", &Thresholds::interval, 4},
+    };
+    const int x = (g_fb_w - 680) / 2, y = (g_fb_h + UI_TOPBAR_H - 606) / 2;
+    const UiRect cancel = rect(x + 24, y + 506, 200, 76);
+    const UiRect defaults = rect(x + 240, y + 506, 200, 76);
+    const UiRect apply = rect(x + 456, y + 506, 200, 76);
+    const bool save = ui_rect_tapped(apply, t, 0);
+    if (ui_rect_tapped(cancel, t, 0) || (save && capture::setThresholds(draftLimits))) {
+        open_panel(TracePanel::Main);
+        return;
+    }
+    if (save) saveFailed = true;
+    const bool reset = ui_rect_tapped(defaults, t, 0);
+    if (reset) {
+        draftLimits = {};
+        saveFailed = false;
+    }
+    if (full) {
+        bm_fill_rect(x, y, 680, 606, g_pal.bg_panel);
+        bm_fill_rect(x, y, 680, 3, g_pal.primary);
+        text(x + 24, y + 37, "ALERT LIMITS", g_pal.text_primary, BM_FONT_24);
+        ui_draw_pill(cancel, "Cancel", g_pal.primary, false, BM_FONT_24);
+        ui_draw_pill(defaults, "Defaults", g_pal.primary, false, BM_FONT_24);
+        ui_draw_button(apply, "Apply", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+    }
+    if (full || save || reset) {
+        bm_fill_rect(x + 24, y + 57, 632, 36, g_pal.bg_panel);
+        text(x + 24, y + 75,
+             saveFailed ? "The tablet could not save the limits. Tap Apply to try again."
+                        : "For fewer alerts, tap +. Hold + or - to change a number faster.",
+             saveFailed ? g_pal.amber : g_pal.text_muted);
+        tab5_fb_mark_dirty(x + 24, y + 57, 632, 36);
+    }
+
+    // Repeat only on the button where the touch started.
+    static int held;
+    static uint32_t last, delay;
+    if (full || reset || save) held = 0;
+    const auto now = tab5_hal_millis();
+    auto pressed = [&](const UiRect& r, int key) {
+        if (ui_rect_tapped(r, t, 0)) {
+            held = key;
+            last = now;
+            delay = 450;
+            return true;
+        }
+        if (held != key) return false;
+        if (!ui_rect_held(r, t, nullptr, nullptr, 0)) held = 0;
+        if (!held || now - last < delay) return false;
+        last = now;
+        delay = 80;
+        return true;
+    };
+    int index = 0;
+    for (const auto& row : rows) {
+        const int top = y + 104 + 78 * index;
+        ++index;
+        const UiRect minus = rect(x + 308, top, 88, 66), plus = rect(x + 568, top, 88, 66);
+        int& value = draftLimits.*row.field;
+        const int low = capture::MinThresholds.*row.field, high = capture::MaxThresholds.*row.field;
+        const int old = value;
+        if (pressed(minus, -index)) value = ui_clampi(value - row.step, low, high);
+        if (pressed(plus, index)) value = ui_clampi(value + row.step, low, high);
+        if (full) {
+            bm_hline(x + 24, top - 6, 632, g_pal.line);
+            ui_trace_icon(row.icon, x + 38, top + 33, g_pal.primary, g_pal.bg_panel);
+            text(x + 64, top + 19, row.name, g_pal.text_primary, BM_FONT_24);
+            text(x + 64, top + 47, row.hint, g_pal.text_muted);
+        }
+        if (!full && !reset && value == old) continue;
+        auto stepButton = [](const UiRect& r, const char* label, bool enabled) {
+            if (enabled)
+                ui_draw_pill(r, label, g_pal.primary, false, BM_FONT_40);
+            else
+                ui_draw_button(r, label, g_pal.bg_inset, g_pal.text_muted, false, BM_FONT_40);
+        };
+        stepButton(minus, "-", value > low);
+        stepButton(plus, "+", value < high);
+        char digits[12];
+        snprintf(digits, sizeof digits, "%d", value);
+        const int width = bm_text_width(digits, BM_FONT_40);
+        const int left = x + 482 - (width + 8 + bm_text_width(row.unit, BM_FONT_18)) / 2;
+        bm_fill_rect(x + 408, top, 148, 66, g_pal.bg_inset);
+        text(left, top + 33, digits, g_pal.primary, BM_FONT_40);
+        text(left + width + 8, top + 41, row.unit, g_pal.text_primary);
+        tab5_fb_mark_dirty(minus.x, top, plus.x + plus.w - minus.x, minus.h);
     }
 }
 
@@ -154,7 +257,8 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     const int x = r.x + 22, y = r.y, w = r.w - 44, mid = x + w / 2;
     const UiRect indefinite = rect(x, y + 188, w / 2 - 6, 62);
     const UiRect timer = rect(mid + 6, y + 188, w / 2 - 6, 62);
-    const UiRect options = rect(x, y + 265, w, 60);
+    const UiRect options = rect(x, y + 265, w / 2 - 6, 62);
+    const UiRect limits = rect(mid + 6, y + 265, w / 2 - 6, 62);
     const UiRect arm = rect(x, y + 345, w, 82);
     const UiRect latest = rect(x, y + 444, w, 76);
     auto state = capture::status();
@@ -173,6 +277,12 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             draftPhotos = photos;
             draftClips = clips;
             open_panel(TracePanel::Options);
+            return;
+        }
+        if (ui_rect_tapped(limits, t, 0)) {
+            draftLimits = capture::thresholds();
+            saveFailed = false;
+            open_panel(TracePanel::Limits);
             return;
         }
         if (ui_rect_tapped(latest, t, 0)) {
@@ -278,7 +388,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             snprintf(buf, sizeof buf, "%u s", unsigned(state.saved));
             text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
-        if (state.mediaFull) text(x, y + 317, "Media limit. Readings continue.", g_pal.amber);
+        if (state.mediaFull) text(x, y + 317, "Low space. Saving readings only.", g_pal.amber);
         const bool saving = phase == capture::Phase::Stopping;
         const char* action = state.temporary ? "END TEST" : saving ? "SAVING" : "STOP AND SAVE";
         ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, false, BM_FONT_24);
@@ -303,21 +413,21 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
                  : "Check card",
          card ? g_pal.secondary : g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     if (minutes)
-        duration(mid, y + 123, minutes * 60, false);
+        duration(mid, y + 100, minutes * 60, false);
     else {
         for (int i = 0; i < 360; i += 2) {
             int dx = 36 * bm_cos_q14(i) / 16384, dy = 16 * bm_sin_q14(i * 2) / 16384;
-            bm_fill_circle(mid - 77 + dx, y + 122 + dy, 2, accent);
+            bm_fill_circle(mid - 77 + dx, y + 99 + dy, 2, accent);
         }
-        text(mid - 22, y + 123, "No timer", accent, BM_FONT_24);
+        text(mid - 22, y + 100, "No timer", accent, BM_FONT_24);
     }
+    const char* mode = photos ? (clips ? "Photos and sound clips on" : "Photos on")
+                              : clips ? "Sound clips on" : "No photos or sound clips";
+    text(mid, y + 153, mode, photos || clips ? g_pal.amber : g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
     button(indefinite, "Until I stop", !minutes, TraceIcon::Next);
     button(timer, "Set timer", minutes, TraceIcon::Timer);
-    bm_draw_rect(x, options.y, w, options.h, g_pal.line);
-    ui_trace_icon(TraceIcon::Grid, x + 26, options.y + 30, accent, bg);
-    text(x + 50, options.y + 30, "Options", fg);
-    const char* mode = photos ? (clips ? "Photos + sound" : "Photos") : clips ? "Sound clips" : "Readings only";
-    text(x + w - 20, options.y + 30, mode, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    button(options, "Options", photos || clips, TraceIcon::Grid);
+    button(limits, "Alert limits", false, TraceIcon::Pke);
     ui_draw_button(arm, loading ? "READING CARD" : "ARM ALL SENSORS", loading ? g_pal.text_muted : accent,
                    g_pal.text_dark, false, BM_FONT_24);
     bm_fill_circle(mid - 140, arm.y + 41, 9, g_pal.text_dark);
@@ -370,6 +480,9 @@ void ui_trace_frame(const tab5_touch_state_t* touch, bool full) {
     case TracePanel::Timer:
     case TracePanel::Options:
         settings(touch, full);
+        break;
+    case TracePanel::Limits:
+        alertLimits(touch, full);
         break;
     case TracePanel::Review:
         if (ui_review_frame(touch, full)) ui_trace_home();

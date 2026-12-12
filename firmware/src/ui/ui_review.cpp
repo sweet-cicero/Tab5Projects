@@ -15,9 +15,10 @@ enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
     Readings, Findings, Shift, Motion, Position, Pause
 };
-enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, FilterCount };
+enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
+constexpr uint16_t PortMask = capture::Thermal | capture::Ncir | capture::Distance;
 constexpr uint16_t SoundColor = BM_RGB565(0x61, 0xea, 0xc1);
 constexpr uint16_t VibrationColor = BM_RGB565(0xf9, 0xc1, 0x5f);
 constexpr uint16_t MotionColor = BM_RGB565(0x72, 0xbe, 0xff);
@@ -57,6 +58,7 @@ static Finding selected;
 static time_t start;
 static View view;
 static Filter filter;
+static bool hasPortFindings;
 static int firstSession, sessionIndex, sessions;
 static uint32_t second;
 static bool latest, redraw, playing;
@@ -150,7 +152,7 @@ bool starred(int index) {
 }
 
 int sourceCount(uint16_t sources) {
-    int n = 0;
+    int n = __builtin_popcount(sources & PortMask);
     for (const auto& ch : channels) if (sources & ch.mask) ++n;
     return n;
 }
@@ -162,6 +164,7 @@ bool accepts(int index, uint16_t sources) {
         case Vibration: return sources & capture::Vibration;
         case Motion: return sources & capture::Motion;
         case Radio: return sources & RadioMask;
+        case PortA: return sources & PortMask;
         case Linked: return sourceCount(sources) >= 2;
         case Starred: return starred(index);
         default: return false;
@@ -178,10 +181,13 @@ void selectFinding(int position) {
 void applyFilter(Filter choice, int position = 0) {
     filter = choice;
     count = 0;
+    hasPortFindings = false;
     const int total = capture::findingCount();
     for (int i = 0; i < total && i < capture::MaxFindings; ++i) {
         Finding f;
-        if (capture::finding(i, f) && accepts(i, f.sources)) {
+        if (!capture::finding(i, f)) continue;
+        if (f.sources & PortMask) hasPortFindings = true;
+        if (accepts(i, f.sources)) {
             matches[count++] = {(uint16_t)i, (uint16_t)f.at};
         }
     }
@@ -337,6 +343,22 @@ void drawTimeline(UiRect area) {
     if (count || run.elapsed) target(area, Action::Timeline);
 }
 
+void portReadings(char (&out)[96], const Finding& f, uint16_t mask) {
+    const uint16_t sensors = f.available & mask;
+    out[0] = 0;
+    if (sensors & capture::Thermal) {
+        snprintf(out, sizeof(out), "U016 %.1f to %.1f C", f.coolC, f.warmC);
+    }
+    if (sensors & capture::Ncir) {
+        size_t n = strlen(out);
+        snprintf(out + n, sizeof(out) - n, "%sU028 %.1f C", n ? "    " : "", f.spotC);
+    }
+    if (sensors & capture::Distance) {
+        size_t n = strlen(out);
+        snprintf(out + n, sizeof(out) - n, "%sToF %.0f mm", n ? "    " : "", f.distanceMm);
+    }
+}
+
 void drawList(UiRect r) {
     const bool port = ui_is_portrait();
     int first = cursor / 5 * 5;
@@ -367,16 +389,28 @@ void drawList(UiRect r) {
             if (names[0]) strcat(names, " + ");
             strcat(names, ch.name);
         }
+        char sensors[96];
+        portReadings(sensors, f, f.sources);
+        const int offset = port ? 210 : 158;
+        const int width = row.w - offset - 42;
+        if ((f.sources & PortMask) && (!sensors[0] || bm_text_width(sensors, BM_FONT_18) > width)) {
+            snprintf(sensors, sizeof(sensors), "%s%s%s",
+                     f.sources & capture::Thermal ? "U016  " : "",
+                     f.sources & capture::Ncir ? "U028  " : "",
+                     f.sources & capture::Distance ? "ToF" : "");
+        }
+        if (!names[0] && sensors[0]) icon = TraceIcon::Port;
         if (starred(matches[i].index)) {
             bm_draw_string(row.x + 25, y + 4, "*", g_pal.amber, bg, BM_FONT_40, BM_ALIGN_MID_CENTER);
         } else {
             ui_trace_icon(icon, row.x + 25, y, tint, bg);
         }
-        const int offset = port ? 210 : 158;
-        if (bm_text_width(names, font) > row.w - offset - 42) {
+        if (bm_text_width(names, font) > width) {
             snprintf(names, sizeof(names), "%d sensors", sourceCount(f.sources));
         }
-        bm_draw_string(row.x + offset, y, names, g_pal.text_muted, bg, font, BM_ALIGN_MID_LEFT);
+        const int shift = names[0] && sensors[0] ? 13 : 0;
+        bm_draw_string(row.x + offset, y - shift, names, g_pal.text_muted, bg, font, BM_ALIGN_MID_LEFT);
+        bm_draw_string(row.x + offset, y + shift, sensors, g_pal.primary, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         ui_trace_icon(TraceIcon::Next, row.x + row.w - 20, y, g_pal.primary, bg);
         bm_hline(row.x, row.y + row.h - 1, row.w, g_pal.line);
         target(row, Action::Select, i);
@@ -451,12 +485,19 @@ void drawEvent(UiRect r) {
     bool port = ui_is_portrait();
     int h = port ? 72 : 55;
     bool saved = starred(matches[cursor].index);
+    char sensors[96];
+    portReadings(sensors, selected, selected.sources);
+    int titleY = r.y + h / 2;
+    if (sensors[0]) {
+        titleY -= 13;
+        label(r.x, titleY + 28, sensors, g_pal.text_primary);
+    }
     char buf[64];
     stamp(buf, selected.at, true);
-    label(r.x, r.y + h / 2, buf, g_pal.primary, BM_FONT_24);
+    label(r.x, titleY, buf, g_pal.primary, BM_FONT_24);
     int n = sourceCount(selected.sources);
     snprintf(buf, sizeof(buf), "%d of %d   /   %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
-    label(r.x + r.w - 139, r.y + h / 2, buf, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    label(r.x + r.w - 139, titleY, buf, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     button(box(r.x + r.w - 120, r.y, 120, h), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
 
     const int y = r.y + h + 12;
@@ -481,11 +522,12 @@ void drawFindings() {
     const int total = capture::findingCount();
     char all[32];
     snprintf(all, sizeof(all), "All   %d", total);
-    const char* labels[] = {all, "Sound", "Vibration", "Motion", "Radio", "2+ sensors", "Starred"};
-    for (int i = 0; i < FilterCount; ++i) {
-        UiRect r = !port ? column(box(33, 92, 1214, 54), i, FilterCount, 10) :
+    const char* labels[] = {all, "Sound", "Vibration", "Motion", "Radio", "2+ sensors", "Starred", "Port A"};
+    const int buttons = hasPortFindings ? FilterCount : FilterCount - 1;
+    for (int i = 0; i < buttons; ++i) {
+        UiRect r = !port ? column(box(33, 92, 1214, 54), i, buttons, 10) :
                     i < 4 ? column(box(24, 96, 672, 68), i, 4, 10) :
-                            column(box(24, 174, 672, 68), i - 4, 3, 10);
+                            column(box(24, 174, 672, 68), i - 4, buttons - 4, 10);
         button(r, labels[i], Action::Filter, i, i == filter ? Active : Plain);
     }
     drawTimeline(port ? box(24, 288, 672, 72) : box(33, 193, 1214, 61));
@@ -535,6 +577,11 @@ void drawReadings() {
     char values[10][24] = {};
     for (auto& value : values) strcpy(value, "-");
     if (valid && f.available) {
+        if (f.available & PortMask) {
+            char sensors[96];
+            portReadings(sensors, f, PortMask);
+            center(port ? 257 : 178, sensors, g_pal.primary, BM_FONT_18);
+        }
         snprintf(values[0], 24, "%u / 100", (unsigned)f.peak);
         for (int i = 0; i < 5; ++i) {
             const int field[] = {1, 2, 3, 5, 7};
@@ -836,11 +883,11 @@ const char* ui_review_help(int page) {
                    "Select Refresh to read the card again.";
         case View::Findings:
             if (page == 0) return "Select a sensor to filter the findings.\n"
+                                  "Port A shows findings from attached sensors.\n"
                                   "Select 2+ sensors for simultaneous changes.\n"
                                   "Select All to clear the filter.\n"
                                   "Select a row or a diamond to see a finding.\n"
-                                  "Use Previous and Next to see more findings.\n"
-                                  "Select Sessions to return to the list.";
+                                  "Use Previous and Next to see more findings.";
             if (page == 1) return "The timeline shows the peak score.\n"
                                   "Orange bars show gaps in the log.\n"
                                   "Select an area between diamonds to see readings.\n"
@@ -851,8 +898,15 @@ const char* ui_review_help(int page) {
                    "Select Starred to show the marked findings.\n"
                    "Opening a different session clears the stars.\n"
                    "Select Motion replay to inspect the change grid.\n"
-                   "Select All readings to check each second.";
+                   "Select All readings to check each second.\n"
+                   "Select Sessions to return to the list.";
         case View::Readings:
+            if (page == 1) return "Port A readings appear above the other readings.\n"
+                                  "The U016 shows the lowest and highest temperatures.\n"
+                                  "The U028 NCIR shows the temperature at one spot.\n"
+                                  "C means degrees Celsius.\n"
+                                  "ToF shows the distance in millimeters.\n"
+                                  "The U172 is a ToF sensor.";
             if (page) return nullptr;
             return "Use the time buttons to move one second or minute.\n"
                    "A dash means no reading.\n"

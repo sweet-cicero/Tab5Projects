@@ -84,7 +84,9 @@ int main() {
         return tof.distance();
     };
     assert(measure(4000, 0xe9) == 4000);
+    assert(tof.measured(now));
     assert(tof.poll(now + 40) && tof.distance() == 4000);
+    assert(!tof.measured(now + 40));
     assert(tof.probe(true) == Tof::VL53L1X && tof.distance() == 4000);
     assert(!measure(700, 4));
     assert(!measure(39, 9) && measure(40, 9) == 40 && !measure(4001, 9));

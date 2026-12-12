@@ -100,7 +100,9 @@ bool thermal_probe() {
     return true;
 }
 
-bool thermal_read_grid(tab5_grove_ghost_state_t& state, uint32_t now) {
+bool thermal_read_grid(tab5_grove_ghost_state_t& state, uint32_t now, float* warm) {
+    // A previous frame can stay on screen. Only a new full frame supplies a log entry.
+    if (warm) *warm = NAN;
     if (!camera || !camera->ready) return false;
     auto& sensor = *camera;
     uint16_t status;
@@ -136,14 +138,16 @@ bool thermal_read_grid(tab5_grove_ghost_state_t& state, uint32_t now) {
     MLX90640_BadPixelsCorrection(calibration.outlierPixels, sensor.grid, chess, &calibration);
     sensor.last_frame = 0;
     if (!isfinite(ambient)) return false;
-    float minimum = sensor.grid[0];
+    float minimum = sensor.grid[0], maximum = minimum;
     for (float pixel : sensor.grid) {
         if (!isfinite(pixel) || pixel < -40 || pixel > 300) return false;
         if (pixel < minimum) minimum = pixel;
+        if (pixel > maximum) maximum = pixel;
     }
     memcpy(state.thermal_grid_c, sensor.grid, sizeof(sensor.grid));
     state.ambient_temp_c = ambient;
     state.spot_temp_c = minimum;
+    if (warm) *warm = maximum;
     sensor.last_frame = now;
     return true;
 }

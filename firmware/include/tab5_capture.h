@@ -19,7 +19,8 @@ bool setThresholds(const Thresholds &limits);
 
 enum class Phase : uint8_t { Idle, Starting, Running, Stopping, Done, Error };
 enum Source : uint16_t {
-    Sound = 1, Vibration = 2, Motion = 4, Wifi = 8, Ble = 16
+    Sound = 1, Vibration = 2, Motion = 4, Wifi = 8, Ble = 16,
+    Thermal = 32, Ncir = 64, Distance = 128
 };
 
 struct Status {
@@ -44,6 +45,7 @@ struct Finding {
     uint16_t sources, available;
     // Relative sound level, vibration, percent of changed cells, and absolute radio changes in dB.
     float db, mg, motion, wifiDelta, bleDelta;
+    float coolC, warmC, spotC, distanceMm;
     uint8_t peak, light, wifiCount, bleCount;
     bool trail, photo, audio;
 };
@@ -90,5 +92,7 @@ void acceleration(float x, float y, float z);
 bool needsPhoto();
 void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0);
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
+// For Thermal, supply the lowest and highest temperatures in the same grid.
+void port(Source source, float value, float high = 0);
 
 } // namespace capture

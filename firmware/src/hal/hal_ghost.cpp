@@ -11,12 +11,12 @@
  *       - EMF Milligauss Magnetometers: BMM150 (0x13) & MMC5603NJ (0x30) + Earth-field Tare
  *       - Cold-Spot Thermal & ENV-IV:   MLX90640 32x24 IR (0x33), MLX90614 NCIR (0x5A), SHT40 (0x44)
  *       - 4m Hallway Laser Tripwire:    VL53L0X / VL53L1X ToF (0x29) + Auto-Alarm & Trap-Cam Auto-Snap!
- *  3. Automatic Bench-Sim mode (`sim_enabled = true` when Port A is empty; auto-switches to live hardware
- *     when a verified Grove unit responds on GPIO 53/54) + One-Tap Paranormal Test Spike.
+ *  3. Bench sim stays off by default. Only live Port A readings go to Capture.
  */
 
 #include "hal_internal.h"
 #include "grove_thermal.h"
+#include "tab5_capture.h"
 #include "grove_tof.h"
 #include <Arduino.h>
 #include <freertos/FreeRTOS.h>
@@ -229,10 +229,15 @@ static void read_live_grove_thermal(uint32_t now) {
     }
     s_grove.humidity_pct = humidity;
     s_grove.ncir_connected = s_has_mlx90614_0x5a;
-    s_grove.thermal_grid_valid = s_has_mlx90640_0x33 && thermal_read_grid(s_grove, now);
-    if (s_grove.thermal_grid_valid) return;
+    float warm = NAN;
+    s_grove.thermal_grid_valid = s_has_mlx90640_0x33 && thermal_read_grid(s_grove, now, &warm);
+    if (s_grove.thermal_grid_valid) {
+        if (isfinite(warm)) capture::port(capture::Thermal, s_grove.spot_temp_c, warm);
+        return;
+    }
     s_grove.ambient_temp_c = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_AMBIENT) : ambient;
     s_grove.spot_temp_c = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_OBJECT) : NAN;
+    if (isfinite(s_grove.spot_temp_c)) capture::port(capture::Ncir, s_grove.spot_temp_c);
 }
 
 static void read_live_grove_tof_0x29(uint32_t now) {
@@ -241,7 +246,10 @@ static void read_live_grove_tof_0x29(uint32_t now) {
         s_grove.live_hw_connected = s_grove.detected_i2c_mask != 0;
         if (!s_grove.sim_enabled) tab5_grove_ghost_arm_tripwire(false);
     }
-    if (!s_grove.sim_enabled) s_grove.tof_distance_mm = s_tof.distance();
+    if (!s_grove.sim_enabled) {
+        s_grove.tof_distance_mm = s_tof.distance();
+        if (s_tof.measured(now)) capture::port(capture::Distance, s_tof.distance());
+    }
 }
 
 /* Update realistic Bench-Sim waveforms with exact SO(3) constant-magnitude Earth field (zero tilt error!) */
@@ -512,7 +520,7 @@ static void ghost_worker_task(void* arg) {
             s_grove.cold_spot_alert = (drop_c >= 2.2f);
 
             // A continuous obstruction counts once. A clear reading permits the next crossing.
-            if (s_grove.tripwire_armed && s_grove.tof_distance_mm) {
+            if (!capture::active() && s_grove.tripwire_armed && s_grove.tof_distance_mm) {
                 if (!tripwireCrossed(s_grove.tof_baseline_mm, s_grove.tof_distance_mm)) {
                     s_grove.tripwire_breached = false;
                 } else if (!s_grove.tripwire_breached &&

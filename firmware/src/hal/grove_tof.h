@@ -37,6 +37,7 @@ public:
 
     Model model() const { return model_; }
     uint16_t distance() const { return mm_; }
+    bool measured(uint32_t now) const { return mm_ && now == last_ms_; }
 
     Model probe(bool ack) {
         Model found = None;

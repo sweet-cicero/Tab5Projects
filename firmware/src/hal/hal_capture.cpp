@@ -1,4 +1,5 @@
 #include "tab5_capture.h"
+#include "grove_tof.h"
 #include "hal_internal.h"
 
 #include <Arduino.h>
@@ -38,7 +39,8 @@ constexpr uint32_t AudioSlot = Rate + 1024, ClipSamples = 5 * Rate;
 constexpr int Width = TAB5_CAM_PREVIEW_W, Height = TAB5_CAM_PREVIEW_H;
 constexpr char Root[] = "/sdcard/GT";
 constexpr char Columns[] = "elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,"
-    "light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,crc32\n";
+    "light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,";
+constexpr char PortColumns[] = "cool_C10,warm_C10,spot_C10,distance_mm,crc32\n";
 
 struct Trail {
     Frame steps[CurrentReplay.steps];
@@ -56,6 +58,7 @@ struct Review {
 struct Interval {
     Finding row;
     uint32_t samples;
+    float spotHighC;
 };
 struct Photo {
     uint32_t at;
@@ -105,10 +108,51 @@ uint32_t firstPending, stopAt, generation;
 int64_t startUs;
 bool wantPhotos, wantAudio, overflow;
 Finding latest;
-uint32_t received[5];
+uint32_t received[8];
 float gravity[3], ambient;
 bool imuReady;
 int8_t baseline[2];
+
+// Use three consecutive seconds to set a baseline. A gap can indicate a different sensor.
+struct PortLevel {
+    float base;
+    int seconds;
+    bool triggered;
+
+    bool check(float value, bool available, bool distance = false) {
+        if (!available || (distance && seconds < 3 && value < 400)) {
+            *this = {};
+            return false;
+        }
+        const float change = fabsf(value - base);
+        if (seconds < 3) {
+            if (change > (distance ? base * .1f : 1.f)) seconds = 0;
+            base += (value - base) / ++seconds;
+            return false;
+        }
+        if (triggered) {
+            if (distance ? value >= base * .9f : change <= 1.5f) triggered = false;
+            return false;
+        }
+        triggered = distance ? tripwireCrossed(lroundf(base), value) : change >= 3.f;
+        return triggered;
+    }
+};
+
+struct PortLevels {
+    PortLevel cool, warm, spot, range;
+
+    void check(Finding &row, float spotHighC) {
+        const bool lowChanged = cool.check(row.coolC, row.available & Thermal);
+        const bool highChanged = warm.check(row.warmC, row.available & Thermal);
+        if (lowChanged || highChanged) row.sources |= Thermal;
+        // Keep the largest departure from the spot temperature baseline.
+        if (spot.seconds && fabsf(spotHighC - spot.base) > fabsf(row.spotC - spot.base))
+            row.spotC = spotHighC;
+        if (spot.check(row.spotC, row.available & Ncir)) row.sources |= Ncir;
+        if (range.check(row.distanceMm, row.available & Distance, true)) row.sources |= Distance;
+    }
+};
 
 template<class T> bool reserve(T *&memory, size_t count = 1) {
     if (!memory) memory = static_cast<T *>(heap_caps_malloc(
@@ -183,14 +227,17 @@ Finding live() {
     Guard lock;
     Finding r = latest;
     const uint32_t now = millis();
-    for (int i = 0; i < 5; ++i) {
-        if (now - received[i] > (i < 3 ? 1000u : 40000u)) r.available &= ~(1u << i);
+    for (int i = 0; i < 8; ++i) {
+        if (now - received[i] > (i == 3 || i == 4 ? 40000u : 1000u)) r.available &= ~(1u << i);
     }
     if (!(r.available & Sound)) r.db = 0;
     if (!(r.available & Vibration)) r.mg = 0;
     if (!(r.available & Motion)) r.motion = r.light = 0;
     if (!(r.available & Wifi)) r.wifiDelta = r.wifiCount = 0;
     if (!(r.available & Ble)) r.bleDelta = r.bleCount = 0;
+    if (!(r.available & Thermal)) r.coolC = r.warmC = 0;
+    if (!(r.available & Ncir)) r.spotC = 0;
+    if (!(r.available & Distance)) r.distanceMm = 0;
     r.peak = score(r);
     return r;
 }
@@ -285,6 +332,38 @@ void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
         (ble ? r.bleCount : r.wifiCount) = count;
         if (delta >= limits.radio) r.sources |= mask;
     }
+}
+
+void port(Source source, float value, float high) {
+    if (!std::isfinite(value)) return;
+    Guard lock;
+    if (source == Thermal) {
+        if (!std::isfinite(high) || value < -40 || value > high || high > 300) return;
+        latest.coolC = value;
+        latest.warmC = high;
+        publish(source, 5);
+    } else if (source == Ncir) {
+        if (value < -70 || value > 380) return;
+        latest.spotC = value;
+        publish(source, 6);
+    } else if (source == Distance) {
+        if (value < 30 || value > 4000) return;
+        latest.distanceMm = value;
+        publish(source, 7);
+    } else return;
+
+    Interval *slot = interval(elapsedMs() / 1000);
+    if (!slot) return;
+    Finding &row = slot->row;
+    const bool fresh = !(row.available & source);
+    row.available |= source;
+    if (source == Thermal) {
+        if (fresh || value < row.coolC) row.coolC = value;
+        if (fresh || high > row.warmC) row.warmC = high;
+    } else if (source == Ncir) {
+        if (fresh || value < row.spotC) row.spotC = value;
+        if (fresh || value > slot->spotHighC) slot->spotHighC = value;
+    } else if (fresh || value < row.distanceMm) row.distanceMm = value;
 }
 
 // Compare small areas of fresh, unfiltered frames. Keep only change levels in the replay.
@@ -445,29 +524,39 @@ bool verified(char *line) {
 bool writeRow(FILE *file, const Finding &row, uint32_t count) {
     char line[160];
     int n = snprintf(line, sizeof(line),
-        "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
+        "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%ld,%ld,%ld,%ld",
         unsigned(row.at), row.available, row.sources, unsigned(row.db * 10 + .5f),
         unsigned(row.mg + .5f), unsigned(row.motion), row.light,
         unsigned(row.wifiDelta), unsigned(row.bleDelta), row.wifiCount, row.bleCount,
-        row.peak, row.trail, row.photo, row.audio, unsigned(count));
+        row.peak, row.trail, row.photo, row.audio, unsigned(count),
+        lroundf(row.coolC * 10), lroundf(row.warmC * 10), lroundf(row.spotC * 10),
+        lroundf(row.distanceMm));
     return appendChecksum(line, sizeof(line), n) && writeBytes(file, line, n + 10);
 }
 
-bool decode(char *line, Finding &r, uint32_t &count) {
+bool decode(char *line, Finding &r, uint32_t &count, bool hasPort) {
     if (!verified(line)) return false;
-    uint32_t fields[16]{};
-    for (int i = 0; i < 16; ++i) {
+    int fields[20]{};
+    const int size = hasPort ? 20 : 16;
+    for (int i = 0; i < size; ++i) {
+        const bool negative = i >= 16 && i <= 18 && *line == '-';
+        if (negative) ++line;
         if (*line < '0' || *line > '9') return false;
         do {
             fields[i] = fields[i] * 10 + *line++ - '0';
             if (fields[i] > 99999) return false;
         } while (*line >= '0' && *line <= '9');
-        if (*line++ != (i == 15 ? 0 : ',')) return false;
+        if (negative) fields[i] = -fields[i];
+        if (*line++ != (i == size - 1 ? 0 : ',')) return false;
     }
     const auto &v = fields;
-    if (v[0] >= Part || v[1] > 31 || (v[2] & ~v[1]) || v[3] > 1000 || v[4] > 10000 ||
+    if (uint32_t(v[0]) >= Part || v[1] > (hasPort ? 255 : 31) || (v[2] & ~v[1]) ||
+        v[3] > 1000 || v[4] > 10000 ||
         v[5] > 100 || v[6] > 100 || v[7] > 128 || v[8] > 128 || v[9] > 16 || v[10] > 16 ||
         v[11] > 100 || v[12] > 1 || v[13] > 1 || v[14] > 1 || v[15] > MaxFindings) return false;
+    if (v[16] < -400 || v[16] > v[17] || v[17] > 3000 || v[18] < -700 || v[18] > 3800 ||
+        (!(v[1] & Thermal) && (v[16] || v[17])) || (!(v[1] & Ncir) && v[18]) ||
+        ((v[1] & Distance) ? (v[19] < 30 || v[19] > 4000) : v[19] != 0)) return false;
     r.at = v[0];
     r.available = v[1];
     r.sources = v[2];
@@ -484,6 +573,10 @@ bool decode(char *line, Finding &r, uint32_t &count) {
     r.photo = v[13];
     r.audio = v[14];
     count = v[15];
+    r.coolC = v[16] * .1f;
+    r.warmC = v[17] * .1f;
+    r.spotC = v[18] * .1f;
+    r.distanceMm = v[19];
     return true;
 }
 
@@ -524,19 +617,22 @@ bool mediaPresent(uint32_t id, uint32_t at, bool audio) {
                    info.st_size == 54 + Width * Height * 3;
 }
 
-bool readHeader(FILE *file, Session &s, bool full) {
-    char line[192];
+bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
+    char line[256];
     unsigned id, duration;
     char stamp[20]{};
     unsigned version;
     if (!fgets(line, sizeof(line), file) || !verified(line) ||
         sscanf(line, "GT%1u,%8u,%5u,%19[0-9: -]", &version, &id, &duration, stamp) != 4 ||
-        (version != 1 && version != 2) ||
+        (version < 1 || version > 3) ||
         id != s.id || duration > Part) return false;
     if (full) legacyId.store(version == 1 ? s.id : 0);
     if (strlen(stamp) == 19) memcpy(s.start, stamp, sizeof(stamp));
     s.duration = duration;
-    return fgets(line, sizeof(line), file) && !strcmp(line, Columns);
+    hasPort = version == 3;
+    constexpr size_t prefix = sizeof(Columns) - 1;
+    return fgets(line, sizeof(line), file) && !strncmp(line, Columns, prefix) &&
+           !strcmp(line + prefix, hasPort ? PortColumns : "crc32\n");
 }
 
 void buildTimeline(uint32_t elapsed) {
@@ -558,7 +654,8 @@ bool readLog(Session &s, bool full) {
     logPath(s.id, path);
     FILE *file = fopen(path, "rb");
     if (!file) return false;
-    if (!readHeader(file, s, full)) {
+    bool hasPort;
+    if (!readHeader(file, s, full, hasPort)) {
         fclose(file);
         return false;
     }
@@ -586,7 +683,7 @@ bool readLog(Session &s, bool full) {
         }
         Finding row{};
         uint32_t count;
-        if (!decode(line, row, count)) break;
+        if (!decode(line, row, count, hasPort)) break;
         if (full) {
             if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
             if (row.sources) {
@@ -663,19 +760,22 @@ void setStart(Session &s) {
 }
 
 FILE *newFile(Session &s) {
-    char path[48], header[256], check[256];
+    char path[48], header[320], check[320];
     // Claim a new directory before opening any file. Never reuse a directory.
     if (!s.id || s.id > 99999999) return nullptr;
     snprintf(path, sizeof(path), "%s/%08u", Root, unsigned(s.id));
     if (mkdir(path, 0775) != 0) return nullptr;
 
     setStart(s);
-    int n = snprintf(header, sizeof(header), "GT2,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
+    int n = snprintf(header, sizeof(header), "GT3,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
                      unsigned(s.duration), s.start[0] ? s.start : "-", limits.sound, limits.vibration,
                      limits.motion, limits.radio, limits.interval);
     if (!appendChecksum(header, sizeof(header), n)) return nullptr;
     size_t size = n + 10 + sizeof(Columns) - 1;
+    if (size + sizeof(PortColumns) - 1 > sizeof(header)) return nullptr;
     memcpy(header + n + 10, Columns, sizeof(Columns) - 1);
+    memcpy(header + size, PortColumns, sizeof(PortColumns) - 1);
+    size += sizeof(PortColumns) - 1;
     logPath(s.id, path);
     FILE *file = fopen(path, "wb+");
     if (!file) return nullptr;
@@ -869,6 +969,7 @@ const char *record(uint32_t highest) {
     }
     uint32_t second = 0;
     uint32_t nextEvent = 0;
+    PortLevels levels{};
     const uint32_t duration = status().duration;
     for (;;) {
         Session part{};
@@ -903,6 +1004,7 @@ const char *record(uint32_t highest) {
         const char *error = nullptr;
         while (part.elapsed < Part) {
             Finding row{};
+            float spotHighC = 0;
             uint32_t target;
             {
                 Guard lock;
@@ -912,8 +1014,11 @@ const char *record(uint32_t highest) {
                 done = state.phase == Phase::Stopping && second >= target;
                 if (overflow || target - second > Depth) error = "The microSD card is too slow.";
                 if (second < target && !error) {
-                    const Finding &sample = pending[second % Depth].row;
-                    if (sample.at == second) row = sample;
+                    const Interval &sample = pending[second % Depth];
+                    if (sample.row.at == second) {
+                        row = sample.row;
+                        spotHighC = sample.spotHighC;
+                    }
                     firstPending = second + 1;
                 }
             }
@@ -923,6 +1028,7 @@ const char *record(uint32_t highest) {
                 continue;
             }
             row.at = part.elapsed;
+            levels.check(row, spotHighC);
             row.peak = score(row);
             if (second < nextEvent || second < 3) row.sources = 0;
             if (row.sources) {

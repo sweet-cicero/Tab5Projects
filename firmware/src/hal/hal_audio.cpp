@@ -13,6 +13,7 @@
 #include "tab5_capture.h"
 #include "ui_common.h"
 #include <Arduino.h>
+#include <atomic>
 #include <errno.h>
 #include <esp_heap_caps.h>
 #include <fcntl.h>
@@ -43,7 +44,8 @@ typedef enum {
     ACMD_TRIPWIRE_ALARM,
     ACMD_EVP_RECORD,
     ACMD_EVP_PLAY,
-    ACMD_EVP_STOP
+    ACMD_EVP_STOP,
+    ACMD_REVIEW_CLIP
 } audio_cmd_type_t;
 
 typedef struct {
@@ -53,11 +55,16 @@ typedef struct {
     uint8_t          level;
     tab5_sfx_t       sfx;
     tab5_evp_mode_t  evp_mode;
+    int16_t*         samples;
+    uint32_t         count;
 } audio_cmd_t;
 
 static tab5_audio_state_t s_audio;
 static tab5_evp_state_t   s_evp;
 static QueueHandle_t      s_audio_queue = nullptr;
+
+enum class ClipState { Idle, Playing, Stopping, Failed };
+static std::atomic<ClipState> s_clip_state{ClipState::Idle};
 
 static int16_t*           s_evp_pcm        = nullptr; /* PSRAM 16 kHz mono recording buffer */
 static uint32_t           s_evp_clip_len   = 0;
@@ -758,6 +765,44 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
     s_evp.mode = TAB5_EVP_IDLE;
 }
 
+static bool clip_cancelled() {
+    return s_clip_state.load() == ClipState::Stopping || capture::active();
+}
+
+// Keep the Review clip separate from the last EVP recording. Only the audio
+// worker changes the I2S direction or releases the samples after playback.
+static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk_running) {
+    bool failed = false;
+    if (!clip_cancelled()) {
+        ensure_speaker_started(spk_running, mic_running);
+        failed = !*spk_running;
+    }
+    if (*spk_running && !clip_cancelled()) {
+        s_audio.playing_tone = true;
+        failed = !M5.Speaker.playRaw(cmd.samples, cmd.count, EVP_SAMPLE_RATE, false, 1, 0, true);
+        const uint32_t started = millis();
+        const uint32_t duration = (cmd.count * 1000u + EVP_SAMPLE_RATE - 1) / EVP_SAMPLE_RATE;
+        while (!failed && !clip_cancelled()) {
+            // The speaker can release the input before DMA sends the last samples.
+            const uint32_t elapsed = millis() - started;
+            if (elapsed >= duration + 20u && !M5.Speaker.isPlaying()) break;
+            if (elapsed >= duration + 250u) {
+                failed = true;
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+    }
+    if (*spk_running && (failed || clip_cancelled())) {
+        hal_i2c_lock();
+        M5.Speaker.stop();
+        hal_i2c_unlock();
+    }
+    ensure_mic_started(mic_running, spk_running);
+    free(cmd.samples);
+    s_clip_state.store(failed && !clip_cancelled() ? ClipState::Failed : ClipState::Idle);
+}
+
 static void audio_worker_task(void* arg) {
     (void)arg;
     bool mic_running = false;
@@ -784,6 +829,10 @@ static void audio_worker_task(void* arg) {
         }
 
         if (xQueueReceive(s_audio_queue, &cmd, 0) == pdTRUE) {
+            if (cmd.type == ACMD_REVIEW_CLIP) {
+                run_review_clip(cmd, &mic_running, &spk_running);
+                continue;
+            }
             if (capture::active() || cmd.type == ACMD_EVP_STOP) {
                 s_geiger_queued = false;
                 s_evp_abort = false;
@@ -829,14 +878,14 @@ static void audio_worker_task(void* arg) {
                     /* If another command (e.g. rapid Geiger ticks) arrives within 140 ms outside EVP screen,
                      * keep ES8388 warm so consecutive Geiger clicks fire with zero I2C codec-switch latency! */
                     uint32_t hold_ms = (cmd.type == ACMD_GEIGER && (int)ui_get_active_screen() != 1) ? 140u : 18u;
-                    if (audio_cancelled() || xQueueReceive(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
+                    if (audio_cancelled() || xQueuePeek(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
                         break;
                     }
-                    if (cmd.type == ACMD_EVP_RECORD || cmd.type == ACMD_EVP_PLAY || cmd.type == ACMD_EVP_STOP) {
-                        /* Re-queue high-priority EVP state change to top of loop */
-                        xQueueSendToFront(s_audio_queue, &cmd, 0);
-                        break;
-                    }
+                    // Leave recording and playback requests in the queue.
+                    // If the queue fills, a second send could lose the clip buffer.
+                    if (cmd.type == ACMD_EVP_RECORD || cmd.type == ACMD_EVP_PLAY ||
+                        cmd.type == ACMD_EVP_STOP || cmd.type == ACMD_REVIEW_CLIP) break;
+                    if (xQueueReceive(s_audio_queue, &cmd, 0) != pdTRUE) break;
                 } while (true);
 
                 ensure_speaker_stopped(&spk_running);
@@ -910,8 +959,47 @@ extern "C" const tab5_audio_state_t* tab5_audio_get_state(void) {
     return &s_audio;
 }
 
+extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
+    if (!samples || !count || count > EVP_SAMPLE_RATE * 5u || !s_audio_queue ||
+        capture::active() || s_evp.mode != TAB5_EVP_IDLE) return false;
+    ClipState state = s_clip_state.load();
+    if (state == ClipState::Playing || state == ClipState::Stopping ||
+        !s_clip_state.compare_exchange_strong(state, ClipState::Playing)) return false;
+
+    audio_cmd_t cmd = {};
+    cmd.type = ACMD_REVIEW_CLIP;
+    cmd.count = count;
+    const size_t bytes = count * sizeof(*samples);
+    cmd.samples = static_cast<int16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (cmd.samples) {
+        memcpy(cmd.samples, samples, bytes);
+        if (xQueueSend(s_audio_queue, &cmd, 0) == pdTRUE) return true;
+        free(cmd.samples);
+    }
+    s_clip_state.store(ClipState::Failed);
+    return false;
+}
+
+extern "C" void tab5_audio_stop_clip(void) {
+    ClipState state = ClipState::Playing;
+    s_clip_state.compare_exchange_strong(state, ClipState::Stopping);
+}
+
+extern "C" bool tab5_audio_clip_playing(void) {
+    const auto state = s_clip_state.load();
+    return state == ClipState::Playing || state == ClipState::Stopping;
+}
+
+extern "C" bool tab5_audio_clip_failed(void) {
+    return s_clip_state.load() == ClipState::Failed;
+}
+
+static bool audio_busy() {
+    return !s_audio_queue || capture::active() || tab5_audio_clip_playing();
+}
+
 extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
-    if (!s_audio_queue || capture::active() || freq_hz == 0 || duration_ms == 0) return;
+    if (audio_busy() || freq_hz == 0 || duration_ms == 0) return;
     if (s_evp.mode == TAB5_EVP_RECORDING) return;
     if (duration_ms > 2500) duration_ms = 2500;
     audio_cmd_t cmd = {};
@@ -922,7 +1010,7 @@ extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {
 }
 
 extern "C" void tab5_audio_play_sfx(tab5_sfx_t sfx) {
-    if (!s_audio_queue || capture::active()) return;
+    if (audio_busy()) return;
     if (s_evp.mode == TAB5_EVP_RECORDING) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_SFX;
@@ -954,7 +1042,7 @@ extern "C" const tab5_evp_state_t* tab5_evp_get_state(void) {
 }
 
 extern "C" void tab5_evp_start_record(uint16_t duration_sec) {
-    if (!s_audio_queue || capture::active() || !s_evp_pcm) return;
+    if (audio_busy() || !s_evp_pcm) return;
     if (duration_sec < 1) duration_sec = 5;
     if (duration_sec > EVP_MAX_SEC) duration_sec = EVP_MAX_SEC;
     s_evp_abort = true;
@@ -965,7 +1053,7 @@ extern "C" void tab5_evp_start_record(uint16_t duration_sec) {
 }
 
 extern "C" void tab5_evp_play(tab5_evp_mode_t play_mode) {
-    if (!s_audio_queue || capture::active() || !s_evp.has_clip) return;
+    if (audio_busy() || !s_evp.has_clip) return;
     if (play_mode != TAB5_EVP_PLAY_NORMAL &&
         play_mode != TAB5_EVP_PLAY_HALF_SPEED &&
         play_mode != TAB5_EVP_PLAY_REVERSE) {
@@ -996,7 +1084,7 @@ extern "C" void tab5_evp_set_hp_monitor(bool enabled) {
  * ========================================================================== */
 
 extern "C" void tab5_ghost_play_geiger_click(uint8_t level_1_5) {
-    if (!s_audio_queue || capture::active()) return;
+    if (audio_busy()) return;
     if (s_evp.mode != TAB5_EVP_IDLE || s_geiger_queued) return;
     s_geiger_queued = true;
     audio_cmd_t cmd = {};
@@ -1008,21 +1096,21 @@ extern "C" void tab5_ghost_play_geiger_click(uint8_t level_1_5) {
 }
 
 extern "C" void tab5_ghost_play_music_box(void) {
-    if (!s_audio_queue || capture::active() || s_evp.mode != TAB5_EVP_IDLE) return;
+    if (audio_busy() || s_evp.mode != TAB5_EVP_IDLE) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_MUSIC_BOX;
     xQueueSend(s_audio_queue, &cmd, 0);
 }
 
 extern "C" void tab5_ghost_play_spirit_sweep_burst(void) {
-    if (!s_audio_queue || capture::active() || s_evp.mode != TAB5_EVP_IDLE) return;
+    if (audio_busy() || s_evp.mode != TAB5_EVP_IDLE) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_SPIRIT_SWEEP;
     xQueueSend(s_audio_queue, &cmd, 0);
 }
 
 extern "C" void tab5_ghost_play_tripwire_alarm(void) {
-    if (!s_audio_queue || capture::active() || s_evp.mode == TAB5_EVP_RECORDING) return;
+    if (audio_busy() || s_evp.mode == TAB5_EVP_RECORDING) return;
     audio_cmd_t cmd = {};
     cmd.type = ACMD_TRIPWIRE_ALARM;
     xQueueSend(s_audio_queue, &cmd, 0);

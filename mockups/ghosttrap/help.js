@@ -94,8 +94,8 @@
       ...timer,
       ['.inputs','Active sensors','All listed sensors run together. Select a sensor on Port A before setup to add an optional input.'],
       ['.sensitivity','Motion trigger','Select the smallest change to save. At 5%, a small movement can start a replay. At 20%, more must change.'],
-      ['@audio','Five-second clips','Add a test sound to each finding. Capture keeps sound levels when clips are off.'],
-      ['@frames','Image files','Include a small test image in the export. The motion grid works when image files are off.'],
+      ['@audio','Save sound clips','Turn on Save sound clips before Capture. In Review, select Play sound to hear a test clip. With clips off, you still get sound levels.'],
+      ['@frames','Save images','Turn on Save images before Capture. In Review, select View image to see a test image. Motion replay also works with images off.'],
       ['@dim','Auto dim','After 30 seconds, the display goes dark. Capture continues. Tap the screen to wake the display.'],
       ['.setup-status','Device checks','Check the power supply, clock, and storage before a long session. The browser stores sessions locally.'],
       ['@demo','Night demo','Open an eight-hour example with your selected options. This example always runs from 10 p.m. to 6 a.m.'],
@@ -122,7 +122,7 @@
       ['.session-item,.session-items h3','Capture sessions','Select a session by date and time. Each row shows how long the session ran and how many findings it contains.'],
       ['@import','Open log','Select the ZIP file from Export. You can also select session.json.'],
       ['@evidence','Tool files','See the latest manual test frames and sound clip. Reloading clears these temporary files.'],
-      ['@demo','Night demo','Review example readings and change grids from an eight-hour test.'],
+      ['@demo','Night demo','Review an eight-hour test with sound clips, images, and change grids.'],
       ['@setup','New capture','Check the options and start another session.'],
     ],
     results: [
@@ -130,9 +130,10 @@
       ['.timeline','Time line','Select a diamond to jump to that time. The highlighted diamond marks your selection. Orange gaps mean missing readings.'],
       ['.findings-list','Findings by time','Select a row. The readings and graphs change to that time. Scroll to see more rows.'],
       ['.event-lines','Read the traces','The center line marks the finding. Read up to eight seconds on either side. A sensor change cannot tell you the cause.'],
-      ['@frame','Motion replay','Select the grid to see how the image changed over time. Bright cells show more change.'],
+      ['@frame','Motion replay','Select Motion replay to see how the image changed over time. Bright cells show more change.'],
+      ['@image','View image','Open the test image for this finding. The browser uses a gray grid to show the changes.'],
       ['@detail','All readings','Read every saved level for one second. Use the time buttons to check nearby seconds.'],
-      ['@listen','Play clip','Listen to the five-second test sound. Select Stop to end playback early.'],
+      ['@listen','Play sound','Select Play sound to hear the test clip. To end the clip early, select Stop sound.'],
       ['@bookmark','Star','Mark a finding to find it again. Select Starred in the list of filters to see your choices.'],
       ['.event-actions','Previous and next','Select Prev or Next to move through the filtered findings.'],
       ['@download','Export','Keep a ZIP file with the session, readings, findings, and any selected test media. Open the ZIP again with Open log.'],
@@ -148,6 +149,12 @@
       ['.frame-grid','Motion replay','Bright cells show changes. Watch where they appear and fade. The grid cannot identify what moved.'],
       ['.frame-info','Reading time','Zero marks the trigger. A minus sign means before the trigger. A plus sign means after the trigger.'],
       ['.frame-controls','Inspect the change','Select Before, At trigger, or After to freeze a frame. Pause holds the current frame. Replay starts the motion again.'],
+    ],
+    image: [
+      ['.frame-grid','Test image','The gray grid shows changes at the time of the finding. Brighter squares show more change.'],
+      ['.frame-info','Image file','Check the time and image format. Export the session to keep the image file.'],
+      ['@frame','Motion replay','Check the changes before and after the finding.'],
+      ['@detail','All readings','See the sensor levels for the same second.'],
     ],
     remove: [
       ['.capture-buttons [data-act="return"]','Keep session','Return to the findings without deleting the log.'],
@@ -208,7 +215,7 @@
     popup.className = 'help-layer';
     popup.setAttribute('role','dialog');
     popup.setAttribute('aria-modal','true');
-    let index = 0, view = '', guide = false;
+    let index = 0, view = '', guide = false, topic = 0;
     const key = () => s.tool+'-'+s.captureView+'-'+s.panel+'-'+s.asleep;
 
     function open(isGuide) {
@@ -231,7 +238,8 @@
     }
 
     function showGuide(n=-1) {
-      const topic=s.helpOpen && index>=0 ? index : 0;
+      if (!s.helpOpen) topic=0;
+      else if (index>=0) topic=index;
       open(true);
       index=n;
       const last=n===pages.length-1;
@@ -244,8 +252,11 @@
           </button>`).join('')}
         </div>` : `
         <div id="guide-page">
-          <h3>${title}</h3>
-          ${lines.map(line=>`<p>${line}</p>`).join('')}
+          <div class="guide-steps">
+            <h3>${title}</h3>
+            ${lines.map(line=>`<p>${line}</p>`).join('')}
+          </div>
+          ${Ghost.guideExample(n)}
         </div>
         <footer>
           <button data-tip="back" class="pad" ${n===0?'disabled':''}>${icon('left')}Back</button>
@@ -255,7 +266,7 @@
           </button>
         </footer>`;
       popup.innerHTML=`<div class="tab5-guide">
-        <header><h2>How to use your Tab5</h2>${n<0?'':`<span>${n+1} / ${pages.length}</span>`}
+        <header>${icon('grid')}<h2>How to use your Tab5</h2>${n<0?'':`<span>${n+1} / ${pages.length}</span>`}
           <button data-tip="exit" class="pad">${icon('close')}Close</button>
         </header>
         ${content}
@@ -334,9 +345,13 @@
       const select=e.target;
       if (select.nodeName==='SELECT') show(Number(select.value));
     });
+    popup.addEventListener('focusin',e=>{
+      if (e.target.hasAttribute('data-page')) topic=Number(e.target.dataset.page);
+    });
 
     function keydown(e) {
       if (!s.helpOpen) return false;
+      if (guide && ['r','f'].includes(e.key.toLowerCase())) return false;
       if (e.key==='Escape' || e.key==='?') close();
       else if (e.key==='Tab') {
         const controls=[...popup.querySelectorAll('select,button:enabled')];
@@ -348,20 +363,22 @@
         const move={ArrowUp:-row,ArrowDown:row,ArrowLeft:-1,ArrowRight:1}[e.key];
         const target=Number(e.target.dataset.page)+move;
         popup.querySelectorAll('[data-page]')[target]?.focus({preventScroll:true});
-      }
-      else if (e.key==='ArrowRight') step(1);
+      } else if (e.key==='ArrowRight') step(1);
       else if (e.key==='ArrowLeft') step(-1);
       else return true;
       e.preventDefault();
       return true;
     }
 
-    return { show,showGuide,close,keydown,refresh() {
-      if (!s.helpOpen) return;
-      if (view!==key()) close();
-      else if (guide) showGuide(index);
-      else show(index);
-    } };
+    return { show,showGuide,close,keydown,
+      get guideOpen() { return guide && s.helpOpen; },
+      refresh() {
+        if (!s.helpOpen) return;
+        if (view!==key()) close();
+        else if (guide) showGuide(index);
+        else show(index);
+      },
+    };
   }
 
   Object.assign(Ghost,{createHelp,helpItems});

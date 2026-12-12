@@ -6,7 +6,9 @@
 #include <cassert>
 #include <iterator>
 #include <map>
+#include <sstream>
 #include <string>
+#include <utility>
 
 static uint32_t now;
 static int brightness, stops;
@@ -72,6 +74,10 @@ void bm_fill_round_rect(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {
 void bm_stroke_round_rect(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
 void bm_stroke_round_rect2(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
 void bm_fill_circle(int16_t, int16_t, int16_t, uint16_t) {}
+void bm_draw_circle(int16_t, int16_t, int16_t, uint16_t) {}
+void bm_draw_line(int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_draw_thick_line(int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_fill_triangle(int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
 void bm_hline(int16_t, int16_t, int16_t, uint16_t) {}
 void bm_vline(int16_t, int16_t, int16_t, uint16_t) {}
 int32_t bm_sin_q14(int) { return 0; }
@@ -86,6 +92,7 @@ void bm_draw_string(int16_t x, int16_t y, const char *str, uint16_t color, uint1
 const char *ui_review_help(int) { return nullptr; }
 bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
 void ui_review_open(bool) {}
+void ui_review_close() {}
 void ui_plots_frame(const UiRect &, bool, bool) {}
 void ui_trace_icon(TraceIcon, int, int, uint16_t, uint16_t) {}
 #define MOCK(name)                                                                                           \
@@ -170,33 +177,50 @@ static void tapLabel(const std::string &text) {
     tap(label.x, label.y);
 }
 
+static void rotateScreen() {
+    labels.clear();
+    std::swap(g_fb_w, g_fb_h);
+    tab5_ui_update();
+}
+
 static void checkGuide() {
     tapLabel("Set timer");
     tapLabel("Use timer");
     tapLabel("How to use");
     constexpr size_t count = std::size(guidePages) - 1;
-    static_assert(count == 15);
+    static_assert(count == 24);
     const size_t columns = ui_is_portrait() ? 2 : 3;
     auto title = [](size_t i) { return std::string(guidePages[i], strcspn(guidePages[i], "\n")); };
     int previous = -1;
     for (size_t i = 0; i < count; ++i) {
         const auto label = labels.at(title(i));
         if (i && i % columns) assert(label.y == labels.at(title(i - 1)).y);
-        if (i >= columns) assert(label.y >= labels.at(title(i - columns)).y + 72);
+        if (i >= columns) assert(label.y >= labels.at(title(i - columns)).y + 74);
         const int position = label.y * g_fb_w + label.x;
         assert(position > previous);
         previous = position;
     }
     tapLabel(title(count - 1));
-    assert(labels.count("Done"));
+    rotateScreen();
+    assert(labels.count(title(count - 1)) && labels.count("Done"));
     tapLabel("Back");
+    rotateScreen();
     assert(labels.count(title(count - 2)));
     tapLabel("Topics");
     tapLabel(title(0));
     for (size_t i = 0; i < count; ++i) {
-        assert(labels.count(title(i)));
+        assert(labels.count("How to use") && labels.count("Example"));
+        std::istringstream page(guidePages[i]);
+        for (std::string line; std::getline(page, line);) assert(labels.count(line));
         const char *last = strrchr(guidePages[i], '\n');
         assert(last && labels.at(last + 1).color == g_pal.amber);
+        // A tap on the button in lesson 6 must not start a capture.
+        if (i == 5) {
+            duration = UINT32_MAX;
+            ui_request_full_redraw();
+            tapLabel("ARM ALL SENSORS");
+            assert(duration == UINT32_MAX && labels.count(title(i)));
+        }
         tapLabel(i + 1 == count ? "Done" : "Next");
     }
     assert(labels.count("ARM ALL SENSORS"));
@@ -226,6 +250,7 @@ static void checkPortHelp() {
 static void checkLimits(bool portrait) {
     g_fb_w = portrait ? 720 : 1280;
     g_fb_h = portrait ? 1280 : 720;
+    ui_set_night_red(portrait);
     tab5_ui_update();
     const int x = g_fb_w / 2, y = g_fb_h / 2;
     const int optionsY = portrait ? 1012 : 467;

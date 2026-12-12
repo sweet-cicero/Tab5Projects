@@ -1,6 +1,8 @@
 #pragma once
 
 #include <stdint.h>
+#include <cstdlib>
+#include <memory>
 
 namespace capture {
 
@@ -60,6 +62,16 @@ struct Replay {
     int steps, fps, trigger;
 };
 
+struct Media {
+    struct Free {
+        void operator()(void *p) const { std::free(p); }
+    };
+    // A photo uses RGB565 in camera preview dimensions, from the top row to the bottom row.
+    std::unique_ptr<uint16_t[], Free> pixels;
+    std::unique_ptr<int16_t[], Free> samples;  // Mono PCM at 16 kHz.
+    uint32_t count = 0;  // Number of audio samples.
+};
+
 // Call init after HAL startup. Call update after each HAL update.
 void init();
 void update();
@@ -85,6 +97,11 @@ bool timeline(uint8_t out[320]);  // Each bin contains the peak score or 255 for
 ReplayState replay(int index, Replay &out);
 bool frame(int index, int step, Frame &out);
 void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]);
+// A new request replaces the previous request. Use elapsed seconds in the selected session.
+bool requestMedia(uint32_t at, bool audio);
+// Ready transfers ownership to out once. Cancellation does not change a previous result.
+ReplayState pollMedia(Media &out);
+void cancelMedia();
 
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);

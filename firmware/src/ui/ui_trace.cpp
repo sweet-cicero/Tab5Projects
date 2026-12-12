@@ -106,12 +106,17 @@ void settings(const tab5_touch_state_t* t, bool full) {
                 bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
                 ui_trace_icon(i ? TraceIcon::Mic : TraceIcon::Camera, r.x + 38, r.y + 49, g_pal.primary,
                               g_pal.bg_inset);
-                text(r.x + 74, r.y + 49, i ? "Save sound clips" : "Save photos", g_pal.text_primary, BM_FONT_24);
+                text(r.x + 74, r.y + 32, i ? "Save sound clips" : "Save photos", g_pal.text_primary, BM_FONT_24);
+                text(r.x + 74, r.y + 68, i ? "Listen with Play sound in Review."
+                                             : "Use View photo in Review.", g_pal.text_muted);
                 ui_draw_pill(rect(r.x + 472, r.y + 18, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
                 ui_mark_rect_dirty(r);
             }
         }
-        if (full) text(x + 24, y + 397, "These options apply to one capture.", g_pal.text_muted);
+        if (full) {
+            text(x + 24, y + 376, "The switches apply to one hunt.", g_pal.text_muted);
+            text(x + 24, y + 408, "With sound clips off, you get sound levels only.", g_pal.text_primary);
+        }
     }
 }
 
@@ -462,6 +467,7 @@ TracePanel ui_trace_panel() {
 }
 
 void ui_trace_home() {
+    if (panel == TracePanel::Review) ui_review_close();
     panel = TracePanel::Main;
     ui_request_full_redraw();
 }

@@ -10,11 +10,12 @@ using capture::Finding;
 using capture::ReplayState;
 using capture::Session;
 
-enum class View { Scan, Open, Library, Findings, Readings, Motion };
+enum class View { Scan, Open, Library, Findings, Readings, Motion, Photo, Trends };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause
+    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends
 };
+enum class Playback { Idle, LoadSound, LoadPhoto, Playing };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
@@ -65,9 +66,13 @@ static bool latest, redraw, playing;
 static char error[96];
 static Target targets[28];
 static int targetCount;
-static UiRect preview, grid;
+static UiRect grid;
 static capture::Replay replay;
 static ReplayState replayState;
+static capture::Media media;
+static Playback playback;
+static View photoSource;
+static const char* mediaError;
 static int step;
 static uint32_t lastFrame, frameRemainder;
 
@@ -120,6 +125,67 @@ void drawButton(UiRect r, const char* text, Style style) {
 void button(UiRect r, const char* text, Action action, int value = 0, Style style = Plain) {
     drawButton(r, text, style);
     if (style != Disabled) target(r, action, value);
+}
+
+void mediaButton(UiRect r, Action action, uint32_t at, bool primary) {
+    const bool stop = playback == Playback::Playing || playback == Playback::LoadSound;
+    const char* text = action == Action::Photo ? "View photo" : action == Action::Motion ? "Motion replay" :
+                       stop ? "Stop sound" : "Play sound";
+    const auto fg = primary ? g_pal.bg_ink : g_pal.text_primary;
+    const auto bg = primary ? g_pal.primary : g_pal.bg_panel;
+    const auto font = bm_text_width(text, BM_FONT_24) + 60 < r.w ? BM_FONT_24 : BM_FONT_18;
+    const int x = r.x + (r.w - bm_text_width(text, font) - 42) / 2;
+    const int y = r.y + r.h / 2;
+    fill(r, bg);
+    bm_draw_rect(r.x, r.y, r.w, r.h, primary ? g_pal.primary : g_pal.line);
+    if (action == Action::Photo) ui_trace_icon(TraceIcon::Camera, x + 14, y, fg, bg);
+    else if (action == Action::Motion) ui_trace_icon(TraceIcon::Grid, x + 14, y, fg, bg);
+    else if (stop) bm_fill_rect(x + 4, y - 10, 20, 20, fg);
+    else bm_fill_triangle(x + 5, y - 13, x + 5, y + 13, x + 25, y, fg);
+    bm_draw_string(x + 42, y, text, fg, bg, font, BM_ALIGN_MID_LEFT);
+    target(r, action, at);
+}
+
+void stopMedia() {
+    if (playback == Playback::Playing) tab5_audio_stop_clip();
+    if (playback == Playback::LoadSound || playback == Playback::LoadPhoto) capture::cancelMedia();
+    media = {};
+    mediaError = nullptr;
+    playback = Playback::Idle;
+}
+
+void requestMedia(uint32_t at, bool sound) {
+    if (capture::requestMedia(at, sound)) {
+        playback = sound ? Playback::LoadSound : Playback::LoadPhoto;
+    } else {
+        mediaError = "The card is busy. Try again.";
+    }
+}
+
+void pollMedia() {
+    if (playback == Playback::Idle) return;
+    if (playback == Playback::Playing) {
+        if (tab5_audio_clip_playing()) return;
+        if (tab5_audio_clip_failed()) mediaError = "The speaker stopped. Try again.";
+    } else {
+        const ReplayState state = capture::pollMedia(media);
+        if (state == ReplayState::Loading) return;
+        if (playback == Playback::LoadPhoto) {
+            if (state != ReplayState::Ready || !media.pixels) mediaError = "Cannot read the photo. Check the card.";
+        } else if (state != ReplayState::Ready || !media.samples) {
+            mediaError = "Cannot read the sound clip. Check the card.";
+        } else if (!tab5_audio_play_clip(media.samples.get(), media.count)) {
+            mediaError = "Cannot play the sound clip. Try again.";
+        } else {
+            // The audio worker owns a copy of the samples.
+            media = {};
+            playback = Playback::Playing;
+            redraw = true;
+            return;
+        }
+    }
+    playback = Playback::Idle;
+    redraw = true;
 }
 
 void span(char* out, unsigned t) {
@@ -247,7 +313,7 @@ void drawLibrary() {
     const int rowH = port ? 99 : 91;
     firstSession = firstSession / rows * rows;
     char buf[80];
-    label(bar.x, 115, "CAPTURES", g_pal.text_primary, BM_FONT_24);
+    label(bar.x, 115, "Tap a session to open it.", g_pal.text_primary, BM_FONT_24);
     if (error[0] || !sessions) {
         center(g_fb_h / 2 - 20, error[0] ? "Card error" : "No captures yet", g_pal.primary, BM_FONT_40);
         center(g_fb_h / 2 + 36, error[0] ? error : "On Home, select Arm all sensors.",
@@ -360,8 +426,11 @@ void portReadings(char (&out)[96], const Finding& f, uint16_t mask) {
 }
 
 void drawList(UiRect r) {
-    const bool port = ui_is_portrait();
     int first = cursor / 5 * 5;
+    char range[48];
+    snprintf(range, sizeof(range), "%d - %d of %d", first + 1, first + 5 < count ? first + 5 : count, count);
+    label(r.x, r.y - 31, "Tap a finding.", g_pal.text_primary, BM_FONT_24);
+    label(r.x + r.w, r.y - 31, range, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     bm_hline(r.x, r.y, r.w, g_pal.line);
     for (int i = first; i < first + 5 && i < count; ++i) {
         Finding f;
@@ -371,15 +440,14 @@ void drawList(UiRect r) {
         uint16_t bg = i == cursor ? g_pal.bg_elevated : g_pal.bg_ink;
         if (i == cursor) {
             fill(row, bg);
-            bm_fill_rect(row.x, row.y, 4, row.h, g_pal.primary);
+            bm_fill_rect(row.x, row.y, 5, row.h, g_pal.primary);
         }
         char time[32];
         stamp(time, f.at);
-        const auto font = port ? BM_FONT_24 : BM_FONT_18;
-        bm_draw_string(row.x + 50, y, time, g_pal.text_primary, bg, font, BM_ALIGN_MID_LEFT);
-        char names[64] = {};
+        bm_draw_string(row.x + 54, y, time, g_pal.text_primary, bg, BM_FONT_24, BM_ALIGN_MID_LEFT);
+        char names[80] = {};
         uint16_t tint = g_pal.primary;
-        TraceIcon icon = TraceIcon::Pke;
+        TraceIcon icon = TraceIcon::Port;
         for (const auto& ch : channels) {
             if (!(f.sources & ch.mask)) continue;
             if (!names[0]) {
@@ -389,28 +457,27 @@ void drawList(UiRect r) {
             if (names[0]) strcat(names, " + ");
             strcat(names, ch.name);
         }
-        char sensors[96];
-        portReadings(sensors, f, f.sources);
-        const int offset = port ? 210 : 158;
-        const int width = row.w - offset - 42;
-        if ((f.sources & PortMask) && (!sensors[0] || bm_text_width(sensors, BM_FONT_18) > width)) {
-            snprintf(sensors, sizeof(sensors), "%s%s%s",
-                     f.sources & capture::Thermal ? "U016  " : "",
-                     f.sources & capture::Ncir ? "U028  " : "",
-                     f.sources & capture::Distance ? "ToF" : "");
-        }
-        if (!names[0] && sensors[0]) icon = TraceIcon::Port;
+        if (f.sources & capture::Thermal) strcat(names, names[0] ? " + U016" : "U016");
+        if (f.sources & capture::Ncir) strcat(names, names[0] ? " + U028" : "U028");
+        if (f.sources & capture::Distance) strcat(names, names[0] ? " + ToF" : "ToF");
         if (starred(matches[i].index)) {
-            bm_draw_string(row.x + 25, y + 4, "*", g_pal.amber, bg, BM_FONT_40, BM_ALIGN_MID_CENTER);
+            bm_draw_string(row.x + 26, y + 4, "*", g_pal.amber, bg, BM_FONT_40, BM_ALIGN_MID_CENTER);
         } else {
-            ui_trace_icon(icon, row.x + 25, y, tint, bg);
+            ui_trace_icon(icon, row.x + 26, y, tint, bg);
         }
-        if (bm_text_width(names, font) > width) {
+        const int x = row.x + 190;
+        const int width = row.w - 228;
+        if (bm_text_width(names, BM_FONT_18) > width) {
             snprintf(names, sizeof(names), "%d sensors", sourceCount(f.sources));
         }
-        const int shift = names[0] && sensors[0] ? 13 : 0;
-        bm_draw_string(row.x + offset, y - shift, names, g_pal.text_muted, bg, font, BM_ALIGN_MID_LEFT);
-        bm_draw_string(row.x + offset, y + shift, sensors, g_pal.primary, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        const auto font = bm_text_width(names, BM_FONT_24) > width ? BM_FONT_18 : BM_FONT_24;
+        bm_draw_string(x, y - 13, names, g_pal.text_primary, bg, font, BM_ALIGN_MID_LEFT);
+        char files[48] = {};
+        if (f.audio) strcpy(files, "Sound clip");
+        if (f.photo) strcat(files, files[0] ? "  /  Photo" : "Photo");
+        if (f.trail) strcat(files, files[0] ? "  /  Replay" : "Motion replay");
+        bm_draw_string(x, y + 15, files[0] ? files : "Readings only",
+                       files[0] ? g_pal.primary : g_pal.text_muted, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         ui_trace_icon(TraceIcon::Next, row.x + row.w - 20, y, g_pal.primary, bg);
         bm_hline(row.x, row.y + row.h - 1, row.w, g_pal.line);
         target(row, Action::Select, i);
@@ -463,57 +530,82 @@ void drawTraces(UiRect r) {
     }
 }
 
-void drawPreview() {
-    fill(preview, g_pal.bg_panel);
-    ui_mark_rect_dirty(preview);
-    if (replayState != ReplayState::Ready) {
-        const char* message = replayState == ReplayState::Loading ? "Loading replay..." : "Replay unavailable";
-        bm_draw_string(preview.x + preview.w / 2, preview.y + preview.h / 2, message, g_pal.text_muted,
-                       g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
-        return;
+const char* soundStatus() {
+    if (mediaError) return mediaError;
+    if (playback == Playback::LoadSound) return "Loading the sound clip...";
+    if (playback == Playback::Playing) return "Playing the sound clip.";
+    return nullptr;
+}
+
+void drawLevels(UiRect r) {
+    // Keep the two radio readings together when all five channels trigger.
+    char line[2][96] = {};
+    int rows = 0;
+    for (const auto& ch : channels) {
+        if (!(selected.sources & ch.mask)) continue;
+        char value[24];
+        channelValue(value, ch, selected);
+        int i = ch.mask & RadioMask ? 1 : 0;
+        size_t n = strlen(line[i]);
+        snprintf(line[i] + n, sizeof(line[i]) - n, "%s%s  %s", n ? "     " : "", ch.name, value);
     }
-    const int height = 14 * (preview.w / 24);
-    grid = box(preview.x, preview.y + (preview.h - height - 42) / 2, preview.w, height);
-    const int cy = preview.y + preview.h - 22;
-    bm_fill_triangle(preview.x + 46, cy - 9, preview.x + 46, cy + 9, preview.x + 60, cy, g_pal.primary);
-    bm_draw_string(preview.x + preview.w / 2 + 12, cy, "Motion replay", g_pal.primary,
-                   g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_CENTER);
-    target(preview, Action::Motion);
+    char sensors[96];
+    portReadings(sensors, selected, selected.sources);
+    for (const auto& text : {line[0], line[1], sensors}) {
+        if (text[0]) ++rows;
+    }
+    int y = r.y + r.h / 2 - (rows - 1) * 16;
+    for (const auto& text : {line[0], line[1], sensors}) {
+        if (!text[0]) continue;
+        const auto font = bm_text_width(text, BM_FONT_24) < r.w ? BM_FONT_24 : BM_FONT_18;
+        label(r.x, y, text, g_pal.text_primary, font);
+        y += 32;
+    }
+}
+
+void drawSession(int x, int y) {
+    char elapsed[16], status[96];
+    span(elapsed, run.elapsed);
+    if (run.id == UINT32_MAX) snprintf(status, sizeof(status), "Test    /    Memory only    /    %s", elapsed);
+    else snprintf(status, sizeof(status), "Session %lu    /    %s    /    %s", (unsigned long)run.id,
+             run.interrupted ? "Interrupted" : "Saved", elapsed);
+    label(x, y, status, run.interrupted ? g_pal.alert : g_pal.text_muted);
 }
 
 void drawEvent(UiRect r) {
-    bool port = ui_is_portrait();
-    int h = port ? 72 : 55;
-    bool saved = starred(matches[cursor].index);
-    char sensors[96];
-    portReadings(sensors, selected, selected.sources);
-    int titleY = r.y + h / 2;
-    if (sensors[0]) {
-        titleY -= 13;
-        label(r.x, titleY + 28, sensors, g_pal.text_primary);
-    }
-    char buf[64];
+    const bool saved = starred(matches[cursor].index);
+    char buf[96];
+    const int n = sourceCount(selected.sources);
+    snprintf(buf, sizeof(buf), "Finding %d of %d     /     %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
+    label(r.x, r.y + 12, buf, g_pal.text_muted);
     stamp(buf, selected.at, true);
-    label(r.x, titleY, buf, g_pal.primary, BM_FONT_24);
-    int n = sourceCount(selected.sources);
-    snprintf(buf, sizeof(buf), "%d of %d   /   %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
-    label(r.x + r.w - 139, titleY, buf, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
-    button(box(r.x + r.w - 120, r.y, 120, h), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
-
-    const int y = r.y + h + 12;
-    int height = r.h - 2 * (h + 12);
-    int traceWidth = r.w;
-    if (selected.trail) {
-        int unit = port ? 11 : 12;
-        traceWidth -= 24 * unit + 18;
-        preview = box(r.x + r.w - 24 * unit, y, 24 * unit, height);
-        drawPreview();
+    label(r.x, r.y + 54, buf, g_pal.primary, BM_FONT_40);
+    button(box(r.x + r.w - 142, r.y, 142, 74), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
+    bm_hline(r.x, r.y + 88, r.w, g_pal.line);
+    drawLevels(box(r.x, r.y + 92, r.w, 90));
+    const int top = r.y + 218;
+    const int h = (r.h - 230) / 2;
+    const UiRect first = box(r.x, top, r.w, h);
+    const UiRect last = box(r.x, top + h + 12, r.w, h);
+    if (selected.audio) {
+        mediaButton(first, Action::Play, selected.at, true);
+    } else if (selected.available & capture::Sound) {
+        label(r.x, first.y + h / 2 - 16, "Sound level only. No clip for this finding.", g_pal.text_primary, BM_FONT_24);
+        label(r.x, first.y + h / 2 + 17, "Next time, tap Home > Options > Save sound clips > Apply.", g_pal.text_muted);
+    } else {
+        label(r.x, first.y + h / 2, "No sound clip for this finding.", g_pal.text_muted, BM_FONT_24);
     }
-    drawTraces(box(r.x, y, traceWidth, height));
-    UiRect row = box(r.x, r.y + r.h - h, r.w, h);
-    button(column(row, 0, 3), "All readings", Action::Readings, selected.at);
-    button(column(row, 1, 3), "Previous", Action::Select, cursor - 1, cursor ? Plain : Disabled);
-    button(column(row, 2, 3), "Next", Action::Select, cursor + 1, cursor + 1 < count ? Plain : Disabled);
+    if (selected.photo || selected.trail) {
+        const int buttons = selected.photo && selected.trail ? 2 : 1;
+        if (selected.photo) mediaButton(column(last, 0, buttons), Action::Photo, selected.at, !selected.audio);
+        if (selected.trail) mediaButton(column(last, buttons - 1, buttons), Action::Motion, selected.at,
+                                        !selected.audio && !selected.photo);
+    } else {
+        drawSession(r.x, last.y + h / 2);
+    }
+    if (const char* message = soundStatus()) {
+        label(r.x, first.y - 22, message, mediaError ? g_pal.alert : g_pal.primary);
+    }
 }
 
 void drawFindings() {
@@ -530,40 +622,73 @@ void drawFindings() {
                             column(box(24, 174, 672, 68), i - 4, buttons - 4, 10);
         button(r, labels[i], Action::Filter, i, i == filter ? Active : Plain);
     }
-    drawTimeline(port ? box(24, 288, 672, 72) : box(33, 193, 1214, 61));
     if (count) {
-        drawList(port ? box(24, 375, 672, 340) : box(33, 271, 416, 350));
-        drawEvent(port ? box(24, 735, 672, 414) : box(473, 271, 774, 350));
+        UiRect list = port ? box(24, 302, 672, 330) : box(33, 215, 506, 385);
+        UiRect event = port ? box(24, 738, 672, 410) : box(575, 173, 672, 427);
+        if (!port) bm_vline(557, 172, 428, g_pal.line);
+        drawList(list);
+        drawEvent(event);
+        UiRect nav = port ? box(24, 644, 672, 70) : box(list.x, bar.y, list.w, bar.h);
+        button(column(nav, 0, 2), "Previous", Action::Select, cursor - 1, cursor ? Plain : Disabled);
+        button(column(nav, 1, 2), "Next", Action::Select, cursor + 1, cursor + 1 < count ? Plain : Disabled);
+        UiRect links = box(event.x, bar.y, event.w, bar.h);
+        button(column(links, 0, 3), "All readings", Action::Readings, selected.at);
+        button(column(links, 1, 3), "Timeline", Action::Trends);
+        button(column(links, 2, 3), "Sessions", Action::Sessions);
     } else {
         const int y = port ? 700 : 380;
+        drawTimeline(port ? box(24, 302, 672, 84) : box(33, 204, 1214, 80));
         center(y, total ? "No matching findings" : "No findings", g_pal.primary, BM_FONT_40);
         if (total || run.elapsed) {
-            button(box(g_fb_w / 2 - 148, y + 65, 296, 70), total ? "Show all" : "See readings",
+            button(box(g_fb_w / 2 - 148, y + 65, 296, 70), total ? "Show all" : "All readings",
                    total ? Action::Filter : Action::Readings, 0, Primary);
         } else {
             center(y + 55, "The session has no readings.", g_pal.text_muted);
         }
+        drawSession(bar.x, bar.y + bar.h / 2);
+        button(box(bar.x + bar.w - 190, bar.y, 190, bar.h), "Sessions", Action::Sessions);
     }
-    const int y = port ? 1178 : 648;
-    const int h = port ? 78 : 55;
-    bm_hline(bar.x, y - 12, bar.w, g_pal.line);
-    char elapsed[16], status[96];
-    span(elapsed, run.elapsed);
-    if (run.id == UINT32_MAX) snprintf(status, sizeof(status), "Test    /    Memory only    /    %s", elapsed);
-    else snprintf(status, sizeof(status), "Session %lu    /    %s    /    %s", (unsigned long)run.id,
-             run.interrupted ? "Interrupted" : "Saved", elapsed);
-    label(bar.x, y + h / 2, status, run.interrupted ? g_pal.alert : g_pal.text_muted);
-    button(box(bar.x + bar.w - 190, y, 190, h), "Sessions", Action::Sessions, 0, Primary);
 }
 
-void detailTitle(const char* title, uint32_t at) {
+void detailTitle(const char* title, uint32_t at, bool back = false) {
     const bool port = ui_is_portrait();
     const UiRect bar = footer();
     char time[32];
     stamp(time, at, true);
     label(bar.x, port ? 131 : 120, title, g_pal.primary, BM_FONT_24);
-    button(box(bar.x + bar.w - 182, 94, 182, port ? 74 : 54), "Findings", Action::Findings);
+    button(box(bar.x + bar.w - 182, 94, 182, port ? 74 : 54), back ? "Back" : "Findings",
+           back ? Action::Back : Action::Findings);
     center(port ? 220 : 120, time, g_pal.text_primary, BM_FONT_40);
+}
+
+void drawTrends() {
+    const bool port = ui_is_portrait();
+    const UiRect bar = footer();
+    detailTitle("TIMELINE", selected.at);
+    drawTimeline(port ? box(24, 303, 672, 96) : box(33, 198, 1214, 77));
+    center(port ? 433 : 302, "Tap a diamond to open a finding. Tap between diamonds for readings.",
+           g_pal.text_muted, BM_FONT_18);
+    drawTraces(port ? box(24, 475, 672, 585) : box(33, 328, 1214, 240));
+    drawSession(bar.x, bar.y - (port ? 52 : 24));
+    button(column(bar, 0, 3), "Previous", Action::Select, cursor - 1, cursor ? Plain : Disabled);
+    button(column(bar, 1, 3), "Next", Action::Select, cursor + 1, cursor + 1 < count ? Plain : Disabled);
+    button(column(bar, 2, 3), "Open finding", Action::Findings, 0, Primary);
+}
+
+void drawPhoto() {
+    const uint32_t at = photoSource == View::Readings ? second : selected.at;
+    detailTitle("PHOTO", at, true);
+    if (!media.pixels) {
+        center(g_fb_h / 2, mediaError ? mediaError : "Loading the photo...", mediaError ? g_pal.alert : g_pal.primary);
+        if (mediaError) button(footer(), "Try again", Action::Photo, at, Primary);
+        return;
+    }
+    const int y = (g_fb_h - TAB5_CAM_PREVIEW_H) / 2;
+    bm_blit_rgb565((g_fb_w - TAB5_CAM_PREVIEW_W) / 2, y, TAB5_CAM_PREVIEW_W, TAB5_CAM_PREVIEW_H, media.pixels.get());
+    char path[48];
+    capture::mediaPath(run.id, at, false, path);
+    center(y + TAB5_CAM_PREVIEW_H + 36, path, g_pal.text_muted, BM_FONT_18);
+    button(footer(), photoSource == View::Readings ? "Back to readings" : "Back to finding", Action::Back, 0, Primary);
 }
 
 void drawReadings() {
@@ -605,14 +730,28 @@ void drawReadings() {
         bm_draw_string(cell.x + 20, cell.y + cell.h - 39, values[i], g_pal.text_primary,
                        g_pal.bg_panel, font, BM_ALIGN_MID_LEFT);
     }
-    int y = port ? 1012 : 490;
-    center(y, valid && f.available ? "Sound and radio levels are relative. A dash means no reading." :
-           "The log has no readings for this second.", g_pal.text_muted, BM_FONT_18);
-    for (int i = 0; i < 2; ++i) {
-        if (!valid || !(i ? f.audio : f.photo)) continue;
+    const int y = port ? 1005 : 486;
+    if (const char* message = soundStatus()) {
+        center(y, message, mediaError ? g_pal.alert : g_pal.primary, BM_FONT_18);
+    } else if (valid && f.audio) {
         char path[48];
-        capture::mediaPath(run.id, second, i != 0, path);
-        center(y += 38, path, g_pal.primary, BM_FONT_18);
+        capture::mediaPath(run.id, second, true, path);
+        center(y, path, g_pal.text_muted, BM_FONT_18);
+    } else if (valid && (f.available & capture::Sound)) {
+        center(y, "Sound level only. No clip for this second.", g_pal.text_primary, BM_FONT_18);
+    } else {
+        center(y, valid ? "A dash means no reading." : "The log has no readings for this second.",
+               g_pal.text_muted, BM_FONT_18);
+    }
+    if (valid) {
+        const auto row = box(bar.x, port ? 1050 : 520, bar.w, port ? 92 : 78);
+        if (f.audio) mediaButton(column(row, 0, f.photo ? 2 : 1), Action::Play, second, true);
+        if (f.photo) mediaButton(column(row, f.audio ? 1 : 0, f.audio ? 2 : 1), Action::Photo, second, !f.audio);
+        if (!f.audio && !f.photo) {
+            center(row.y + row.h / 2, f.available & capture::Sound ?
+                   "Next time, tap Home > Options > Save sound clips > Apply." :
+                   "No photo or sound clip for this second.", g_pal.text_muted, BM_FONT_18);
+        }
     }
     const char* shifts[] = {"-60 s", "-1 s", "+1 s", "+60 s"};
     const int delta[] = {-60, -1, 1, 60};
@@ -641,6 +780,14 @@ void drawMotionControls(bool full) {
 void drawMotion() {
     bool port = ui_is_portrait();
     detailTitle("MOTION REPLAY", selected.at);
+    if (replayState != ReplayState::Ready) {
+        if (replayState == ReplayState::Loading) center(g_fb_h / 2, "Loading the replay...", g_pal.primary);
+        else {
+            center(g_fb_h / 2, "Cannot read the replay. Check the card.", g_pal.alert);
+            button(footer(), "Try again", Action::Motion, 0, Primary);
+        }
+        return;
+    }
     grid = port ? box(24, 276, 672, 392) : box(33, 158, 768, 448);
     int x = port ? 24 : 841;
     int y = port ? 730 : 199;
@@ -742,6 +889,7 @@ void timelineTap(UiRect area, int x) {
     }
     if (nearest >= 0 && abs(pinX(track, nearest) - x) < 24) {
         selectFinding(nearest);
+        view = View::Findings;
     } else if (run.elapsed) {
         second = ui_clampi(at, 0, run.elapsed - 1);
         view = View::Readings;
@@ -751,7 +899,19 @@ void timelineTap(UiRect area, int x) {
 bool activate(const Target& item, int x) {
     redraw = true;
     int value = item.value;
+    const bool stop = playback == Playback::Playing || playback == Playback::LoadSound;
+    if (item.action != Action::Star || filter == Starred) stopMedia();
     switch (item.action) {
+        case Action::Play:
+            if (!stop) requestMedia(value, true);
+            break;
+        case Action::Photo:
+            if (view != View::Photo) photoSource = view;
+            view = View::Photo;
+            requestMedia(value, false);
+            break;
+        case Action::Back: view = photoSource; break;
+        case Action::Trends: view = View::Trends; break;
         case Action::Home: return true;
         case Action::Refresh: ui_review_open(false); break;
         case Action::Page: firstSession = value; break;
@@ -776,6 +936,7 @@ bool activate(const Target& item, int x) {
             break;
         case Action::Motion:
             view = View::Motion;
+            replayState = ReplayState::Loading;
             playing = true;
             step = 0;
             break;
@@ -798,7 +959,13 @@ bool activate(const Target& item, int x) {
 }
 } // namespace
 
+void ui_review_close() {
+    stopMedia();
+    playing = false;
+}
+
 void ui_review_open(bool openLatest) {
+    ui_review_close();
     firstSession = 0;
     sessions = 0;
     latest = openLatest;
@@ -824,11 +991,10 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         }
     }
 
-    bool previewChanged = false;
-    if (view == View::Findings && replayState == ReplayState::Loading) {
+    pollMedia();
+    if (view == View::Motion && replayState == ReplayState::Loading) {
         replayState = capture::replay(matches[cursor].index, replay);
-        if (replayState == ReplayState::Ready) step = replay.trigger;
-        previewChanged = replayState != ReplayState::Loading;
+        if (replayState != ReplayState::Loading) redraw = true;
     }
 
     const bool bodyChanged = redraw || full;
@@ -844,18 +1010,18 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             case View::Library: drawLibrary(); break;
             case View::Findings: drawFindings(); break;
             case View::Readings: drawReadings(); break;
+            case View::Photo: drawPhoto(); break;
+            case View::Trends: drawTrends(); break;
             case View::Motion: drawMotion(); break;
         }
         tab5_fb_mark_all_dirty();
-    } else if (previewChanged) {
-        drawPreview();
     }
     if (!grid.w) return false;
-    if (bodyChanged || previewChanged) {
+    if (bodyChanged) {
         drawFrame(true);
         lastFrame = tab5_hal_millis();
         frameRemainder = 0;
-    } else if (view == View::Findings || playing) {
+    } else if (playing) {
         // Keep the fraction of a frame. At 15 fps, a frame lasts 66 2/3 ms.
         const uint32_t now = tab5_hal_millis();
         frameRemainder += (now - lastFrame) * replay.fps;
@@ -882,24 +1048,38 @@ const char* ui_review_help(int page) {
                    "If the clock failed, use the session number.\n"
                    "Select Refresh to read the card again.";
         case View::Findings:
-            if (page == 0) return "Select a sensor to filter the findings.\n"
-                                  "Port A shows findings from attached sensors.\n"
-                                  "Select 2+ sensors for simultaneous changes.\n"
-                                  "Select All to clear the filter.\n"
-                                  "Select a row or a diamond to see a finding.\n"
-                                  "Use Previous and Next to see more findings.";
-            if (page == 1) return "The timeline shows the peak score.\n"
-                                  "Orange bars show gaps in the log.\n"
-                                  "Select an area between diamonds to see readings.\n"
-                                  "The center line of each trace marks the finding.\n"
-                                  "A trace covers eight seconds on each side.\n"
-                                  "A change cannot tell you the cause.";
-            return "Select Star to mark a finding.\n"
-                   "Select Starred to show the marked findings.\n"
-                   "Opening a different session clears the stars.\n"
-                   "Select Motion replay to inspect the change grid.\n"
-                   "Select All readings to check each second.\n"
-                   "Select Sessions to return to the list.";
+            if (page == 0) return "Tap a row to select a finding.\n"
+                                  "If the row shows Sound clip, tap Play sound.\n"
+                                  "To stop the clip, tap Stop sound.\n"
+                                  "A sound level alone has no clip.\n"
+                                  "For a saved picture, tap View photo.\n"
+                                  "Tap Motion replay to see the changes.";
+            if (page == 1) return "For your next capture, tap Home.\n"
+                                  "Tap Options.\n"
+                                  "Ask everyone before you record.\n"
+                                  "Turn on Save sound clips or Save photos.\n"
+                                  "Tap Apply. Check the space on the card.\n"
+                                  "These options apply to one capture.";
+            return "Tap a sensor to filter the findings.\n"
+                   "Tap 2+ sensors for simultaneous changes.\n"
+                   "Tap Star to mark a finding.\n"
+                   "Tap Starred to see the marked findings.\n"
+                   "Tap Timeline for graphs and diamonds.\n"
+                   "Tap All readings to check each second.";
+        case View::Photo:
+            if (page) return nullptr;
+            return "The photo shows the saved camera image.\n"
+                   "The time matches the finding.\n"
+                   "The file path identifies the photo on the card.\n"
+                   "Tap Back to return to the previous screen.";
+        case View::Trends:
+            if (page) return nullptr;
+            return "The timeline shows the peak score.\n"
+                   "Orange bars show gaps in the log.\n"
+                   "Tap a diamond to open a finding.\n"
+                   "Tap between diamonds to see readings.\n"
+                   "The center line marks the selected finding.\n"
+                   "Each graph covers eight seconds on each side.";
         case View::Readings:
             if (page == 1) return "Port A readings appear above the other readings.\n"
                                   "The U016 shows the lowest and highest temperatures.\n"
@@ -912,7 +1092,7 @@ const char* ui_review_help(int page) {
                    "A dash means no reading.\n"
                    "The radio values show signal changes in dB.\n"
                    "The sound level is relative.\n"
-                   "File paths identify saved photos and audio clips.\n"
+                   "For a saved clip, tap Play sound.\n"
                    "Select Findings to return to the list.";
         case View::Motion:
             if (page) return nullptr;

@@ -22,6 +22,7 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utility>
 
 namespace capture {
 namespace {
@@ -68,10 +69,14 @@ struct Grid {
     uint32_t tick;
     Frame frame;
 };
-enum class Command { Start, List, Open, Replay };
+enum class Command { Start, List, Open, Replay, Media };
 struct Request {
     Command command;
     uint32_t id;
+};
+struct MediaRequest {
+    uint32_t sequence, id, at;
+    bool audio;
 };
 
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
@@ -90,6 +95,10 @@ Thresholds limits;
 std::atomic<uint32_t> legacyId;
 int loadedIndex = -1, loadingIndex = -1;
 unsigned loadedSlot;
+MediaRequest mediaRequest;
+Media loadedMedia;
+ReplayState mediaState = ReplayState::Missing;
+bool mediaQueued;
 
 bool validLimits(const Thresholds &v) {
     return v.sound >= MinThresholds.sound && v.sound <= MaxThresholds.sound &&
@@ -608,13 +617,15 @@ bool loadGrid(uint32_t id, uint32_t at, Trail &trail) {
     return true;
 }
 
-bool mediaPresent(uint32_t id, uint32_t at, bool audio) {
+uint32_t mediaSize(uint32_t id, uint32_t at, bool audio) {
     char path[48];
     mediaPath(id, at, audio, path);
     struct stat info;
-    if (stat(path, &info) || !S_ISREG(info.st_mode)) return false;
-    return audio ? info.st_size > 44 && info.st_size <= 44 + ClipSamples * 2 :
-                   info.st_size == 54 + Width * Height * 3;
+    if (stat(path, &info) || !S_ISREG(info.st_mode)) return 0;
+    if (audio) {
+        if (info.st_size <= 44 || info.st_size > 44 + ClipSamples * 2 || info.st_size % 2) return 0;
+    } else if (info.st_size != 54 + Width * Height * 3) return 0;
+    return info.st_size;
 }
 
 bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
@@ -688,8 +699,8 @@ bool readLog(Session &s, bool full) {
             if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
             if (row.sources) {
                 if (cache->count >= MaxFindings) break;
-                if (row.photo) row.photo = mediaPresent(s.id, row.at, false);
-                if (row.audio) row.audio = mediaPresent(s.id, row.at, true);
+                if (row.photo) row.photo = mediaSize(s.id, row.at, false) != 0;
+                if (row.audio) row.audio = mediaSize(s.id, row.at, true) != 0;
                 if (row.trail && loadedIndex < 0) {
                     row.trail = loadGrid(s.id, row.at, cache->trails[0]);
                     if (row.trail) loadedIndex = cache->count;
@@ -841,6 +852,35 @@ void put32(uint8_t *out, uint32_t value) {
     memcpy(out, &value, 4);
 }
 
+void photoHeader(uint8_t (&header)[54]) {
+    memset(header, 0, sizeof(header));
+    header[0] = 'B';
+    header[1] = 'M';
+    put32(header + 2, 54 + Width * Height * 3);
+    put32(header + 10, 54);
+    put32(header + 14, 40);
+    put32(header + 18, Width);
+    put32(header + 22, Height);
+    header[26] = 1;
+    header[28] = 24;
+    put32(header + 34, Width * Height * 3);
+}
+
+void audioHeader(uint8_t (&header)[44], uint32_t samples) {
+    memset(header, 0, sizeof(header));
+    memcpy(header, "RIFF", 4);
+    put32(header + 4, samples * 2 + 36);
+    memcpy(header + 8, "WAVEfmt ", 8);
+    put32(header + 16, 16);
+    header[20] = header[22] = 1;
+    put32(header + 24, Rate);
+    put32(header + 28, Rate * 2);
+    header[32] = 2;
+    header[34] = 16;
+    memcpy(header + 36, "data", 4);
+    put32(header + 40, samples * 2);
+}
+
 bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
     if (xSemaphoreTake(photoLock, pdMS_TO_TICKS(100)) != pdTRUE) return true;
     Photo &p = photos[second % 3];
@@ -852,15 +892,8 @@ bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
     mediaPath(id, row.at, false, path);
     FILE *file = fopen(path, "wb");
     if (!file) return false;
-    uint8_t header[54] = {'B', 'M'};
-    put32(header + 2, 54 + Width * Height * 3);
-    put32(header + 10, 54);
-    put32(header + 14, 40);
-    put32(header + 18, Width);
-    put32(header + 22, Height);
-    header[26] = 1;
-    header[28] = 24;
-    put32(header + 34, Width * Height * 3);
+    uint8_t header[54];
+    photoHeader(header);
     bool ok = writeBytes(file, header, sizeof(header));
     uint8_t line[Width * 3];
     for (int y = Height - 1; y >= 0 && ok; --y) {
@@ -904,18 +937,8 @@ bool saveAudio(uint32_t id, uint32_t second, Finding &row) {
     mediaPath(id, row.at, true, path);
     FILE *file = fopen(path, "wb");
     if (!file) return false;
-    uint8_t header[44]{};
-    memcpy(header, "RIFF", 4);
-    put32(header + 4, samples * 2 + 36);
-    memcpy(header + 8, "WAVEfmt ", 8);
-    put32(header + 16, 16);
-    header[20] = header[22] = 1;
-    put32(header + 24, Rate);
-    put32(header + 28, Rate * 2);
-    header[32] = 2;
-    header[34] = 16;
-    memcpy(header + 36, "data", 4);
-    put32(header + 40, samples * 2);
+    uint8_t header[44];
+    audioHeader(header, samples);
     row.audio = finish(file, writeBytes(file, header, sizeof(header)) &&
                              writeBytes(file, clip, samples * sizeof(int16_t)));
     return row.audio;
@@ -1115,12 +1138,100 @@ void readReplay(int index) {
     }
 }
 
+bool reviewReady() {
+    return state.selected && !state.loading && !busy.load();
+}
+
+bool mediaCurrent(const MediaRequest &job) {
+    const auto *card = tab5_storage_get_state();
+    if (!card || !card->sd_mounted) return false;
+    Guard lock;
+    return job.sequence == mediaRequest.sequence && reviewReady() && state.selected == job.id;
+}
+
+// Accept only the exact headers that Capture writes. The file size determines the sample count.
+template<size_t N> bool checkHeader(FILE *file, const uint8_t (&expected)[N]) {
+    uint8_t header[N];
+    return fread(header, 1, N, file) == N && !memcmp(header, expected, N);
+}
+
+bool readPhoto(FILE *file, const MediaRequest &job, Media &out) {
+    uint8_t header[54];
+    photoHeader(header);
+    if (!checkHeader(file, header)) return false;
+    uint16_t *pixels = nullptr;
+    if (!reserve(pixels, Width * Height)) return false;
+    out.pixels.reset(pixels);
+    // BMP files store the bottom row first. Each pixel uses blue, green, and red bytes.
+    uint8_t line[Width * 3];
+    for (int y = Height - 1; y >= 0; --y) {
+        if (!mediaCurrent(job) || fread(line, 1, sizeof(line), file) != sizeof(line)) return false;
+        for (int x = 0; x < Width; ++x) {
+            const uint8_t *p = line + x * 3;
+            pixels[y * Width + x] = ((p[2] >> 3) << 11) | ((p[1] >> 2) << 5) | (p[0] >> 3);
+        }
+    }
+    return true;
+}
+
+bool readAudio(FILE *file, const MediaRequest &job, uint32_t samples, Media &out) {
+    uint8_t header[44];
+    audioHeader(header, samples);
+    if (!checkHeader(file, header)) return false;
+    int16_t *data = nullptr;
+    if (!reserve(data, samples)) return false;
+    out.samples.reset(data);
+    while (out.count < samples) {
+        const uint32_t n = std::min<uint32_t>(4096, samples - out.count);
+        if (!mediaCurrent(job) || fread(data + out.count, sizeof(*data), n, file) != n) return false;
+        out.count += n;
+    }
+    return true;
+}
+
+bool loadMedia(const MediaRequest &job, Media &out) {
+    if (!mediaCurrent(job)) return false;
+    const uint32_t size = mediaSize(job.id, job.at, job.audio);
+    if (!size) return false;
+    char path[48];
+    mediaPath(job.id, job.at, job.audio, path);
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    const bool ok = job.audio ? readAudio(file, job, (size - 44) / 2, out) : readPhoto(file, job, out);
+    const bool complete = ok && fgetc(file) == EOF && !ferror(file);
+    return fclose(file) == 0 && complete && mediaCurrent(job);
+}
+
+void readMedia() {
+    MediaRequest job;
+    {
+        Guard lock;
+        mediaQueued = false;
+        if (mediaState != ReplayState::Loading) return;
+        job = mediaRequest;
+    }
+    Media result;
+    const bool ok = loadMedia(job, result);
+    Guard lock;
+    if (mediaRequest.sequence != job.sequence) return;
+    if (ok && reviewReady() && state.selected == job.id) {
+        loadedMedia = std::move(result);
+        mediaState = ReplayState::Ready;
+    } else {
+        mediaState = ReplayState::Missing;
+    }
+}
+
 void worker(void *) {
     Request request;
     while (true) {
         if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE) continue;
         if (request.command == Command::Replay) {
             readReplay(request.id);
+            continue;
+        }
+        if (request.command == Command::Media) {
+            readMedia();
             continue;
         }
         const char *error = nullptr;
@@ -1162,9 +1273,6 @@ bool send(Request request) {
     return false;
 }
 
-bool reviewReady() {
-    return state.selected && !state.loading && !busy.load();
-}
 } // namespace
 
 void init() {
@@ -1178,7 +1286,8 @@ void init() {
         }
         prefs.end();
     }
-    requests = xQueueCreate(2, sizeof(Request));
+    // Reserve one queue slot each for replay, media, and session commands.
+    requests = xQueueCreate(3, sizeof(Request));
     photoLock = xSemaphoreCreateMutex();
     if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
         vQueueDelete(requests);
@@ -1200,6 +1309,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
         wantAudio = audioEnabled;
         stopAt = 0;
     }
+    cancelMedia();
     return send({Command::Start, 0});
 }
 
@@ -1230,6 +1340,7 @@ void refresh() {
         state.loading = true;
         state.error[0] = 0;
     }
+    cancelMedia();
     send({Command::List, 0});
 }
 
@@ -1241,6 +1352,7 @@ bool open(uint32_t id) {
         state.loading = true;
         state.error[0] = 0;
     }
+    cancelMedia();
     return send({Command::Open, id});
 }
 
@@ -1280,6 +1392,50 @@ bool timeline(uint8_t out[320]) {
     if (!reviewReady()) return false;
     memcpy(out, cache->bins, sizeof(cache->bins));
     return true;
+}
+
+bool requestMedia(uint32_t at, bool audio) {
+    Media previous;
+    {
+        Guard lock;
+        if (!reviewReady() || state.temporary || at >= cache->length) return false;
+        const Finding &row = cache->rows[at];
+        if (!row.sources || !(audio ? row.audio : row.photo)) return false;
+        previous = std::move(loadedMedia);
+        mediaRequest = {mediaRequest.sequence + 1, state.selected, at, audio};
+        mediaState = ReplayState::Loading;
+        // A queued command always reads the latest request.
+        if (mediaQueued) return true;
+        mediaQueued = true;
+    }
+    const Request request{Command::Media, 0};
+    if (requests && xQueueSend(requests, &request, 0) == pdTRUE) return true;
+    Guard lock;
+    mediaQueued = false;
+    mediaState = ReplayState::Missing;
+    return false;
+}
+
+ReplayState pollMedia(Media &out) {
+    Media result;
+    {
+        Guard lock;
+        if (!reviewReady()) return ReplayState::Missing;
+        if (mediaState != ReplayState::Ready) return mediaState;
+        result = std::move(loadedMedia);
+        mediaState = ReplayState::Missing;
+    }
+    out = std::move(result);
+    return ReplayState::Ready;
+}
+
+void cancelMedia() {
+    // Free the buffer after the guard releases the lock.
+    Media previous;
+    Guard lock;
+    ++mediaRequest.sequence;
+    mediaState = ReplayState::Missing;
+    previous = std::move(loadedMedia);
 }
 
 ReplayState replay(int index, Replay &out) {

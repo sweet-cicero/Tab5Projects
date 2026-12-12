@@ -1,0 +1,467 @@
+#include "ui_guide.h"
+
+namespace {
+
+using Icon = TraceIcon;
+struct Lesson {
+    Icon icon;
+    const char* screen;
+};
+
+constexpr Lesson lessons[] = {
+    {Icon::Home, "Home"},         {Icon::Camera, "Trap Cam"},   {Icon::Card, "Home"},
+    {Icon::Timer, "Set timer"},   {Icon::Grid, "Options"},      {Icon::Pke, "Capture"},
+    {Icon::Timer, "Capture"},     {Icon::Night, "Capture"},     {Icon::Folder, "Review"},
+    {Icon::Pke, "Review"},        {Icon::Camera, "Motion replay"}, {Icon::Mic, "Review"},
+    {Icon::Grid, "All readings"}, {Icon::Pke, "Alert limits"},  {Icon::Pke, "PKE Meter"},
+    {Icon::Mic, "EVP Lab"},       {Icon::Camera, "Trap Cam"},   {Icon::Note, "Music Box"},
+    {Icon::Radio, "RF & Drain"},  {Icon::Port, "Port A"},       {Icon::Temp, "Thermal sensor"},
+    {Icon::Port, "Tripwire"},     {Icon::Temp, "Thermal sensor"}, {Icon::Folder, "Review"}
+};
+
+// A fixed drawing area keeps the controls at the same size when the tablet turns.
+constexpr int width = 550;
+constexpr int height = 370;
+
+struct Example {
+    int x, y;
+
+    UiRect box(int left, int top, int w, int h) const {
+        return {int16_t(x + left), int16_t(y + top), int16_t(w), int16_t(h)};
+    }
+
+    void text(int left, int top, const char* str, uint16_t color = g_pal.text_primary,
+              BmFontId size = BM_FONT_24, BmTextAlign align = BM_ALIGN_MID_LEFT) const {
+        bm_draw_string(x + left, y + top, str, color, BM_TRANSPARENT_BG, size, align);
+    }
+
+    void icon(Icon id, int left, int top, uint16_t color = g_pal.primary) const {
+        ui_trace_icon(id, x + left, y + top, color, g_pal.bg_panel);
+    }
+
+    void button(int left, int top, int w, const char* title, bool selected = false) const {
+        const auto font = bm_text_width(title, BM_FONT_24) <= w - 24 ? BM_FONT_24 : BM_FONT_18;
+        ui_draw_pill(box(left, top, w, 66), title, g_pal.primary, selected, font);
+    }
+
+    void playSound(int left) const {
+        ui_draw_button(box(left, 299, 268, 66), "Play sound", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        bm_fill_triangle(x + left + 26, y + 319, x + left + 26, y + 345, x + left + 46, y + 332, g_pal.text_dark);
+    }
+
+    void row(int top, const char* name, const char* value, uint16_t color = g_pal.text_primary) const {
+        text(8, top, name, g_pal.text_muted);
+        text(width - 8, top, value, color, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        bm_hline(x, y + top + 34, width, g_pal.line);
+    }
+
+    void reading(int left, int top, int w, const char* name, const char* value, uint16_t color) const {
+        ui_draw_inset(box(left, top, w, 130));
+        text(left + w / 2, top + 32, name, g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        const auto font = bm_text_width(value, BM_FONT_40) <= w - 18 ? BM_FONT_40 : BM_FONT_24;
+        text(left + w / 2, top + 84, value, color, font, BM_ALIGN_MID_CENTER);
+    }
+
+    void plot(int left, int top, int w, int h, uint16_t color, int peak) const {
+        const auto r = box(left, top, w, h);
+        ui_draw_inset(r);
+        for (int i = 1; i < 8; ++i) bm_vline(r.x + w * i / 8, r.y + 1, h - 2, g_pal.bg_track);
+        for (int i = 1; i < 4; ++i) bm_hline(r.x + 1, r.y + h * i / 4, w - 2, g_pal.bg_track);
+        bm_vline(r.x + w / 2, r.y + 1, h - 2, g_pal.text_muted);
+        int lastX = 0, lastY = 0;
+        for (int i = 0; i <= 120; ++i) {
+            const int dx = r.x + 4 + (w - 8) * i / 120;
+            const int noise = (i * 29 + (i / 7) * 3) % 11;
+            const int distance = abs(i - 60);
+            const int rise = distance < 5 ? (5 - distance) * peak / 5 : 0;
+            const int dy = r.y + h - 5 - (h - 10) * (7 + noise + rise) / 100;
+            if (i) bm_draw_thick_line(lastX, lastY, dx, dy, 1, color);
+            lastX = dx;
+            lastY = dy;
+        }
+    }
+
+    void home() const;
+    void camera(bool motion) const;
+    void grid(bool thermal) const;
+    void spectrum() const;
+    void socket() const;
+    void draw(int lesson) const;
+};
+
+void Example::home() const {
+    button(0, 0, 184, "How to use");
+    icon(Icon::Folder, 233, 33);
+    text(259, 33, "Review");
+    icon(Icon::Help, 425, 33);
+    text(450, 33, "Help");
+    const char* names[] = {"HOME", "PKE", "EVP", "BOX", "CAM", "RF", "PORT A"};
+    for (int i = 0; i < 7; ++i) {
+        const int cx = 39 + 78 * i;
+        const auto color = i ? g_pal.text_primary : g_pal.primary;
+        icon(Icon(i), cx, 103, color);
+        text(cx, 134, names[i], color, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        if (i) bm_vline(x + cx - 39, y + 84, 64, g_pal.line);
+    }
+    bm_fill_rect(x, y + 151, 78, 4, g_pal.primary);
+    const uint16_t colors[] = {g_pal.secondary, g_pal.amber, g_pal.primary, g_pal.text_muted};
+    const char* signals[] = {"SOUND", "VIBRATION", "MOTION", "RADIO"};
+    for (int i = 0; i < 4; ++i) {
+        text(4, 188 + i * 48, signals[i], colors[i], BM_FONT_18);
+        plot(114, 168 + i * 48, 216, 39, colors[i], i < 2 ? 76 : 0);
+    }
+    text(447, 202, "CAPTURE", g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_CENTER);
+    icon(Icon::Card, 447, 256, g_pal.secondary);
+    text(447, 315, "Card ready", g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_CENTER);
+}
+
+void Example::camera(bool motion) const {
+    button(0, 0, 268, motion ? "Motion glow" : "Trap Cam", motion);
+    button(282, 0, 268, motion ? "Arm trap" : "Live view", !motion);
+    const int left = x + 2, top = y + 87;
+    const auto wall = g_pal.bg_elevated, edge = g_pal.text_muted;
+    bm_fill_rect(left, top, 546, 218, wall);
+    bm_fill_rect(left, top + 172, 546, 46, g_pal.bg_inset);
+    bm_hline(left, top + 172, 546, edge);
+    bm_fill_rect(left + 276, top + 19, 120, 155, g_pal.bg_topbar);
+    bm_draw_rect(left + 276, top + 19, 120, 155, edge);
+    bm_draw_rect(left + 286, top + 29, 100, 145, g_pal.line);
+    bm_fill_circle(left + 372, top + 103, 5, g_pal.amber);
+    for (int i = 0; i < 2; ++i)
+        bm_draw_rect(left + 302, top + 42 + 63 * i, 68, 53, g_pal.line);
+    const int lamp = left + 192;
+    for (int i = 5; i > 0; --i)
+        bm_fill_circle(lamp, top + 84, 12 * i, bm_blend565(g_pal.amber, wall, 74 - i * 12));
+    bm_fill_rect(lamp - 2, top + 72, 5, 106, edge);
+    bm_fill_rect(lamp - 24, top + 176, 48, 5, edge);
+    bm_fill_triangle(lamp - 35, top + 78, lamp + 35, top + 78, lamp, top + 20, g_pal.amber);
+    bm_fill_rect(lamp - 10, top + 20, 21, 18, wall);
+    for (int i = 0; i < 4; ++i) {
+        const int a = left + (i & 1 ? 534 : 12), b = top + (i & 2 ? 206 : 12);
+        bm_fill_rect(a - (i & 1 ? 22 : 0), b, 24, 3, g_pal.primary);
+        bm_fill_rect(a, b - (i & 2 ? 22 : 0), 3, 24, g_pal.primary);
+    }
+    if (motion) {
+        const auto glow = g_pal.secondary;
+        bm_fill_round_rect(left + 262, top + 95, 99, 91, 20, glow);
+        bm_fill_rect(left + 286, top + 159, 56, 59, glow);
+        for (int i = 0; i < 4; ++i) {
+            const int tip = top + 30 + (i * 2 - 3) * (i * 2 - 3) * 3;
+            bm_draw_thick_line(left + 273 + i * 25, tip, left + 273 + i * 25, top + 116, 9, glow);
+        }
+        bm_draw_thick_line(left + 241, top + 119, left + 285, top + 168, 12, glow);
+        text(0, 344, "Motion  20%", g_pal.amber);
+        ui_draw_gauge_bar(x + 185, y + 339, 192, 10, 0.20f, g_pal.amber);
+        text(width, 344, "Photo", g_pal.primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    } else {
+        const int leg = left + 83;
+        for (int i = -1; i <= 1; ++i)
+            bm_draw_thick_line(leg, top + 130, leg + i * 52, top + 192, 2, edge);
+        bm_fill_round_rect(leg - 56, top + 46, 112, 74, 7, g_pal.bg_ink);
+        bm_stroke_round_rect2(leg - 56, top + 46, 112, 74, 7, g_pal.primary);
+        bm_fill_circle(leg + 44, top + 83, 5, g_pal.amber);
+        bm_draw_rect(leg - 20, top + 59, 33, 48, edge);
+        bm_fill_circle(leg + 5, top + 84, 3, g_pal.amber);
+        bm_fill_rect(leg - 2, top + 120, 5, 13, edge);
+        icon(Icon::Camera, 20, 344);
+        text(46, 344, "Live camera");
+        text(width, 344, "Manual", g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    }
+}
+
+// Draw one example hand at the resolution of each sensor.
+void Example::grid(bool thermal) const {
+    const int cols = thermal ? 32 : 24, rows = thermal ? 24 : 14;
+    const int cell = thermal ? 11 : 14;
+    const int left = x + (width - cols * cell) / 2, top = y + (thermal ? 3 : 85);
+    auto spot = [](float u, float v) { return expf(-u * u - v * v); };
+    for (int j = 0; j < rows; ++j) {
+        for (int i = 0; i < cols; ++i) {
+            const float u = (i - cols / 2) * 24.0f / rows;
+            const float v = j * 24.0f / rows;
+            float heat = spot(u / 4, (v - 14) / 5) + 0.65f * spot(u / 2.4f, (v - 22) / 6);
+            heat += 0.6f * spot((u + 0.6f * v - 2) / 1.3f, (v - 12) / 3);
+            for (int k = 0; k < 4; ++k)
+                heat += 0.8f * spot((u + 3.3f - k * 2.1f) / 0.9f, (v - 7 - (k == 3)) / (3.6f + k % 2));
+            auto color = thermal ? g_pal.bg_track : g_pal.bg_inset;
+            if (thermal && heat < 0.06f)
+                color = bm_blend565(g_pal.primary, color, 44);
+            else
+                color = bm_blend565(thermal || heat > 0.9f ? g_pal.amber : g_pal.secondary,
+                                    color, uint8_t(ui_clampf(heat * 325, 0, 255)));
+            bm_fill_rect(left + i * cell, top + j * cell, cell - 1, cell - 1, color);
+        }
+    }
+    if (thermal) {
+        text(0, 325, "Lowest temperature");
+        text(width, 325, "20.9 C", g_pal.primary, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+    } else {
+        button(0, 0, width, "Motion replay", true);
+        button(0, 299, 171, "Before");
+        button(183, 299, 184, "At trigger", true);
+        button(379, 299, 171, "After");
+    }
+}
+
+void Example::spectrum() const {
+    ui_draw_inset(box(0, 0, width, 174));
+    for (int i = 0; i < 134; ++i) {
+        const int band = (i < 67 ? 129 : 50) + bm_sin_q14(i * 6) * 7 / 16384;
+        const int gain = i % 67 < 5 || i % 67 > 59 ? 68 : 235;
+        for (int j = -6; j <= 6; ++j) {
+            const auto color = bm_blend565(abs(j) < 2 ? g_pal.secondary : g_pal.primary,
+                                           g_pal.bg_inset, gain * (7 - abs(j)) / 7);
+            bm_fill_rect(x + 7 + i * 4, y + band + 4 * j, 4, 4, color);
+        }
+    }
+    button(0, 208, width, "Record 5 s", true);
+    button(0, 299, 171, "Play 1x");
+    button(183, 299, 184, "Play 0.5x");
+    button(379, 299, 171, "Reverse");
+}
+
+void Example::socket() const {
+    const auto red = BM_RGB565(246, 57, 68);
+    ui_draw_inset(box(0, 0, width, 158));
+    bm_draw_circle(x + 115, y + 79, 40, g_pal.text_muted);
+    bm_draw_circle(x + 115, y + 79, 36, g_pal.line);
+    bm_fill_circle(x + 115, y + 79, 22, g_pal.bg_track);
+    bm_fill_rect(x + 220, y + 26, 226, 106, red);
+    bm_fill_rect(x + 232, y + 38, 202, 82, BM_RGB565(77, 11, 20));
+    for (int i = 0; i < 4; ++i) bm_fill_rect(x + 252 + i * 48, y + 62, 16, 34, g_pal.text_primary);
+    for (int i = 0; i < 2; ++i) bm_fill_rect(x + 260 + i * 122, y + 106, 24, 26, g_pal.bg_inset);
+    icon(Icon::Port, 20, 216);
+    text(54, 216, "Sensor connected", g_pal.secondary);
+    button(312, 181, 164, "Bench sim");
+    text(542, 214, "OFF", g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    button(0, 294, 155, "EMF meter");
+    button(168, 294, 218, "Thermal sensor", true);
+    button(399, 294, 151, "Tripwire");
+}
+
+void Example::draw(int lesson) const {
+    const auto fg = g_pal.text_primary, muted = g_pal.text_muted;
+    const auto blue = g_pal.primary, green = g_pal.secondary, gold = g_pal.amber;
+    switch (lesson) {
+    case 1:
+        home();
+        break;
+    case 2:
+        camera(false);
+        break;
+    case 3:
+        icon(Icon::Card, 28, 38, green);
+        text(60, 38, "Card ready", green);
+        button(322, 5, 228, "Review");
+        bm_hline(x, y + 102, width, g_pal.line);
+        icon(Icon::Card, 28, 164, gold);
+        text(60, 164, "Check card", gold);
+        button(322, 131, 228, "Refresh", true);
+        ui_draw_inset(box(0, 254, width, 102));
+        icon(Icon::Timer, 32, 305);
+        text(64, 305, "1 min test");
+        text(480, 305, "Memory only", gold, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        icon(Icon::Next, 518, 305);
+        break;
+    case 4:
+        button(0, 0, 268, "Until I stop");
+        button(282, 0, 268, "Set timer", true);
+        for (int i = 0; i < 2; ++i) {
+            const int left = 286 * i;
+            text(left + 132, 124, i ? "Minutes" : "Hours", muted, BM_FONT_24, BM_ALIGN_MID_CENTER);
+            button(left, 163, 68, "-");
+            text(left + 132, 196, i ? "01" : "00", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
+            button(left + 196, 163, 68, "+");
+        }
+        button(0, 299, 268, "Cancel");
+        button(282, 299, 268, "Use timer", true);
+        break;
+    case 5:
+        for (int i = 0; i < 2; ++i) {
+            const int top = i * 132;
+            ui_draw_inset(box(0, top, width, 112));
+            icon(i ? Icon::Mic : Icon::Camera, 34, top + 56);
+            text(70, top + 56, i ? "Save sound clips" : "Save photos");
+            button(394, top + 23, 132, "OFF");
+        }
+        button(0, 299, 268, "Cancel");
+        button(282, 299, 268, "Apply", true);
+        break;
+    case 6:
+        row(30, "CAPTURE", "Card ready", green);
+        button(0, 91, width, "ARM ALL SENSORS", true);
+        bm_fill_circle(x + 130, y + 124, 8, g_pal.text_dark);
+        text(275, 204, "TIME LEFT", muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        text(275, 254, "00:00:24", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
+        ui_draw_gauge_bar(x, y + 292, width, 6, 0.6f, blue);
+        text(8, 340, "Findings");
+        text(542, 340, "2", green, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        break;
+    case 7: {
+        button(0, 0, width, "ARM ALL SENSORS", true);
+        const char* times[] = {"10 s", "30 s", "60 s"};
+        const char* actions[] = {"Wave", "Tap the table", "Review"};
+        const Icon icons[] = {Icon::Camera, Icon::Pke, Icon::Folder};
+        text(78, 109, "Elapsed", muted, BM_FONT_18);
+        bm_fill_rect(x + 36, y + 163, 4, 164, g_pal.line);
+        for (int i = 0; i < 3; ++i) {
+            const int top = 163 + 82 * i;
+            bm_fill_circle(x + 38, y + top, 10, blue);
+            text(78, top, times[i], blue, BM_FONT_40);
+            icon(icons[i], 260, top);
+            text(296, top, actions[i]);
+        }
+        break;
+    }
+    case 8:
+        button(0, 0, 268, "Until I stop", true);
+        button(282, 0, 268, "Set timer");
+        icon(Icon::Night, 144, 142);
+        text(180, 142, "TIME RUNNING", muted);
+        text(275, 211, "01:08:16", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
+        ui_draw_button(box(0, 290, width, 76), "STOP AND SAVE", gold, g_pal.text_dark, false, BM_FONT_24);
+        break;
+    case 9:
+        button(0, 0, 268, "Last capture");
+        button(282, 0, 268, "Review");
+        icon(Icon::Folder, 28, 140);
+        text(64, 140, "19:31:00", blue, BM_FONT_40);
+        icon(Icon::Next, 526, 140);
+        reading(0, 207, 268, "Length", "00:01:00", fg);
+        reading(282, 207, 268, "Findings", "2", green);
+        button(319, 106, 174, "Sessions", true);
+        break;
+    case 10:
+    case 24:
+        text(8, 35, lesson == 10 ? "19:31:10" : "19:25:10", blue, BM_FONT_40);
+        if (lesson == 10) {
+            button(222, 0, 176, "Timeline");
+            button(412, 0, 138, "Star");
+        } else {
+            button(358, 0, 192, "Port A", true);
+        }
+        plot(0, 95, width, 102, blue, 65);
+        bm_fill_triangle(x + 263, y + 99, x + 287, y + 99, x + 275, y + 87, gold);
+        bm_fill_triangle(x + 263, y + 99, x + 287, y + 99, x + 275, y + 111, gold);
+        row(241, "Motion", "24%", blue);
+        if (lesson == 10) {
+            playSound(0);
+            button(282, 299, 268, "View photo");
+            icon(Icon::Camera, 306, 332);
+        } else {
+            icon(Icon::Port, 22, 328);
+            text(56, 328, "ToF");
+            text(542, 328, "550 mm", gold, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        }
+        break;
+    case 11:
+        grid(false);
+        break;
+    case 12:
+        button(0, 0, 207, "2+ sensors", true);
+        text(536, 33, "19:31:30", blue, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        for (int i = 0; i < 2; ++i) {
+            const int top = 98 + 100 * i;
+            text(0, top + 15, i ? "Vibration" : "Sound", i ? gold : green);
+            text(0, top + 54, i ? "99 mg" : "69 dB");
+            plot(160, top, 390, 74, i ? gold : green, 77);
+        }
+        button(0, 299, 268, "All");
+        playSound(282);
+        break;
+    case 13:
+        button(0, 0, 268, "All readings", true);
+        button(282, 0, 268, "Findings");
+        reading(0, 116, 268, "Motion", "0%", blue);
+        reading(282, 116, 268, "Brightness", "55%", fg);
+        button(0, 299, 268, "-1 s");
+        button(282, 299, 268, "+1 s");
+        break;
+    case 14:
+        for (int i = 0; i < 2; ++i) {
+            const int top = 24 + 124 * i;
+            icon(i ? Icon::Timer : Icon::Mic, 18, top + 33);
+            text(50, top + 33, i ? "Wait time" : "Sound");
+            button(226, top, 66, "-");
+            text(388, top + 33, i ? "8 s" : "15 dB", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
+            button(484, top, 66, "+");
+            bm_hline(x, y + top + 94, width, g_pal.line);
+        }
+        button(0, 299, 171, "Cancel");
+        button(183, 299, 184, "Defaults");
+        button(379, 299, 171, "Apply", true);
+        break;
+    case 15:
+        text(6, 28, "36 / 100", blue, BM_FONT_40);
+        text(542, 28, "Peak  73", fg, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        for (int i = 0; i < 5; ++i)
+            bm_fill_rect(x + 112 * i, y + 83, 102, 24, i < 2 ? green : g_pal.bg_track);
+        plot(0, 132, width, 125, blue, 65);
+        button(0, 299, 268, "Hold");
+        button(282, 299, 268, "Zero");
+        break;
+    case 16:
+        spectrum();
+        break;
+    case 17:
+        camera(true);
+        break;
+    case 18:
+        button(0, 0, 171, "Light");
+        button(183, 0, 184, "Medium", true);
+        button(379, 0, 171, "Heavy");
+        text(275, 99, "45 mg", blue, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        plot(0, 139, width, 88, gold, 77);
+        for (int i = 4; i < width - 12; i += 18) bm_hline(x + i, y + 187, 10, muted);
+        text(0, 260, "Peak  102 mg", gold);
+        text(width, 260, "3 s timer", muted, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        button(0, 299, width, "Arm music box", true);
+        break;
+    case 19:
+        row(34, "Wi-Fi signal change", "1 dB", blue);
+        row(119, "Power drain", "3137 mW", gold);
+        row(204, "Chip temperature", "31.8 C", green);
+        button(0, 299, 268, "Rescan 2.4 GHz");
+        button(282, 299, 268, "Lock baseline", true);
+        break;
+    case 20:
+        socket();
+        break;
+    case 21:
+        grid(true);
+        break;
+    case 22:
+        button(0, 0, 268, "Tripwire", true);
+        button(282, 0, 268, "Arm tripwire");
+        text(8, 143, "Base  1250 mm", blue);
+        text(542, 143, "550 mm", gold, BM_FONT_40, BM_ALIGN_MID_RIGHT);
+        bm_fill_rect(x + 16, y + 225, 518, 5, g_pal.line);
+        bm_fill_rect(x + 16, y + 225, 142, 5, gold);
+        bm_fill_circle(x + 158, y + 227, 12, gold);
+        bm_fill_rect(x + 338, y + 194, 4, 66, blue);
+        text(275, 323, "Crossing detected", gold, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        break;
+    case 23:
+        button(0, 0, 268, "Thermal sensor", true);
+        text(542, 35, "U028 NCIR", blue, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        reading(0, 112, width, "Object temperature", "26.7 C", blue);
+        row(310, "Ambient", "22.4 C");
+        break;
+    }
+}
+} // namespace
+
+TraceIcon ui_guide_icon(int lesson) {
+    return lessons[lesson - 1].icon;
+}
+
+void ui_guide_example(const UiRect& panel, int lesson) {
+    ui_draw_panel(panel, g_pal.secondary);
+    const int x = panel.x + (panel.w - width) / 2;
+    const auto& info = lessons[lesson - 1];
+    ui_trace_icon(info.icon, x + 16, panel.y + 38, g_pal.secondary, g_pal.bg_panel);
+    bm_draw_string(x + 48, panel.y + 38, "Example", g_pal.secondary, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_LEFT);
+    bm_draw_string(x + width, panel.y + 38, info.screen, g_pal.text_muted, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    bm_hline(x, panel.y + 70, width, g_pal.line);
+    Example{x, panel.y + 70 + (panel.h - 70 - height) / 2}.draw(lesson);
+}

@@ -1,10 +1,28 @@
-#include "capture.cpp"
+#include "hal_internal.h"
+#include "tab5_capture.h"
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <set>
 
+// Run a UI action or remove the card during a media read.
+static void (*duringRead)();
+static size_t checkedRead(void *data, size_t size, size_t count, FILE *file) {
+    size_t n = fread(data, size, count, file);
+    if (duringRead && size * count > 1000) {
+        auto action = duringRead;
+        duringRead = nullptr;
+        action();
+    }
+    return n;
+}
+#define fread checkedRead
+#include "capture.cpp"
+#undef fread
+
 using namespace capture;
 namespace fs = std::filesystem;
+static uint16_t image[Width * Height];
 
 void vTaskDelay(int ms) {
     if (ms == 1)
@@ -20,7 +38,7 @@ void vTaskDelay(int ms) {
     uint8_t levels[24 * 14];
     memset(levels, 125, sizeof(levels));
     memset(levels, 255, rows * 24);
-    camera(nullptr, levels);
+    camera(needsPhoto() ? image : nullptr, levels);
     acceleration(0, 0, pulse ? 1.125f : 1.f);
     radio(false, true, 1, pulse ? -35 : -55);
     radio(true, true, 1, pulse ? -75 : -55);
@@ -184,6 +202,98 @@ static void checkLegacyGrid() {
     assert(!frame(0, 6, g) && !frame(0, 15, g));
 }
 
+static void checkMedia() {
+    for (size_t i = 0; i < Width * Height; ++i) image[i] = uint16_t(i);
+    assert(start(8, true, true));
+    waitWorker();
+    const uint32_t id = status().id;
+    Media photo, clip;
+    assert(!requestMedia(0, true) && !requestMedia(8, false));
+    assert(requestMedia(4, false) && pollMedia(photo) == ReplayState::Loading);
+    assert(!status().loading && findingCount() == 1);
+    waitWorker();
+    assert(pollMedia(photo) == ReplayState::Ready && photo.pixels && !photo.samples);
+    assert(!memcmp(image, photo.pixels.get(), sizeof(image)));
+    assert(pollMedia(photo) == ReplayState::Missing && photo.pixels);
+
+    // A replacement request uses the same queue slot.
+    assert(requestMedia(4, false) && requestMedia(4, true));
+    waitWorker();
+    assert(pollMedia(clip) == ReplayState::Ready && clip.samples && !clip.pixels);
+    assert(clip.count > 2 && clip.count <= ClipSamples && clip.samples[0] == 0);
+    assert(clip.samples[clip.count - 2] == -12000 && clip.samples[clip.count - 1] == 12000);
+    // A late result from the photo read must not overwrite the audio request.
+    assert(requestMedia(4, false));
+    duringRead = [] { assert(requestMedia(4, true)); };
+    waitWorker();
+    assert(!duringRead && pollMedia(clip) == ReplayState::Ready && clip.samples && !clip.pixels);
+    assert(requestMedia(4, true));
+    cancelMedia();
+    waitWorker();
+    assert(pollMedia(clip) == ReplayState::Missing);
+    assert(requestMedia(4, true));
+    duringRead = cancelMedia;
+    waitWorker();
+    assert(!duringRead && pollMedia(clip) == ReplayState::Missing);
+    assert(requestMedia(4, false));
+    duringRead = [] { SD_MMC.sd_mounted = false; };
+    waitWorker();
+    assert(!duringRead && pollMedia(photo) == ReplayState::Missing);
+    SD_MMC.sd_mounted = true;
+    assert(requestMedia(4, false));
+    waitWorker();
+    cancelMedia();
+    assert(pollMedia(photo) == ReplayState::Missing);
+
+    for (bool audio : {false, true}) {
+        char path[48];
+        mediaPath(id, 4, audio, path);
+        auto reject = [&] {
+            Media bad;
+            assert(requestMedia(4, audio));
+            waitWorker();
+            assert(pollMedia(bad) == ReplayState::Missing && !bad.pixels && !bad.samples);
+        };
+        // Keep the size constant while the test changes each header field.
+        const int bytes = audio ? 44 : 54;
+        for (int i = 0; i < bytes; ++i) {
+            std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekg(i);
+            const int old = file.get();
+            assert(old != EOF);
+            file.seekp(i);
+            file.put(char(old ^ 0x80)).flush();
+            reject();
+            file.seekp(i);
+            file.put(char(old));
+        }
+        const auto size = fs::file_size(path);
+        fs::resize_file(path, size + 2);
+        reject();
+        fs::resize_file(path, size - 2);
+        reject();
+        fs::resize_file(path, size);
+        if (audio) {
+            fs::resize_file(path, size - 1);
+            reject();
+            fs::resize_file(path, 44);
+            reject();
+            fs::resize_file(path, 44 + 2 * ClipSamples + 2);
+            reject();
+            fs::remove(path);
+            reject();
+        }
+    }
+
+    // Capture cancels a pending read. The caller still owns each completed result.
+    assert(requestMedia(4, false));
+    duringRead = [] { assert(start(6) && !requestMedia(4, true)); };
+    waitWorker();
+    assert(!duringRead && status().id != id && status().saved == 6);
+    assert(pollMedia(photo) == ReplayState::Missing && !memcmp(image, photo.pixels.get(), sizeof(image)));
+    assert(clip.samples[clip.count - 1] == 12000);
+}
+
 int main() {
     Preferences saved;
     assert(saved.begin("ghosttrap", false));
@@ -193,6 +303,7 @@ int main() {
     waitWorker();
     checkThresholds();
     checkGrids();
+    checkMedia();
     checkLegacyGrid();
-    puts("Threshold and replay checks passed");
+    puts("Threshold, replay, and media checks passed");
 }

@@ -332,6 +332,14 @@ void                      tab5_audio_set_volume(uint8_t volume_0_255);
 uint8_t                   tab5_audio_get_volume(void);
 void                      tab5_audio_reset_claps(void);
 
+// Review copies up to five seconds of 16 kHz mono PCM before this call returns.
+// A true result means the audio worker accepted the clip.
+bool tab5_audio_play_clip(const int16_t* samples, uint32_t count);
+void tab5_audio_stop_clip(void);
+// Playback includes the time in the queue and the return to microphone input.
+bool tab5_audio_clip_playing(void);
+bool tab5_audio_clip_failed(void);
+
 /* Power, RTC, MicroSD & Grove/USB/RS-485 Expansion */
 const tab5_power_state_t*     tab5_power_get_state(void);
 void                          tab5_power_set_charging(bool enable);

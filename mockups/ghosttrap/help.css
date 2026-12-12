@@ -38,3 +38,46 @@
 .portrait .help-pop.wide footer { grid-column: 1/-1; grid-row: 3; }
 .portrait .help-pop.wide p { margin-block: 13px; }
 .portrait .help-pop.wide .pad { height: 71px; }
+
+.system-actions .how-key {
+  color: var(--a); border: 1px solid var(--a); background: var(--weak);
+  font-size: 22px; padding-inline: 20px; margin-right: 9px;
+}
+.portrait[data-tool="home"] .tool-title h2 { display: none; }
+.portrait .system-actions .how-key { padding-inline: 13px; margin-right: 5px; }
+.tab5-guide {
+  position: absolute; inset: 0; margin: auto; width: 970px; height: max-content;
+  padding: 24px 34px 32px; background: var(--bg); border: 2px solid var(--a);
+  box-shadow: 0 0 0 1900px rgb(0 4 8 / 81%); text-transform: none;
+}
+.tab5-guide header, .tab5-guide footer { display: flex; align-items: center; gap: 18px; }
+.tab5-guide header { padding-bottom: 17px; border-bottom: 1px solid var(--line); }
+.tab5-guide h2 { font-size: 35px; color: var(--a); }
+.tab5-guide header span { font: 500 23px var(--mono); color: var(--dim); }
+.tab5-guide .pad { font-size: 26px; min-height: 70px; padding-inline: 19px; text-transform: none; letter-spacing: 0; }
+.tab5-guide .ic { width: 29px; height: 29px; }
+.tab5-guide header .pad { margin-left: auto; min-height: 60px; font-size: 24px; }
+.tab5-guide > p { margin: 15px 0 21px; font-size: 25px; }
+.tab5-guide:has(.guide-topics) { width: 1214px; }
+.guide-topics { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.guide-topics .pad { justify-content: start; white-space: normal; text-align: left; min-height: 84px; padding: 0 14px; gap: 11px; }
+.guide-topics .ic { margin-left: auto; }
+.guide-topics span { font: 500 22px var(--mono); color: var(--a); }
+#guide-page { padding: 28px 0 31px; font-size: 33px; line-height: 1.45; }
+#guide-page h3 { font-size: 42px; margin-bottom: 12px; }
+#guide-page p:last-child {
+  margin-top: 21px; padding: 12px 17px; color: var(--a); background: var(--weak);
+  border-left: 5px solid currentColor; font-weight: 700;
+}
+.tab5-guide footer .pad { flex: 1; min-height: 80px; font-size: 29px; }
+.portrait .tab5-guide, .portrait .tab5-guide:has(.guide-topics) { width: 672px; padding-inline: 25px; }
+.portrait .guide-topics { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.portrait .tab5-guide .pad { min-height: 75px; font-size: 30px; }
+.portrait .guide-topics .pad { min-height: 115px; text-wrap: balance; }
+.portrait .guide-topics .ic { display: none; }
+.portrait .tab5-guide h2 { font-size: 32px; }
+.portrait .tab5-guide header .pad { padding-inline: 14px; font-size: 26px; }
+.portrait .tab5-guide > p { font-size: 28px; }
+.portrait #guide-page { font-size: 35px; line-height: 1.27; }
+.portrait #guide-page p + p { margin-top: 21px; }
+.portrait .tab5-guide footer .pad { min-height: 92px; }

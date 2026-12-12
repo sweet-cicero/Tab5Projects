@@ -28,6 +28,7 @@
       <div class="tool-title">${icon(active.id)}<h2>${s.tool === 'home' ? 'GhostTrap' : active.name}</h2></div>
       <div class="system-tag">${led}${status}</div>
       <div class="system-actions">
+        ${s.tool === 'home' ? '<button class="pad how-key" data-act="guide" aria-haspopup="dialog">How to use</button>' : ''}
         ${!['pke','home'].includes(s.tool) ? action('setup','Capture','rec','quick-capture') : ''}
         <button class="evidence" data-act="sessions">${icon('folder')}Review <b>${two(s.records.length)}</b></button>
         ${action('help','Help','help','help-key')}

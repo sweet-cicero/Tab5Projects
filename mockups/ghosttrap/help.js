@@ -203,13 +203,23 @@
   }
 
   function createHelp(root, s, cue) {
+    const pages = Ghost.guidePages.map(page => page.split('\n'));
     const popup = document.createElement('section');
     popup.className = 'help-layer';
     popup.setAttribute('role','dialog');
     popup.setAttribute('aria-modal','true');
-    popup.setAttribute('aria-label','Screen help');
-    let index = 0, view = '';
+    let index = 0, view = '', guide = false;
     const key = () => s.tool+'-'+s.captureView+'-'+s.panel+'-'+s.asleep;
+
+    function open(isGuide) {
+      guide=isGuide;
+      popup.setAttribute('aria-label',guide?'How to use your Tab5':'Screen help');
+      if (!s.helpOpen) view=key();
+      s.helpOpen=true;
+      const parent=root.querySelector('.overlay') || root.querySelector('.console');
+      parent.inert=true;
+      if (!popup.isConnected) root.append(popup);
+    }
 
     function close(focus=true) {
       if (!s.helpOpen) return;
@@ -217,17 +227,47 @@
       popup.remove();
       const parent=root.querySelector('.overlay') || root.querySelector('.console');
       parent.inert=false;
-      if (focus) parent.querySelector('.help-key')?.focus({preventScroll:true});
+      if (focus) parent.querySelector(guide?'.how-key':'.help-key')?.focus({preventScroll:true});
+    }
+
+    function showGuide(n=-1) {
+      const topic=s.helpOpen && index>=0 ? index : 0;
+      open(true);
+      index=n;
+      const last=n===pages.length-1;
+      const [title,...lines]=pages[n] || [];
+      const content=n<0 ? `
+        <p>Pick a topic. For the browser controls, tap Help.</p>
+        <div class="guide-topics">${pages.map(([name],i)=>`
+          <button class="pad" data-tip="topic" data-page="${i}">
+            <span>${two(i+1)}</span>${name}${icon('right')}
+          </button>`).join('')}
+        </div>` : `
+        <div id="guide-page">
+          <h3>${title}</h3>
+          ${lines.map(line=>`<p>${line}</p>`).join('')}
+        </div>
+        <footer>
+          <button data-tip="back" class="pad" ${n===0?'disabled':''}>${icon('left')}Back</button>
+          <button data-tip="topics" class="pad">${icon('log')}Topics</button>
+          <button data-tip="next" class="pad primary" aria-describedby="guide-page">
+            ${last?'Done':'Next'}${icon(last?'tick':'right')}
+          </button>
+        </footer>`;
+      popup.innerHTML=`<div class="tab5-guide">
+        <header><h2>How to use your Tab5</h2>${n<0?'':`<span>${n+1} / ${pages.length}</span>`}
+          <button data-tip="exit" class="pad">${icon('close')}Close</button>
+        </header>
+        ${content}
+      </div>`;
+      const focus=n<0 ? popup.querySelectorAll('[data-page]')[topic] : popup.querySelector('[data-tip="next"]');
+      focus.focus({preventScroll:true});
     }
 
     function show(n=0) {
-        const items=helpItems(root,s);
+      const items=helpItems(root,s);
       if (!items.length) { close(); return; }
-      if (!s.helpOpen) view=key();
-      s.helpOpen=true;
-      const parent=root.querySelector('.overlay') || root.querySelector('.console');
-      parent.inert=true;
-      if (!popup.isConnected) root.append(popup);
+      open(false);
       index=Math.max(0,Math.min(n,items.length-1));
       const item=items[index];
       const bounds=root.getBoundingClientRect();
@@ -271,15 +311,22 @@
 
     function step(delta) {
       const next=index+delta;
-      if (next >= popup.querySelector('select').options.length) close();
+      if (guide && index<0) return;
+      if (next >= (guide?pages.length:popup.querySelector('select').options.length)) close();
+      else if (guide) showGuide(Math.max(0,next));
       else show(next);
       cue('select');
     }
 
     popup.addEventListener('click',e=>{
       e.stopPropagation();
-      const name=e.target.closest('button')?.dataset.tip;
+      const button=e.target.closest('button');
+      const name=button?.dataset.tip;
       if (name==='exit' || e.target===popup) close();
+      if (name==='topic' || name==='topics') {
+        showGuide(name==='topic'?Number(button.dataset.page):-1);
+        cue('select');
+      }
       if (name==='next') step(1);
       if (name==='back') step(-1);
     });
@@ -296,6 +343,12 @@
         const start=controls.indexOf(document.activeElement);
         controls[(start+controls.length+(e.shiftKey?-1:1))%controls.length].focus({preventScroll:true});
       } else if (e.target.nodeName==='SELECT') return true;
+      else if (guide && index<0 && e.key.startsWith('Arrow')) {
+        const row=s.portrait?2:3;
+        const move={ArrowUp:-row,ArrowDown:row,ArrowLeft:-1,ArrowRight:1}[e.key];
+        const target=Number(e.target.dataset.page)+move;
+        popup.querySelectorAll('[data-page]')[target]?.focus({preventScroll:true});
+      }
       else if (e.key==='ArrowRight') step(1);
       else if (e.key==='ArrowLeft') step(-1);
       else return true;
@@ -303,10 +356,11 @@
       return true;
     }
 
-    return { show,close,keydown,refresh() {
+    return { show,showGuide,close,keydown,refresh() {
       if (!s.helpOpen) return;
-      if (view===key()) show(index);
-      else close();
+      if (view!==key()) close();
+      else if (guide) showGuide(index);
+      else show(index);
     } };
   }
 

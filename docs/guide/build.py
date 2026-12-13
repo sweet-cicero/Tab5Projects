@@ -1,0 +1,847 @@
+"""Build the US Letter edition with the original artwork and native Trace View screens."""
+import os
+from functools import lru_cache
+from pathlib import Path
+
+from reportlab import rl_config
+from reportlab.lib.colors import HexColor
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
+
+HERE = Path(__file__).resolve().parent
+# Keep the compressed photos and fonts in binary streams for a smaller print file.
+rl_config.useA85 = False
+OUT = HERE.parents[1] / "output/pdf/Ghost-Trap-Field-Guide.pdf"
+OUT.parent.mkdir(exist_ok=True, parents=True)
+FONT = Path(os.getenv("GUIDE_FONTS", "/usr/share/fonts/TTF"))
+for name, file in {
+    "R": "OpenSans-Regular", "B": "OpenSans-Bold", "X": "OpenSans-ExtraBold",
+    "C": "OpenSans-CondensedExtraBold", "M": "JetBrainsMonoNerdFont-Bold",
+}.items():
+    pdfmetrics.registerFont(TTFont(name, str(FONT / (file + ".ttf"))))
+c = Canvas(str(OUT), pagesize=(612, 792), invariant=1, pageCompression=1, lang="en-US")
+c.setTitle("Ghost Trap | Field guide for the M5Stack Tab5")
+c.setAuthor("Official DON-tech")
+c.setSubject("Capture, Review, Port A, Windows and Linux")
+c.setViewerPreference("Duplex", "DuplexFlipLongEdge")
+navy, ink, teal = "#092B43", "#16394D", "#006E71"
+slate, line, ice = "#446172", "#BAD3D8", "#E8F6F4"
+gold, wheat, white, red = "#995000", "#FFF2D6", "#FFFFFF", "#B0372B"
+n = 0
+X, W = 42, 528
+
+
+def width(s, f, size):
+    return pdfmetrics.stringWidth(s, f, size)
+
+
+def label(x, y, s, size=13, f="R", color=ink, align="left", limit=None):
+    if limit and width(s, f, size) > limit + .2:
+        print("Wide", n, round(width(s, f, size) - limit), s)
+    c.setFillColor(HexColor(color))
+    c.setFont(f, size)
+    draw = {"left": c.drawString, "center": c.drawCentredString, "right": c.drawRightString}
+    draw[align](x, 792-y, s)
+
+
+def box(x, y, w, h, color, radius=0):
+    c.setFillColor(HexColor(color))
+    c.roundRect(x, 792-y-h, w, h, radius, stroke=0, fill=1)
+
+
+def rule(x, y, end, top, color=line, weight=1):
+    c.setStrokeColor(HexColor(color))
+    c.setLineWidth(weight)
+    c.line(x, 792-y, end, 792-top)
+
+
+def dot(x, y, r=3, color=teal):
+    c.setFillColor(HexColor(color))
+    c.circle(x, 792-y, r, stroke=0, fill=1)
+
+
+def pulse(x, y, scale=1):
+    points = [(0, 0), (10, 0), (15, -6), (19, 9), (25, -13), (30, 4), (34, 0), (46, 0)]
+    for (a, b), (d, e) in zip(points, points[1:]):
+        rule(x+a*scale, y+b*scale, x+d*scale, y+e*scale, teal, 2*scale)
+    dot(x+46*scale, y, 2.5*scale, gold)
+
+
+def para(x, y, w, s, size=13.4, leading=19.8, f="R", color=ink, lines=0):
+    rows = []
+    for text in s.split("\n"):
+        row = ""
+        for word in text.split():
+            trial = (row + " " + word).strip()
+            if row and width(trial, f, size) > w:
+                rows.append(row)
+                row = word
+            else:
+                row = trial
+        rows.append(row)
+    if lines and len(rows) > lines:
+        print("Tall", n, len(rows), lines, s[:42])
+    for i, row in enumerate(rows):
+        label(x, y+leading*i, row, size, f, color, limit=w)
+    return y + len(rows)*leading
+
+
+def h(x, y, s, size=19):
+    label(x, y, s, size, "X", navy, limit=571-x)
+
+
+def tag(x, y, s, color=teal):
+    label(x, y, s.upper(), 10.8, "M", color)
+
+
+def num(x, y, val):
+    dot(x+11, y-5, 11, teal)
+    label(x+11, y-1, str(val), 11.5, "B", white, "center")
+
+
+def steps(y, items, start=1, x=X, w=W, gap=10, size=13.3, lead=19, bottom=None):
+    for i, text in enumerate(items):
+        num(x, y, i+start)
+        y = para(x+34, y, w-34, text, size, lead) + gap
+    if bottom and y-gap-lead > bottom:
+        print("Long steps", n, round(y-gap-lead-bottom), items[0])
+    return y
+
+
+def note(title, text, y=624, warm=False, size=13.2):
+    color = gold if warm else teal
+    box(X, y, W, 715-y, wheat if warm else ice, 7)
+    box(X, y+10, 4, 695-y, color)
+    label(X+16, y+24, title, 14.5, "X", color, limit=W-28)
+    end = para(X+16, y+46, W-32, text, size, 18.5)
+    if end-18.5 > 705:
+        print("Long note", n, title)
+
+
+@lru_cache(None)
+def source(name):
+    return ImageReader(str(HERE / name))
+
+
+def pic(name, x, y, w, ht, crop=None, outline=None):
+    # Clip the page to the selected detail. Preserve the original image data.
+    src = source(name)
+    sw, sh = src.getSize()
+    a, b, d, e = crop if crop else (0, 0, sw, sh)
+    k = min(w/(d-a), ht/(e-b))
+    pw, ph = (d-a)*k, (e-b)*k
+    left, top = x+(w-pw)/2, y+(ht-ph)/2
+    c.saveState()
+    path = c.beginPath()
+    if outline:
+        for i, (px, py) in enumerate(outline):
+            move = path.moveTo if i == 0 else path.lineTo
+            move(left+(px-a)*k, 792-top-(py-b)*k)
+        path.close()
+    else:
+        path.rect(left, 792-top-ph, pw, ph)
+    c.clipPath(path, stroke=0)
+    c.drawImage(src, left-a*k, 792-top-(sh-b)*k, sw*k, sh*k, mask="auto")
+    c.restoreState()
+    return left, top, k
+
+
+def art(name, x, y, w, ht, index=None):
+    area = None
+    if index is not None:
+        a, b = 627*(index % 2), 627*(index // 2)
+        area = (a, b, a+627, b+627)
+    return pic("art/"+name+".png", x, y, w, ht, area)
+
+
+def screen(name, x=X, y=126, w=W, crop=None):
+    a, b, d, e = crop or (0, 0, 1280, 720)
+    ht = w*(e-b)/(d-a)
+    box(x-2, y-2, w+4, ht+4, navy, 3)
+    pic("screens/"+name+".png", x, y, w, ht, crop)
+    return y+ht
+
+
+def page(title, section, sub):
+    global n
+    if n:
+        c.showPage()
+    n += 1
+    c.bookmarkPage("p"+str(n))
+    c.addOutlineEntry(title, "p"+str(n))
+    if n == 1:
+        return
+    pulse(42, 44, .8)
+    tag(92, 48, "Ghost Trap   /   "+section)
+    label(570, 48, f"{n:02d}   /   40", 10.8, "M", slate, "right")
+    label(41, 89, title, 30, "X", navy, limit=W)
+    label(42, 115, sub, 13, "B", teal, limit=W)
+    rule(42, 735, 570, 735)
+    label(42, 752, "Official DON-tech     /     M5Stack Tab5", 9.6, "B", slate)
+    label(570, 752, "CONTENTS   06", 9.6, "M", teal, "right")
+    c.linkRect("", "p6", (471, 36, 571, 57), relative=0, thickness=0)
+
+
+def pair(y, title, body, right=False, size=13.1, lines=5):
+    x = 318 if right else X
+    h(x, y, title, 16.5)
+    para(x, y+25, 251, body, size, 19, lines=lines)
+
+
+def key(x, y, text, color=navy):
+    w = width(text, "M", 12.5)+24
+    box(x, y, w, 30, color, 5)
+    label(x+12, y+20, text, 12.5, "M", white)
+    return x+w
+
+
+def sequence(y, *names):
+    x = X
+    for i, s in enumerate(names):
+        if i:
+            label(x+9, y+21, ">", 15, "M", slate)
+            x += 28
+        x = key(x, y, s, teal if i == len(names)-1 else navy)
+    if x > 571:
+        print("Wide path", n, names)
+
+
+page("Ghost Trap field guide", "", "")
+pulse(44, 55, 1.2)
+tag(115, 59, "Official DON-tech     /     M5Stack Tab5")
+label(40, 147, "GHOST TRAP", 88, "C", navy, limit=530)
+label(45, 186, "Field guide", 31, "X", teal)
+art("cover", 40, 206, 532, 355)
+rule(43, 586, 569, 586)
+label(43, 625, "Catch a change. Follow the clues.", 24, "X", navy)
+para(44, 655, 506, "Start with a wave and a tap. Then use the times on your screen to find out what the tablet caught.", 15, 22)
+tag(44, 734, "Prepared for")
+label(151, 735, "Donald Lloyd Massey III", 14, "B", navy)
+
+
+page("The knock in the empty room", "First hunt", "Imagine you hear a knock. You look inside. Nobody’s there.")
+art("activities", 42, 136, 271, 265, 2)
+h(337, 176, "You have a mystery.", 17.6)
+para(337, 208, 231, "Did the door move? Did a book slip? Could a ghost have come to visit?", 14.4, 21, lines=5)
+para(337, 309, 231, "Your Ghost Trap can watch the room while you’re away. It leaves a trail of times and clues for you to follow.", 13.6, 19, lines=5)
+rule(42, 422, 570, 422)
+for i, (title, text) in enumerate([
+    ("Watch", "Set the tablet where it can see the door. Give the room a few quiet seconds."),
+    ("Catch", "The trap marks the time of a big change. This is a finding. It’s a clue to check."),
+    ("Review", "Look at the clues from that second. Try to make the same thing happen again."),
+]):
+    x = X+i*181
+    num(x, 458, i+1)
+    h(x+31, 460, title, 16)
+    para(x, 487, 158, text, 12.9, 18.4, lines=7)
+note("Let’s make a mystery we can solve", "First, you’ll wave and tap the table. You know what made those clues. Once you can spot them, you’re ready to look for something new.", 614)
+
+
+page("How the trap notices", "First hunt", "A sensor is a part of the tablet that can notice a change.")
+screen("first-hunt-2", 42, 150, 290, (660, 115, 1252, 593))
+h(355, 173, "Read the lines", 17)
+para(355, 203, 214, "Each line shows one kind of change. Time moves from left to right. A tall point is a jump.", 13.5, 20, lines=6)
+para(355, 323, 214, "In the example, two lines jump at the same time.", 13.5, 20, "B", teal, 4)
+for i, (name, body) in enumerate([
+    ("Sound", "The microphones listen. A slam or a clap can make the line jump. The number tells you how loud it got."),
+    ("Vibration", "A tiny part called an accelerometer feels the tablet shake. A knock on the table can reach it through the tripod."),
+    ("Motion", "The camera looks for changes in the picture. A hand or a shadow can change part of the view."),
+    ("Radio", "The tablet checks signals from nearby devices. A moving phone can change how strong a signal is."),
+]):
+    pair(425+155*(i//2), name, body, i % 2, 13.1, 6)
+
+
+page("When does a clue count?", "First hunt", "A quiet room still makes sounds. The trap learns what’s usual there.")
+screen("first-hunt-3", 42, 143, 330, (660, 115, 1252, 593))
+tag(397, 181, "Quiet room")
+label(396, 219, "36 dB", 29, "X", navy)
+tag(397, 270, "Table knock", gold)
+label(396, 310, "69 dB", 29, "X", navy)
+para(397, 353, 166, "dB is short for decibels. Here it tells us the sound level.", 12.8, 18, lines=5)
+h(42, 457, "A finding gets a time")
+para(42, 488, W, "The knock was 33 dB above the quiet room. The trap was set to mark a jump of 15 dB. That’s called an alert limit. Our knock went past it.", 13.8, 20.5, lines=4)
+para(42, 566, W, "The time 19:31:30 means 7:31 in the evening, plus 30 seconds. If we began at 19:31:00, the knock came half a minute into the hunt.", 13.5, 19, lines=3)
+note("A number and a sound are different clues", "The number tells you how loud the knock was. To hear it later, save sound clips. Get permission first. Page 10 shows the switches.", 627, True)
+
+
+page("Solve it with a second test", "First hunt", "A good test changes one thing. Keep the tablet and the light in place.")
+art("activities", 42, 138, 245, 236, 3)
+screen("first-hunt-13", 312, 158, 257, (660, 115, 1252, 593))
+pair(416, "Test 1   /   Tap", "Tap the table. Sound jumps because the tablet hears the knock. Vibration jumps because the table shakes.", False, 13.4, 6)
+pair(416, "Test 2   /   Clap", "Stand away from the table. Clap once. Sound jumps again. This time the Vibration line barely moves.", True, 13.4, 6)
+para(42, 568, W, "That’s a useful difference. If a mystery knock looks like the first test, check what touched the table.", 14, 20, "B", teal, 3)
+note("If the cause is still a mystery", "Keep the time and your best guess. Try again tomorrow. A clue can’t prove there’s a ghost, but it can give you a great reason to keep looking.", 631)
+
+
+page("Find your way", "Start here", "For your first hunt, follow pages 7 to 15. Keep a pencil nearby.")
+for i, (dest, title) in enumerate([
+    (7, "Find the card and ports"), (8, "Set up the tripod"), (9, "Find the controls on Home"),
+    (10, "Set the timer and files"), (11, "Try a one-minute hunt"), (12, "Open a finding"),
+    (13, "Play sound and view photos"), (14, "Follow a moving hand"), (15, "Read two clues together"),
+    (16, "Plan a longer hunt"), (17, "Try the extra tools"), (20, "Connect a Port A sensor"),
+    (21, "See heat with the U016"), (22, "Check a door with the U172"), (23, "Test a book with the U028"),
+    (24, "Read a Port A finding"), (25, "Explore ghost lore"), (29, "Get the card ready"),
+    (31, "Copy a hunt in Windows"), (33, "Copy a hunt in Linux"), (35, "Play a file on a computer"),
+    (36, "Read the log"), (38, "Fix a problem"), (40, "Write in the hunt log"),
+]):
+    xx, yy = X+274*(i//12), 154+26*(i % 12)
+    label(xx, yy, f"{dest:02d}", 11.6, "M", teal)
+    label(xx+29, yy, title, 12.4, "B", ink, limit=225)
+    c.linkRect("", "p"+str(dest), (xx, 784-yy, xx+252, 808-yy), thickness=0)
+rule(42, 467, 570, 467)
+screen("first-hunt", 43, 498, 279)
+h(343, 509, "On the tablet", 18)
+para(343, 535, 227, "Tap How to use on Home. Next takes you through First hunt. Ghost lore explores the stories. Topics lists the tools. Close keeps your place.", 13.3, 19.5, lines=7)
+para(42, 687, W, "The screens show sample readings. Your readings can differ. The drawings show where to put the equipment.", 12, 17, color=slate, lines=2)
+
+
+page("Find the ports", "Set up", "Turn the Tab5 until the red socket is on the right, as in the photo.")
+tag(42, 159, "Edge with the power button")
+x, y, k = pic("photos/C145_10.webp", 42, 182, 528, 98, (225, 514, 1010, 662))
+for a, title in [(346, "Power"), (472, "USB-A"), (619, "USB-C"), (745, "Headphones"), (872, "Port A")]:
+    px = x+(a-225)*k
+    color = red if title == "Port A" else teal
+    rule(px, 266, px, 298, color, 1.3)
+    dot(px, 266, 3, color)
+    label(px, 315, title, 11.2, "B", color, "center")
+para(42, 354, W, "Ask a grown-up to check the power before a long hunt. The red Port A socket takes one extra sensor. See page 20.", lines=2)
+rule(42, 403, 570, 403)
+tag(42, 437, "Edge with the card slot")
+x, y, k = pic("photos/C145_11.webp", 42, 459, 528, 71, (88, 534, 1091, 668))
+for a, title, offset in [(469, "microSD card", -32), (589, "Tripod socket", 41)]:
+    px = x+(a-88)*k
+    dot(px, 505)
+    rule(px, 505, px+offset, 541, teal)
+    rule(px+offset, 541, px+offset, 554, teal)
+    label(px+offset, 572, title, 12.2, "B", teal, "center")
+note("Use the narrow black slot", "Ask a grown-up to insert the microSD card with the tablet off. The round brass socket stays empty with your magnetic tripod.", 616)
+
+
+page("Set up the tripod", "Set up", "Your Tab5 already has a metal ring on the back.")
+art("stand", 42, 133, 528, 264)
+tag(59, 414, "1   Open all three legs")
+tag(309, 414, "2   Match the two circles")
+pic("photos/amazon-1.jpg", 42, 440, 113, 172, (304, 0, 1040, 1300),
+    [(304, 0), (900, 0), (900, 150), (855, 224), (855, 514), (1040, 514),
+     (1040, 1300), (304, 1300)])
+label(97, 623, "Lamicall STTP07", 9.6, "B", slate, "center")
+label(97, 636, "Photo with a phone", 9.3, "R", slate, "center")
+steps(454, ["Set the tripod on a low, steady table. Keep it away from the edge.",
+            "Ask a grown-up to hold the Tab5 with both hands.",
+            "Center the ring on the round magnet. Keep a hand under the Tab5.",
+            "Tilt the screen slowly. Check that the Tab5 stays still."],
+      x=174, w=396, gap=9, size=12.8, lead=17.6, bottom=623)
+note("Caution", "If the Tab5 slips or tips, take it off the tripod. The Tab5 could fall.", 650, True, 12.5)
+
+
+page("Start on Home", "First hunt", "Press the power button. After the three-second title, Home opens.")
+screen("home", y=139)
+h(42, 474, "Top bar", 17)
+h(318, 474, "Capture panel", 17)
+para(42, 499, 250, "Tap How to use for lessons. Tap Review for saved hunts. The moon turns the screen red. The lock keeps the screen from turning.", 13, 18.8, lines=6)
+para(318, 499, 252, "Look on the right when the screen is wide. Check for Card ready. Motion says On arm until you start the camera.", 13, 18.8, lines=6)
+note("Read from left to right", "The lines show the last eight seconds. The newest readings appear on the right. Compare each line with its own quiet start.", 614)
+
+
+page("Set up one minute", "First hunt", "Choose your files before you tap Arm all sensors.")
+screen("timer", 42, 151, 243, (305, 116, 975, 671))
+h(311, 164, "1   Set the timer", 17.5)
+para(311, 194, 257, "On Home, tap Set timer. Tap + or - beside Hours and Minutes. Set 00 hours and 01 minute. Tap Use timer.", lines=5)
+para(311, 307, 257, "For a longer hunt, choose any time from one minute to 24 hours.", 12.7, 18, color=slate, lines=3)
+rule(42, 379, 570, 379)
+screen("options", 42, 403, 243, (305, 116, 975, 671))
+h(311, 416, "2   Choose your files", 17.5)
+para(311, 445, 257, "Ask everyone before you record. Tap Options on Home. For playback, turn Save sound clips ON. To keep pictures, turn Save photos ON.", 13, 18.6, lines=6)
+para(311, 563, 257, "Tap Apply. Check the message above the timer buttons on Home.", 12.8, 18, "B", teal, 3)
+note("Both switches start OFF", "The tablet can still save readings and motion grids. The switches apply to one hunt. Check them again before the next hunt.", 629, True)
+
+
+page("A wave and a tap", "First hunt", "After you aim the camera, tap Arm all sensors. Watch Time left.")
+art("activities", 42, 135, 215, 205, 2)
+h(281, 163, "Before you start")
+para(281, 194, 286, "Pick a quiet room with a grown-up. Aim the lens beside the screen at a door. Leave a lamp on. Keep pets and fans out of the view.", lines=5)
+para(281, 303, 286, "Tap Trap Cam. Tap Live view to check the door. Go back to Home.", 13, 19, "B", teal, 3)
+rule(42, 361, 570, 361)
+for x, seconds, title, line1, i in [
+    (42, "00:00:50", "Wave once", "Move your hand across the view. Then stand still.", 0),
+    (316, "00:00:30", "Tap once", "Tap the table gently. Keep your hand out of the view.", 1),
+]:
+    art("activities", x, 378, 250, 160, i)
+    label(x, 570, seconds, 16, "M", teal)
+    label(x+99, 570, title, 15.4, "X", navy)
+    para(x, 594, 251, line1, 12.7, 18, lines=3)
+note("Start with ten quiet seconds", "Tap Arm all sensors. Stay still for ten seconds. Then wave and tap at the times above. Review opens at the end.", 635)
+
+
+page("Open a finding", "Review", "A finding marks a change that reached a limit. Each row shows a time.")
+screen("review", y=140)
+steps(473, ["On Home, tap Last capture for the newest hunt. For an older hunt, tap Review. Pick a row by its start time.",
+            "Tap the row for your wave. Look for Motion beside the time. Tap Timeline to see the graph. A diamond marks a finding.",
+            "Tap Star to mark a clue. Tap Starred to see your picks. Write the time before you switch hunts. The stars will clear."],
+      gap=9, bottom=611)
+note("Example   /   A wave at 19:31:10", "The hunt began at 19:31:00. Ten seconds later, 24% of the view changed. The camera saw a change at the time of the wave.", 626)
+
+
+page("Listen to a finding", "Review", "A sound level tells you how loud a sound was. A clip lets you hear it.")
+screen("linked", y=141)
+steps(473, ["Tap a row with a saved sound. Tap Play sound. Tap Stop sound to stop early. Listen once before you compare notes.",
+            "If View photo appears, tap it to see the picture for that second. Check the edges for a hand, a pet or a shadow.",
+            "Tap All readings for the numbers. Write down the time, the sound level and what you heard."],
+      gap=9, bottom=607)
+note("If you only have a sound level", "A number cannot play a sound. For the next hunt, ask everyone first. On Home, tap Options. Turn Save sound clips ON. Tap Apply.", 615, True)
+
+
+page("Follow the motion", "Review", "Bright squares show where the camera picture changed.")
+screen("motion-replay", y=140)
+pair(479, "Trace the path", "Tap a Motion row marked Replay. Tap Motion replay. Tap Before, At trigger and After. Tap Pause to hold the grid still.")
+pair(479, "Check the light", "A hand can leave a narrow path. A shadow can do the same. If most squares change, look for a jump in Brightness.", True)
+note("Example   /   The wave", "In this four-second replay, the bright patch crosses the middle. The grid shows where the picture changed. It cannot tell who moved.", 616)
+
+
+page("One tap, two clues", "Review", "Use the same second to compare Sound and Vibration.")
+screen("all-readings", y=139)
+steps(472, ["Tap Findings. Tap 2+ sensors. Pick the tap at 19:31:30. Tap All readings. Use -1 s and +1 s to check the seconds on each side.",
+            "Sound rose to 69 dB. Vibration reached 99 mg. Motion stayed at 0%. A single table tap can make both lines jump.",
+            "Try a clap away from the table. Keep your hands out of the view. Compare the shake from the clap with the shake from the tap."],
+      size=13, lead=18.4, bottom=608)
+note("A clue worth keeping", "If the clap makes a loud sound with little shake, you found a way to tell two sounds apart. Write the difference on page 40.", 623)
+
+
+page("Plan a longer hunt", "Capture", "Keep the tablet still. Use steady light. Let a grown-up check the power.")
+screen("capture", 43, 148, 243, (833, 152, 1268, 711))
+h(310, 169, "Leave the trap", 18)
+para(310, 197, 258, "On Home, tap Until I stop. Or set a timer. Check the card and file switches. Tap Arm all sensors.", lines=5)
+para(310, 303, 258, "After 30 seconds, the screen dims. The hunt continues. Tap once to brighten the screen.", lines=5)
+para(310, 401, 258, "To finish early, tap Stop and save. Wait for Review.", 13, 19, "B", teal, 3)
+rule(42, 477, 570, 477)
+h(42, 504, "Adjust one limit", 17)
+para(42, 531, 273, "Tap Alert limits on Home. For fewer findings, tap + on one row. For smaller changes, tap -. Tap Apply. Try the same test again.", 12.9, 18, lines=6)
+screen("alert-limits", 339, 493, 227, (287, 78, 993, 701))
+para(42, 647, 272, "The usual wait is eight seconds. Two quick taps can give one finding. The tablet still saves readings during the wait.", 12.4, 17.5, color=teal, lines=5)
+
+
+def tools(title, sub, items, tip, msg):
+    page(title, "Tools", sub)
+    for i, (image, name, body, result) in enumerate(items):
+        y = 150+i*241
+        if i:
+            rule(42, y-21, 570, y-21)
+        screen(image, 43, y, 249)
+        para(43, y+164, 249, result, 12.1, 17.2, "B", teal, 3)
+        h(314, y+16, name, 18)
+        para(314, y+45, 255, body, 13, 18, lines=10)
+    note(tip, msg, 622)
+
+
+tools("Watch and listen", "Use these tools from Home when a hunt has stopped.", [
+    ("pke-meter", "PKE Meter", "Keep the tablet still. Tap Zero to set the start. Move a book past the lens. Tap Hold to pause the display. Tap Resume for new readings. Geiger plays faster clicks as the score goes up.",
+     "The score is 36 out of 100. Peak shows the highest score so far."),
+    ("evp-lab", "EVP Lab", "Ask before you record. Tap Record 5 s. Hum a low note. Then hum a high note. Tap Play 1x. Write what you hear. Try Play 0.5x. Reverse plays the sound backward.",
+     "High notes leave marks near the top. Loud notes leave bright marks."),
+], "Listen like a partner", "Write your answers before you share them. A word that appears only in reverse can come from the way the sound plays.")
+
+
+tools("Catch a wave or a shake", "Ask everyone first. Both tools can take a photo.", [
+    ("trap-cam", "Trap Cam", "Use Live view to aim. Motion glow marks changes. Motion only hides the room. Red night still needs light. Tap Take photo for one shot. Or tap Arm trap. Keep Trap Cam open.",
+     "At 20% motion, the armed trap takes a photo. Tap Disarm to stop."),
+    ("music-box", "Music Box", "Set the tablet on a steady table. Choose Medium. Tap Arm music box. Wait three seconds. Tap the table gently. A strong tap can start a chime and a photo. Tap Disarm to stop.",
+     "A 102 mg peak is above the Medium limit of 45 mg."),
+], "Try a lighter tap", "Light responds to a smaller shake. Heavy takes a bigger shake. Reset peak clears the peak and count. Test chime plays the sound.")
+
+
+tools("Check nearby signals", "A phone or a moving tablet can change a reading.", [
+    ("rf-drain", "RF & Drain", "Use Internal 3D. Tap Rescan 2.4 GHz. Wait for Wi-Fi. Tap Lock baseline to set a starting level. Move a phone. Scan again. Walls and distance can change the signal.",
+     "The signal changed by 1 dB. The tablet uses 3137 mW of power."),
+    ("port-a", "EMF meter", "This tool needs a separate magnetic sensor. Keep the sensor away from the tripod magnet. Tap Zero magnetic field. Move the sensor only when you finish the test.",
+     "The magnetic field changed by 10.4 mG in this example."),
+], "Know which number to use", "Chip temperature tells you how warm the tablet chip is. To check a surface in the room, use the U016 or the U028.")
+
+
+page("Connect to Port A", "Optional sensors", "Ask a grown-up to help. Use one sensor at a time.")
+tag(42, 154, "Tab5 edge")
+tag(391, 154, "Sensor end")
+pic("photos/C145_10.webp", 42, 166, 286, 124, (653, 516, 1007, 667))
+pic("photos/U172_04.webp", 380, 161, 143, 139, (190, 140, 610, 675))
+for px, tx, end in [(218, 274, 312), (452, 289, 312)]:
+    rule(px, tx, px, end, red, 1.3)
+    dot(px, tx, 3, red)
+    label(px, 329, "Red socket", 12.5, "B", red, "center")
+pic("photos/grove_cable_01.webp", 43, 348, 229, 160, (110, 255, 689, 666),
+    [(110, 255), (689, 255), (689, 590), (470, 590), (470, 666), (110, 666)])
+label(158, 524, "Grove cable with two white plugs", 11, "B", slate, "center")
+steps(368, ["Turn the tablet off. Find the red socket beside the round headphone jack.",
+            "Line up the ridges on the plug with the slots. Push the plug in gently.",
+            "Fit the other plug into the red socket on the sensor. Keep the cable loose."],
+      x=291, w=279, gap=9, size=12.4, lead=17.1, bottom=534)
+rule(42, 548, 570, 548)
+for i, (model, name) in enumerate([("U016", "Heat map"), ("U172", "Distance"), ("U028", "One temperature")]):
+    x = 46+177*i
+    pic("photos/"+model+"_03.webp", x, 558, 74, 84, (120, 129, 679, 667))
+    label(x+80, 594, model, 14, "M", navy)
+    label(x+80, 614, name, 10, "B", teal)
+para(42, 672, W, "Turn the tablet on. Tap Port A. Turn Bench sim off. Tap the tool for your sensor. Look for Connected. If a plug resists, stop. Check the ridges.", 13.1, 19, lines=3)
+
+
+def sensor_page(title, sub, model, mode, shot, scenes, actions, tip, msg):
+    page(title, "Port A   /   "+model, sub)
+    if model == "U016":
+        pic("photos/U016_06.webp", 43, 135, 77, 79, (253, 126, 520, 419))
+    else:
+        pic("photos/"+model+"_03.webp", 43, 139, 77, 72, (130, 135, 675, 665))
+    key(138, 160, "Port A")
+    label(222, 181, ">", 16, "M", slate)
+    key(247, 160, mode, teal)
+    label(568, 181, model, 18, "M", navy, "right")
+    if len(scenes) == 1:
+        art("sensors", 42, 217, 220, 210, scenes[0])
+        screen(shot, 280, 236, 288)
+    else:
+        for i, index in enumerate(scenes):
+            art("sensors", 41+i*126, 244, 124, 124, index)
+        screen(shot, 302, 236, 266)
+    steps(458, actions, gap=10, size=13.1, lead=18.5, bottom=605)
+    note(tip, msg, 621)
+
+
+sensor_page("See a warm hand", "The U016 thermal camera checks many spots at the same time.",
+            "U016", "Thermal sensor", "u016", [0], [
+    "Connect the U016. The photo shows the plug in place. Tap Port A. Tap Thermal sensor.",
+    "Aim the black lens at a plain wall. Hold your hand in front of the wall.",
+    "Move your hand slowly. Watch the yellow patch move across the heat map.",
+    "For a second test, take your hand away. Watch the patch disappear.",
+], "Example   /   A hand moves to the right",
+    "The lowest spot reads 20.9 °C. The yellow hand is warmer. Capture keeps the lowest and highest readings each second. You see the map only during the live test.")
+
+
+sensor_page("Watch a doorway", "The U172 measures the distance to the first object in its view.",
+            "U172", "Tripwire", "tripwire-crossing", [1], [
+    "Ask first. Tripwire can sound an alarm and take a photo. Have a grown-up place the tablet and cable outside the path.",
+    "Aim the two small windows across the doorway. Tap Port A. Tap Tripwire. Wait for a steady distance of at least 400 mm.",
+    "Tap Arm tripwire. Hold a book partway across the opening. Look for Crossing detected. Tap Disarm tripwire. Move the book away.",
+], "Example   /   The book comes closer",
+    "The far side was 1250 mm away. The book was 550 mm away. That is 700 mm closer. A door that swings open can make the distance change too.")
+
+
+sensor_page("Find a warm spot", "The U028 NCIR thermometer gives one average temperature for its view.",
+            "U028", "Thermal sensor", "u028", [2, 3], [
+    "Tap Port A. Tap Thermal sensor. Point the silver ring at a book. Hold it close so the cover fills the view.",
+    "Write down Object temperature. Rest a hand on the cover for one minute.",
+    "Lift your hand. Aim at the same spot from the same distance. Write down the new number. Check again after another minute.",
+], "Example   /   The book keeps some heat",
+    "The cover reads 26.7 °C. Ambient reads 22.4 °C near the sensor. Compare the cover with its first reading. A warm spot can last after a hand moves.")
+
+
+page("Read a Port A finding", "Port A", "A longer hunt can use a connected sensor without the manual alarm.")
+screen("port-findings", y=141)
+steps(473, ["Turn Bench sim off. Check for Connected. Go to Home. Tap Arm all sensors. Keep the view clear for at least three seconds.",
+            "After the hunt, open Review. If a sensor on Port A helped start a finding, tap the Port A filter. ToF means distance.",
+            "Tap All readings to check any second. A missing sensor name means the tablet has no reading from that sensor for that second."],
+      size=12.9, lead=18, gap=10, bottom=605)
+note("Example   /   Two sensors saw one change", "Motion reached 24%. At the same time, the distance fell to 550 mm. A book moving into view could explain both changes. Try the test again.", 618)
+
+
+def story(title, sub, quadrant, intro, entries):
+    page(title, "Ghost lore", sub)
+    art("visitors", 41, 132, 232, 222, quadrant)
+    tag(296, 172, "From the storybook", gold)
+    para(296, 206, 268, intro, 14.2, 21, "B", navy, 7)
+    for i, (name, clue) in enumerate(entries):
+        y = 372+i*119
+        rule(42, y, 570, y)
+        h(42, y+26, name, 16.5)
+        para(42, y+51, W, clue, 13.1, 18.3, lines=4)
+
+
+story("The visitor who knocked", "A mystery sound is a good reason to check more than one line.", 0,
+      "Some ghost hunters listen for a soft reply or a knock from an empty room. Imagine a visitor who can only tap a message on the table.", [
+    ("Sound   /   A voice in the noise",
+     "Some people call a mystery voice on a recording an EVP, short for electronic voice phenomenon. Use EVP Lab to record a quiet room. Write what you hear before you swap notes. A fan can sound like a whisper."),
+    ("Vibration   /   Footsteps on the floor",
+     "In ghost stories, footsteps cross empty rooms. A real step can shake the table. Music Box feels the shake. Try a step near the table, then a step farther away. A bigger mg number means a stronger shake."),
+    ("PKE Meter   /   A rising score",
+     "In stories, a meter lights up near a ghost. Here, PKE is the name of a combined score. Sound, shakes, motion and radio can all raise it. Tap Zero, then tap the table. A score of 73 is not a 73% chance of a ghost."),
+])
+
+
+story("A shadow in the doorway", "If the picture changes, see whether the distance changes too.", 1,
+      "Some hunters watch a doorway because people report seeing shapes pass from one room to another. They hope two sensors will catch the same crossing.", [
+    ("Motion   /   A passing shape",
+     "A moving shape can leave a path on the grid. Move a book across the camera view. Then hold the book out of view and let only its shadow cross. Compare the two replays. Both can show a path."),
+    ("Brightness   /   A mysterious flash",
+     "Some stories describe floating lights. Brightness tells you how light the picture is. A passing car can light up a wall. Close the curtains and try again. A flash can make many motion squares light up together."),
+    ("Tripwire   /   An unseen visitor",
+     "The U172 sends out light and times its return. A closer object sends the light back sooner. Try the book test on page 22. A change from 1250 to 550 mm means the sensor found something closer. Check the door too."),
+])
+
+
+story("Where did the heat go?", "A cold patch, a warm mark and a hot chip tell three different stories.", 2,
+      "One ghost story says a spirit borrows heat to make a sound or move. That’s why some hunters look for a cold spot just when they hear a knock.", [
+    ("Thermal camera   /   A cold spot",
+     "The U016 makes a map of surface temperatures. Compare the wall near a window with the wall farther away. A cool patch that stays beside the glass may be a cold part of the wall. The map doesn’t show a puff of cold air."),
+    ("NCIR thermometer   /   A warm touch",
+     "Some hunters look for heat where a ghost might have touched an object. A hand can leave a warm mark, too. The U028 checks one area. Try page 23. See how long the book takes to cool after you lift your hand."),
+    ("Chip temperature   /   A warm tablet",
+     "A hunter who suspects a warm spot needs to know where the heat came from. The chip is the tiny computer inside the tablet. Compare its reading at startup and later. A busy chip can warm up in a cool room."),
+])
+
+
+story("The curious case of the signal", "Try these tests with the tablet in the same place each time.", 3,
+      "Some people tell stories about radios crackling or batteries running down when a ghost comes near. That gives us three different things to check.", [
+    ("Radio   /   A signal changes",
+     "Wi-Fi and Bluetooth use radio waves. BLE means Bluetooth Low Energy. The counts tell you how many networks and devices a scan found. Move a phone and scan again. A change in dB can mean a stronger or weaker signal."),
+    ("Power drain   /   A hungry battery",
+     "One idea is that a spirit takes power from a battery. The tablet shows its own power use in milliwatts, or mW. Compare readings before and after a scan. A busy tablet can use more power all by itself."),
+    ("EMF meter   /   An invisible field",
+     "Some hunters think a ghost can disturb a magnetic field. The extra magnetic sensor shows changes in milligauss, or mG. Keep the sensor away from the tripod magnet. Set zero, then turn the sensor. Even a turn can change the number."),
+])
+
+
+page("Take a hunt to a computer", "Computer   /   Prepare", "Work with a grown-up. Use a microSD reader that fits your computer.")
+screen("all-readings", y=139)
+steps(472, ["Stop the hunt. Wait for Review. Tap the finding. Tap All readings. Write down the session number from Sessions and the elapsed time.",
+            "Copy the WAV path from All readings if it appears. For a photo path, open View photo. A path tells you which folders to open.",
+            "Return to Home. Ask a grown-up to turn the tablet off. Take out the microSD card. Fit the card in the reader."],
+      size=13, lead=18.3, gap=10, bottom=609)
+note("Caution", "If the computer asks to format or erase the card, select Cancel. Formatting can remove every hunt on the card.", 624, True)
+
+
+def filetree(y):
+    box(42, y, W, 204, ice, 8)
+    entries = [
+        (0, "GT", "All hunts on the card"),
+        (1, "00000003", "Session 3"),
+        (2, "LOG.CSV", "The list of readings"),
+        (2, "M00", "First ten minutes"),
+        (3, "00010.GRD", "Motion replay at 10 seconds"),
+        (3, "00010.BMP", "Photo at 10 seconds"),
+        (3, "00030.WAV", "Sound clip at 30 seconds"),
+    ]
+    for i, (level, name, desc) in enumerate(entries):
+        yy = y+27+25*i
+        xx = 60+26*level
+        if level:
+            rule(xx-15, yy-21, xx-15, yy-4, teal)
+            rule(xx-15, yy-4, xx-4, yy-4, teal)
+        label(xx, yy, name, 13, "M", navy)
+        label(290, yy, desc, 12.6, "R", ink)
+    rule(97, y+72, 97, y+88, teal)
+    rule(123, y+121, 123, y+166, teal)
+
+
+page("Match the time to a file", "Computer   /   Prepare", "Read the path from left to right. Start with GT on the card.")
+filetree(145)
+h(42, 389, "Follow the tap at 19:31:30")
+para(42, 418, W, "The hunt began at 19:31:00. The tap came 30 seconds later. The file name uses five digits for the seconds. The folder uses eight digits for the session.", lines=3)
+sequence(479, "GT", "00000003", "M00", "00030.WAV")
+para(42, 546, W, "The Tab5 calls the card /sdcard. Your computer shows a drive or card name instead. Skip /sdcard. The folders after it are the same.", 13, 19, lines=3)
+note("Example   /   A longer hunt", "Each M folder covers ten minutes. At 10 minutes and 10 seconds, the elapsed time is 610 seconds. Open M01. Look for 00610.WAV.", 614)
+
+
+def shortcut(y, a, b, meaning):
+    x = key(42, y, a)
+    label(x+10, y+20, "+", 15, "B", slate)
+    x = key(x+28, y, b)
+    label(x+18, y+20, meaning, 12.8, "B", teal, limit=570-x-18)
+
+
+def computer(title, section, sub, shortcut_data, steps_list, note_title, note_body, start=1):
+    page(title, section, sub)
+    shortcut(146, *shortcut_data)
+    steps(216, steps_list, start=start, gap=14, size=13.2, lead=19.2, bottom=597)
+    note(note_title, note_body, 610, size=13)
+
+
+computer("Copy a hunt in Windows", "Windows 11   /   1 of 2",
+         "First make a private folder on the computer. Keep the card unchanged.",
+         ("Windows", "E", "Open File Explorer."), [
+    "Plug in the reader. Press the Windows key and E together. File Explorer opens.",
+    "Click This PC on the left. Under Devices and drives, find the new card. Check its size with a grown-up.",
+    "Double-click the card. Look for a folder named GT. If you do not see GT, check that you opened the card.",
+    "Click GT once. Press Ctrl and C together. This copies the whole folder, including sound clips and photos.",
+    "Click Documents on the left. If Documents syncs online, ask a grown-up to choose a private folder on the computer.",
+    "Click New. Select Folder. Type Hunt 01. Press Enter. If the name is in use, choose a new number.",
+    "Double-click Hunt 01. Press Ctrl and V together. Let the copy finish.",
+], "Check your copy before you eject the card",
+    "Look for GT inside Hunt 01. The address bar should show Hunt 01. If Windows asks to replace files, cancel. Try an empty folder.")
+
+
+computer("Find the Windows copy", "Windows 11   /   2 of 2",
+         "Work in the folder you made on the computer.",
+         ("Ctrl", "V", "Paste the folder you copied."), [
+    "In Hunt 01, double-click GT. Open the folder for your session. For session 3, double-click 00000003.",
+    "On the File Explorer toolbar, click View. Choose Show. Select File name extensions. Look for LOG.CSV.",
+    "If you saved a clip, open the M folder from page 30. Look for the WAV file. Check that the file size is more than zero.",
+    "Close any windows that show the card. Wait for all copy progress bars to finish.",
+    "Near the clock, click the up arrow if needed. Right-click Safely Remove Hardware and Eject Media.",
+    "Select Eject for your card reader. Wait for the safe removal message. Then unplug the reader.",
+    "Open your copy of Hunt 01 again. Continue on page 35 to hear a clip or see a photo.",
+], "If you cannot find the eject control",
+    "In File Explorer, open This PC. Right-click the card. If Eject appears, select it. If Windows says the card is busy, leave the reader connected.", 8)
+
+
+computer("Copy a hunt in Linux", "Linux   /   1 of 2",
+         "Use Files on GNOME, Dolphin on KDE or Thunar on Xfce.",
+         ("Ctrl", "C", "Copy the selected folder."), [
+    "Plug in the reader. Open your file manager from the applications menu.",
+    "Look in the left sidebar. In Dolphin or Thunar, look under Devices. Click the card name or size. Ask a grown-up to check the size.",
+    "Look for the GT folder. Click GT once. Press Ctrl and C together. This copies all the hunts.",
+    "Click Home on the left. Choose a private folder on the computer. Keep the copy out of shared folders.",
+    "Right-click an empty space. Choose New Folder or Create New, then Folder. Type Hunt 01. Press Enter.",
+    "Open Hunt 01. Press Ctrl and V together. Wait for the copy to finish. A folder named GT should appear.",
+    "Open GT in Hunt 01. Open your session folder. Look for LOG.CSV and any M folders.",
+], "Keep the card as your original",
+    "Copy the whole GT folder. If a copy already exists, use a new folder name. If the card is hard to identify, stop and ask a grown-up.")
+
+
+computer("Check the Linux copy", "Linux   /   2 of 2",
+         "Find your copy under Home. Then disconnect the card safely.",
+         ("Ctrl", "L", "Show the location in the file manager."), [
+    "Press Ctrl and L together. Check that the location points to your Hunt 01 folder. Press Esc to return to the files.",
+    "For the sample tap, open GT, then 00000003, then M00. Find 00030.WAV. For your hunt, use the path from page 29.",
+    "Right-click the file. Choose Properties. Check that the file has data. Close Properties.",
+    "Close any files or windows that use the card. Wait for the copy to finish.",
+    "In Files, click the eject icon beside the card. In Dolphin or Thunar, right-click the card. Choose Safely Remove, Eject or Unmount.",
+    "Wait for the computer to say you can remove the card or for the card to disconnect. Then unplug the reader.",
+    "Return to Hunt 01 under Home. Open your copy of GT. Continue on page 35.",
+], "If Linux says the card is busy",
+    "Cancel the request. Close any app that has a file open on the card. Try again. Leave the card connected until the computer releases it.", 8)
+
+
+page("Hear the clip and see the photo", "Computer   /   Playback", "Use the copy on the computer. Open your session and the correct M folder.")
+sequence(143, "Hunt 01", "GT", "00000003", "M00")
+h(42, 215, "Sound clip")
+steps(246, ["Turn the volume down. Double-click 00030.WAV. If nothing plays, right-click the file. Choose Open with.",
+            "In Windows, choose Media Player. In Linux, choose an installed audio player. Click Play.",
+            "Write what you hear before your partner listens. Play the clip again. Listen for a second sound just before the tap."], gap=11, bottom=393)
+rule(42, 410, 570, 410)
+h(42, 447, "Photo")
+steps(478, ["For the wave, double-click 00010.BMP. If a list appears, choose Photos in Windows or an image viewer in Linux.",
+            "Zoom in on the edges. Check for a hand or a shadow. Compare the picture with the Motion replay on the Tab5."], start=4, gap=11, bottom=596)
+note("One second can have several files", "A WAV file holds sound. A BMP file holds one picture. A GRD file holds the motion grid. Use Motion replay on the Tab5 to see the grid.", 607)
+
+page("Read the log", "Computer   /   LOG.CSV", "A log is a list of readings. Use the copy inside your session folder.")
+h(42, 157, "Quick look with a grown-up", 18)
+steps(191, [
+    "Right-click LOG.CSV. Select Open with. On Windows, choose Notepad. On Linux, choose a text editor such as Text Editor or Kate.",
+    "Find the start time on the first line. The next line names the columns. A comma separates each value from the next one.",
+    "Look at the first number on each line. That’s the number of seconds since this session started. Find 30 for the tap. Close without saving.",
+], gap=10, size=13, lead=18.5, bottom=344)
+rule(42, 361, 570, 361)
+h(42, 398, "Easier to read in a grid", 18)
+steps(430, [
+    "If you have LibreOffice Calc, open it. Choose File, then Open. Select the copy of LOG.CSV. Wait for Text Import.",
+    "Set From row to 2. Select Separated by. Check Comma only. Leave Merge delimiters off. Choose Text for the last column.",
+    "Check the preview. The first box should say elapsed_s. Click OK. Find 30 in column A. Use page 37 to read across.",
+], gap=10, size=13, lead=18.5, bottom=587)
+note("Check the time, not the row number", "In a complete log, time starts at zero. The row number also counts the headings. Use elapsed_s to match the reading to a file.", 620)
+
+
+page("Decode a reading", "Computer   /   For grown-ups", "These are the columns in a GT3 log. Read across a single row.")
+columns = [
+    ("A", "elapsed_s", "Seconds from the start of this session."),
+    ("B", "available", "Sensors with fresh readings. Check this before using a zero."),
+    ("C", "sources", "Sensors that started this finding. Zero means no new finding."),
+    ("D", "sound_dB10", "Divide by 10. A value of 690 means 69 dB."),
+    ("E", "vibration_mg", "Shake in mg. Compare with the quiet seconds."),
+    ("F / G", "motion / light", "Percent of the view that changed and picture brightness."),
+    ("H / I", "Wi-Fi / BLE", "Size of each signal change in dB. Either direction counts."),
+    ("J / K", "counts", "Wi-Fi networks and Bluetooth devices found in a scan."),
+    ("L", "peak", "The combined score from 0 to 100."),
+    ("M / N / O", "grid / bmp / wav", "A 1 marks a saved replay, photo or sound clip."),
+    ("P", "findings", "Total findings so far in this session."),
+    ("Q / R", "cool / warm", "U016 low and high. Divide each by 10 for °C."),
+    ("S", "spot_C10", "U028 surface temperature. Divide by 10 for °C."),
+    ("T", "distance_mm", "Shortest U172 distance that second in millimeters."),
+    ("U", "crc32", "A code that helps the tablet spot a damaged row."),
+]
+for i, (letter, name, meaning) in enumerate(columns):
+    top = 139+i*27
+    if not i % 2:
+        box(42, top, 528, 27, ice)
+    label(49, top+17.8, letter, 10.8, "M", teal)
+    label(118, top+17.8, name, 10.6, "M", navy)
+    label(235, top+17.8, meaning, 10.4, "R", ink, limit=331)
+tag(42, 570, "Add the sensor codes in columns B and C")
+para(42, 594, W, "Sound 1   /   Vibration 2   /   Motion 4   /   Wi-Fi 8   /   BLE 16\nU016 heat map 32   /   U028 thermometer 64   /   U172 distance 128", 12.3, 18, "B", navy, 2)
+note("Example   /   The tap at 30 seconds", "If C is 3, Sound and Vibration reached their limits together. Add 1 and 2 to get 3. If O is 1, look for 00030.WAV in M00.", 634, size=12.4)
+
+
+page("When something looks odd", "Field checks", "Try one change at a time. Repeat the same test after each change.")
+for i, (name, reply) in enumerate([
+    ("Check card", "Open Review. Tap Refresh. Go back to Home. Without a card, use 1 min test. Read the results before you leave. The test saves no files."),
+    ("The screen went dim", "During a hunt, the screen dims after 30 seconds. Tap once to brighten it. The timer keeps running. If the screen stays dark, ask a grown-up to check the power."),
+    ("No findings", "Tap All readings. You now have a quiet test to compare with the next hunt. Try a wider wave. Leave at least eight seconds between tests."),
+    ("Too many findings", "Look for fans, pets and flickering lights. On Home, tap Alert limits. Tap + beside the line that jumps too often. Tap Apply."),
+    ("No clip or photo", "Check the row label. A sound level alone has no clip. Check Options for the next hunt. A nearly full card can keep readings but skip new files."),
+    ("No sensor", "Check the model and cable with a grown-up. Turn Bench sim off. Look for Connected in the right tool. Practice signals stay out of the log."),
+]):
+    top = 151+96*i
+    rule(42, top-15, 570, top-15)
+    h(42, top+9, name, 15.6)
+    para(42, top+32, W, reply, 12.45, 17.4, lines=3)
+
+
+page("Notes for grown-ups", "Reference", "Use these checks before a long hunt. Links open in a digital copy.")
+for i, (name, body) in enumerate([
+    ("Power and privacy", "Start with a supervised short test. Check the tripod and power. Keep cables out of the walkway. Ask everyone before using the camera or microphones. Keep the files private."),
+    ("The long hunt", "The timer accepts up to 24 hours. Until I stop still needs power and card space. A new folder starts every eight hours. Review lists the latest 64 folders. Below 9 MiB free, new media stops for that log. A new log needs 8 MiB."),
+    ("Optional sensors", "Capture needs steady starting readings. A 3 °C change can trigger the U016 or U028. The U172 can trigger below 72% of its starting distance. These settings are separate from the four alert limits."),
+    ("Pictures and measurements", "The ghost drawings illustrate stories. The screens use sample data. A reading can’t establish a ghost’s presence. The tripod photo shows a phone. Have an adult check that the magnetic head holds the Tab5 before each hunt."),
+]):
+    y = 154+i*102
+    h(42, y, name, 15.8)
+    para(42, y+23, W, body, 12.15, 16.7, lines=4)
+rule(42, 545, 570, 545)
+tag(42, 570, "Photo credits, product information and further reading")
+links = [
+    ("M5Stack  /  Tab5 photos", "https://docs.m5stack.com/en/core/Tab5"),
+    ("M5Stack  /  Grove cable", "https://docs.m5stack.com/en/accessory/cable/Grove_Cable"),
+    ("M5Stack  /  U016 thermal", "https://docs.m5stack.com/en/unit/Unit_Thermal"),
+    ("M5Stack  /  U172 ToF4M", "https://docs.m5stack.com/en/unit/Unit_ToF4M"),
+    ("M5Stack  /  U028 NCIR", "https://docs.m5stack.com/en/unit/Unit_NCIR"),
+    ("Lamicall  /  STTP07 photo", "https://www.amazon.com/dp/B0FLD92XLB"),
+    ("Microsoft  /  Explorer", "https://support.microsoft.com/en-us/windows/experience/fileexplorer/file-explorer-in-windows"),
+    ("Microsoft  /  Eject", "https://support.microsoft.com/en-us/windows/hardware/safely-remove-hardware-in-windows"),
+    ("GNOME  /  Copy files", "https://help.gnome.org/gnome-help/files-copy.html"),
+    ("GNOME  /  Eject", "https://help.gnome.org/gnome-help/files-removedrive.html"),
+    ("KDE  /  Dolphin", "https://docs.kde.org/stable_kf6/en/dolphin/dolphin/command-reference.html"),
+    ("LibreOffice  /  CSV", "https://help.libreoffice.org/latest/en-US/text/shared/00/00000208.html"),
+    ("D. Wise  /  Ghost hunting", "https://libraetd.lib.virginia.edu/downloads/2b88qc97p?filename=1_Wise_Daniel_2020_PHD.pdf#page=73"),
+    ("Frontiers  /  Cold spots", "https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2020.01328/full"),
+    ("Wiley  /  Hearing voices", "https://onlinelibrary.wiley.com/doi/full/10.1002/acp.3068"),
+    ("McGill  /  Field tests", "https://www.mcgill.ca/oss/article/critical-thinking-pseudoscience-technology/how-be-better-ghost-hunter"),
+    ("B. Radford  /  Batteries", "https://skepticalinquirer.org/2021/01/do-blinky-batteries-prove-ghosts/"),
+    ("Project Zero  /  Observation", "https://pz.harvard.edu/resources/see-think-wonder"),
+]
+for i, (name, url) in enumerate(links):
+    x, y = 42 + 179*(i//6), 595 + (i % 6)*22
+    label(x, y, name, 10.45, "B", teal, limit=168)
+    w = width(name, "B", 10.45)
+    rule(x, y+2, x+w, y+2, line, .75)
+    c.linkURL(url, (x, 789-y, x+w, 805-y), relative=0, thickness=0)
+
+
+page("My hunt log", "Field notes", "Make a copy of this page for each hunt. Write down quiet tests too.")
+for y, a, b in [(160, "My name", "Date"), (205, "Room", "Start time"), (250, "Partner", "Session")]:
+    for x, name in [(42, a), (315, b)]:
+        label(x, y, name, 12, "B", teal)
+        rule(x+77, y+2, x+250, y+2, slate, .8)
+h(42, 298, "What I plan to test", 16)
+rule(42, 334, 570, 334, slate, .8)
+box(42, 361, W, 30, ice)
+for i, (x, name) in enumerate([(50, "Time"), (145, "What changed"), (326, "What I heard or saw")]):
+    label(x, 381, name, 11.8, "B", navy)
+for i in range(5):
+    rule(42, 391+41*i, 570, 391+41*i)
+for x in [136, 317]:
+    rule(x, 361, x, 555)
+h(42, 591, "My best guess", 16)
+rule(42, 627, 570, 627, slate, .8)
+h(42, 669, "One thing I’ll change next time", 16)
+rule(42, 708, 570, 708, slate, .8)
+
+assert n == 40
+c.save()
+print(f"{n} pages in {OUT.name}")

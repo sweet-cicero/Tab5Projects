@@ -1,6 +1,6 @@
 # GhostTrap for the M5Stack Tab5
 
-[Read the field guide](docs/ghosttrap-field-guide.md) · [Check results in Windows or Linux](docs/ghosttrap-computer-review.md) · [Compare the six boot screens](mockups/boots.html)
+[Open the illustrated print guide](output/pdf/Ghost-Trap-Field-Guide.pdf) · [Read the field guide](docs/ghosttrap-field-guide.md) · [Check results in Windows or Linux](docs/ghosttrap-computer-review.md) · [Compare the six boot screens](mockups/boots.html)
 
 [Open Trace View](mockups/index.html#night/home) · [Watch the boot animation with sound](docs/ghosttrap-boot.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
 

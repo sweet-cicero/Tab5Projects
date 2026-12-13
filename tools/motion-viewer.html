@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Motion viewer | GhostTrap</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --ice: #6bd6ff; --ink: #edf6ff; --dim: #b0c5d9; --gold: #ffcb70; --line: #29475e;
+    font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #07111d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1216px; margin: auto; padding: clamp(16px, 4vw, 48px); }
+  h1, h2, p, dl, dd { margin: 0; }
+  header, .brand, .playback, .time, .info, dl div, label { display: flex; align-items: center; gap: 12px; }
+  header, .info, .time, dl div { justify-content: space-between; }
+  header { padding-bottom: 20px; flex-wrap: wrap; }
+  .brand { gap: 9px; color: var(--ice); font-weight: 800; text-transform: uppercase; letter-spacing: .09em; font-size: .9rem; }
+  svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  h1 { font-size: clamp(1.65rem, 4vw, 2.15rem); letter-spacing: -.03em; line-height: 1.2; margin-top: 6px; }
+  h2 { font-size: 1.2rem; }
+  button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 8px 17px;
+    font: inherit; font-weight: 700; color: var(--ice); border: 1px solid var(--ice); background: #132e42; border-radius: 5px;
+  }
+  .primary { background: var(--ice); color: #07111d; }
+  button:enabled, input:enabled, label:has(:enabled) { cursor: pointer; }
+  button:enabled:hover { background: var(--ink); border-color: var(--ink); color: #07111d; }
+  button:disabled, label:has(:disabled) { opacity: .55; }
+  :focus-visible { outline: 3px solid var(--gold); outline-offset: 4px; }
+  .layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 20px; align-items: start; }
+  .player, aside { min-width: 0; border: 1px solid var(--line); background: #0e1c2c; border-radius: 7px; }
+  .screen {
+    position: relative; display: grid; place-items: center; aspect-ratio: 16/9; overflow: hidden;
+    background-color: #050e18;
+    background-image: linear-gradient(#6bd6ff0d 1px,transparent 1px),linear-gradient(90deg,#6bd6ff0d 1px,transparent 1px);
+    background-size: 6.25% 11.111%; border-radius: 7px 7px 0 0;
+  }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  #prompt { z-index: 1; text-align: center; margin: 12px; color: var(--dim); }
+  #prompt svg { display: block; margin: 0 auto 12px; width: clamp(44px, 9vw, 88px); height: auto; color: var(--ice); }
+  #prompt strong { display: block; color: var(--ink); font-size: 1.15rem; }
+  #prompt.missing strong, #prompt.missing svg, .gap, #error { color: var(--gold); }
+  .controls, aside { padding: 20px; }
+  .info, .time, dt, p, label { color: var(--dim); }
+  #file { overflow-wrap: anywhere; color: var(--ink); font-weight: 600; }
+  #time, dd { font: 600 1rem/1.5 ui-monospace, Consolas, monospace; white-space: nowrap; }
+  #time { color: var(--ice); }
+  .info label { min-height: 0; font-size: .9rem; white-space: nowrap; }
+  .track { position: relative; margin-top: 9px; }
+  #slots { position: absolute; inset: 14px 9px; display: flex; gap: 2px; }
+  #slots:empty { background: #294055; }
+  #slots i { flex: 1; background: #39546c; }
+  #slots .past { background: var(--ice); }
+  #slots .gap { background: repeating-linear-gradient(135deg,var(--gold) 0 2px,#47391d 2px 4px); }
+  input { accent-color: var(--ice); }
+  #slider { appearance: none; display: block; position: relative; width: 100%; margin: 0; height: 42px; background: transparent; }
+  #slider::-webkit-slider-thumb { appearance: none; width: 18px; height: 32px; background: var(--ink); border: 2px solid #07111d; border-radius: 4px; }
+  #slider::-moz-range-thumb { width: 14px; height: 28px; background: var(--ink); border: 2px solid #07111d; border-radius: 4px; }
+  #slider::-moz-range-track { background: transparent; }
+  .time { font-size: .88rem; }
+  .playback { margin-top: 18px; flex-wrap: wrap; }
+  #play { min-width: 118px; }
+  #play::before { content: ""; border: 8px solid transparent; border-left: 13px solid currentColor; border-right: none; }
+  #play.playing::before { border: 0; border-inline: 4px solid currentColor; width: 5px; height: 16px; }
+  #gaps:empty { display: none; }
+  aside { border-top: 3px solid var(--ice); }
+  dl { margin: 10px 0 18px; }
+  dl div { padding: 9px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; gap: 5px; }
+  aside button { width: 100%; }
+  label { min-height: 48px; width: fit-content; font-weight: 600; }
+  #trails { margin: 0; width: 21px; height: 21px; }
+  aside p, footer { font-size: .93rem; overflow-wrap: anywhere; }
+  footer { margin-top: 18px; }
+  #error:not(:empty) { border-left: 4px solid var(--gold); padding: 12px 16px; margin-bottom: 18px; background: #30291e; }
+  @media (min-width: 881px) and (max-height: 810px) {
+    main { padding-top: 16px; }
+    header { padding-bottom: 12px; }
+    h1 { font-size: 1.75rem; }
+    .controls { padding: 12px 18px; }
+    .track { margin-top: 5px; }
+    .playback { margin-top: 10px; }
+  }
+  @media (max-width: 880px) {
+    .layout { grid-template-columns: minmax(0,1fr); gap: 16px; }
+    .controls, aside { padding: 15px; }
+  }
+  @media (max-width: 510px) {
+    header button { width: 100%; }
+    .info { flex-wrap: wrap; gap: 5px; }
+    .playback { display: grid; grid-template-columns: 2fr 3fr; }
+    .playback button { padding-inline: 6px; }
+    #play { min-width: 0; }
+    #gaps { grid-column: 1/-1; }
+    #slots { gap: 1px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <div class="brand">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8V3h5m10 0h5v5M2 16v5h5m10 0h5v-5M1 12h5l2-4 4 9 4-11 2 6h5"/></svg>
+        GhostTrap
+      </div>
+      <h1>Motion viewer</h1>
+    </div>
+    <button class="primary" id="open">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19V5h8l2 2h9v4M2 19l3-8h18l-3 8Z"/></svg>
+      Open RGB file
+    </button>
+    <input type="file" id="rgb" accept=".RGB" hidden>
+    <input type="file" id="grd" accept=".GRD" hidden>
+  </header>
+  <p role="alert" id="error"></p>
+  <div class="layout">
+    <section class="player" aria-label="Motion recording">
+      <div class="screen">
+        <canvas id="picture" width="160" height="90" role="img" aria-label="Recorded camera frame"></canvas>
+        <div id="prompt">
+          <svg viewBox="0 0 72 56" aria-hidden="true">
+            <path d="M4 16V4h12m40 0h12v12M4 40v12h12m40 0h12V40"/>
+            <rect x="17" y="16" width="28" height="24" rx="3"/><path d="m45 24 11-7v22l-11-7Z"/>
+          </svg>
+          <strong id="message">Choose a recording</strong>
+          <span id="hint">Open the .RGB file from a Tab5 session.</span>
+        </div>
+      </div>
+      <div class="controls">
+        <div class="info">
+          <span id="file" role="status">No file open</span>
+          <label for="slider">Clip time <span id="time" aria-hidden="true">0.00 / 4.00 s</span></label>
+        </div>
+        <div class="track">
+          <div id="slots" aria-hidden="true"></div>
+          <input id="slider" type="range" min="0" max="59" step="1" value="0" disabled>
+        </div>
+        <div class="time"><span>0 s</span><span>Trigger at 2 s</span><span>4 s</span></div>
+        <div class="playback">
+          <button class="primary" id="play" disabled>Play</button>
+          <button id="trigger" disabled>Jump to trigger</button>
+          <span class="gap" id="gaps"></span>
+        </div>
+      </div>
+    </section>
+    <aside aria-labelledby="details">
+      <h2 id="details">Recording details</h2>
+      <dl>
+        <div><dt>Session</dt><dd id="session">–</dd></div>
+        <div><dt>Elapsed second</dt><dd id="second">–</dd></div>
+        <div><dt>Frames</dt><dd id="frames">–</dd></div>
+        <div><dt>Time from trigger</dt><dd id="offset">–</dd></div>
+        <div><dt>Motion</dt><dd id="motion">–</dd></div>
+        <div><dt>Brightness</dt><dd id="light">–</dd></div>
+      </dl>
+      <button id="add" disabled>Add GRD file</button>
+      <label><input type="checkbox" id="trails" disabled>Motion trails</label>
+      <p id="grid" role="status">For motion trails, add the .GRD file with the same name from the same folder.</p>
+    </aside>
+  </div>
+  <footer>
+    <p>Select Play to watch the clip. To check one frame, move the Clip time slider or use its arrow keys.</p>
+    <p>The viewer reads files on this computer. It does not send or save your recordings.</p>
+  </footer>
+</main>
+<script id="decoder">
+'use strict';
+
+const Motion = (() => {
+  const width = 160, height = 90, fps = 15, steps = 60, trigger = 30;
+  const frameSize = width * height * 2, cells = 24 * 14, gridSize = (cells + 2) * steps;
+  const maxRGB = 32 + steps * frameSize + 4, maxGRD = gridSize + 12;
+  const table = Uint32Array.from({length: 256}, (_, n) => {
+    for (let i = 0; i < 8; i++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
+    return n;
+  });
+
+  function checksum(view) {
+    let crc = 0xffffffff;
+    const end = view.byteLength - 4;
+    for (let i = 0; i < end; i++) crc = (crc >>> 8) ^ table[(crc ^ view.getUint8(i)) & 255];
+    const sum = ~crc >>> 0;
+    if (sum !== view.getUint32(end, true)) throw Error('The checksum failed. Copy the file from the card again.');
+    return sum;
+  }
+
+  function mask(view, offset) {
+    const bits = view.getBigUint64(offset, true);
+    if (!bits || (bits >> 60n)) throw Error('The frame list is invalid. Copy the file again.');
+    return bits;
+  }
+
+  function readRGB(buffer) {
+    const view = new DataView(buffer);
+    if (view.byteLength < 36 || view.byteLength > maxRGB || view.getUint32(0, false) !== 0x52474231)
+      throw Error('Choose a GhostTrap RGB1 recording from the session folder.');
+    if ([width, height, fps, steps].some((n, i) => view.getUint16(16 + i * 2, true) !== n))
+      throw Error('This viewer needs a four-second recording at 160 × 90 and 15 frames per second.');
+    const valid = mask(view, 24);
+    let count = 0;
+    // Missing steps have no bytes on disk. Keep their positions in the four-second clip.
+    const frames = Array.from({length: steps}, (_, i) =>
+      valid & (1n << BigInt(i)) ? 32 + count++ * frameSize : null);
+    if (view.byteLength !== 36 + count * frameSize)
+      throw Error('The RGB file size does not match the frame list. Copy the file again.');
+    checksum(view);
+    return {view, frames, valid, count, session: view.getUint32(4, true),
+      second: view.getUint32(8, true), gridCRC: view.getUint32(12, true)};
+  }
+
+  function readGRD(buffer, clip) {
+    if (buffer.byteLength !== maxGRD) throw Error('Choose the .GRD file from the same four-second recording.');
+    const view = new DataView(buffer), valid = mask(view, gridSize);
+    if (checksum(view) !== clip.gridCRC || (clip.valid & ~valid))
+      throw Error('The grid does not match this recording. Choose its .GRD file from the same folder.');
+    return Array.from({length: steps}, (_, i) => {
+      const offset = i * (cells + 2);
+      const motion = view.getUint8(offset + cells), light = view.getUint8(offset + cells + 1);
+      if (motion > 100 || light > 100) throw Error('The grid has invalid readings. Copy the file again.');
+      return valid & (1n << BigInt(i)) ? {motion, light, data: new Uint8Array(buffer, offset, cells)} : null;
+    });
+  }
+
+  function sample(data, x, y) {
+    const i = Math.floor(y) * 24 + Math.floor(x);
+    const u = x % 1, v = y % 1;
+    return (data[i] * (1-u) + data[i+1] * u) * (1-v) + (data[i+24] * (1-u) + data[i+25] * u) * v;
+  }
+
+  function tint(pixels, grid, step) {
+    const current = grid[step].data, past = new Float32Array(cells);
+    // Rebuild the trail from earlier samples so seeking gives the same result as playback.
+    const duration = Math.ceil(fps * .75);
+    for (let age = 1; age <= duration && age <= step; age++) {
+      const earlier = grid[step - age];
+      if (!earlier) continue;
+      const fade = 1 - age / (duration + 1);
+      for (let i = 0; i < cells; i++) past[i] = Math.max(past[i], earlier.data[i] * fade);
+    }
+    // Grid samples describe cell centers. Interpolate before the browser enlarges the image.
+    for (let y = 0; y < height; y++) {
+      const sy = Math.max(0, Math.min(12.999, (y + .5) * 14 / height - .5));
+      for (let x = 0; x < width; x++) {
+        const sx = Math.max(0, Math.min(22.999, (x + .5) * 24 / width - .5));
+        const level = sample(current, sx, sy) / 255;
+        const now = level * 2 / 3;
+        const before = sample(past, sx, sy) / 320 * (1 - level) * (1 - now);
+        const keep = 1 - now - before;
+        const i = (y * width + x) * 4;
+        pixels[i] = pixels[i] * keep + 255 * now;
+        pixels[i+1] = pixels[i+1] * keep + 162 * now + 222 * before;
+        pixels[i+2] = pixels[i+2] * keep + 20 * now + 255 * before;
+      }
+    }
+  }
+
+  function draw(clip, step, pixels, grid) {
+    let offset = clip.frames[step];
+    if (offset == null) {
+      pixels.fill(0);
+      return false;
+    }
+    for (let i = 0; i < pixels.length; i += 4, offset += 2) {
+      const rgb = clip.view.getUint16(offset, true);
+      pixels[i] = (rgb >>> 11) * 255 / 31;
+      pixels[i+1] = ((rgb >>> 5) & 63) * 255 / 63;
+      pixels[i+2] = (rgb & 31) * 255 / 31;
+      pixels[i+3] = 255;
+    }
+    if (grid) tint(pixels, grid, step);
+    return true;
+  }
+
+  return {width, height, steps, fps, trigger, maxRGB, maxGRD, readRGB, readGRD, draw};
+})();
+</script>
+<script>
+'use strict';
+
+const el = id => document.getElementById(id);
+const {width, height, steps, fps, trigger} = Motion;
+const context = el('picture').getContext('2d');
+const image = context.createImageData(width, height);
+const slider = el('slider'), play = el('play'), trails = el('trails');
+const duration = steps / fps;
+const gridHint = el('grid').textContent;
+let clip, grid, request, start, position = 0, step = -1;
+
+function show(seconds, force = false) {
+  position = Math.min(seconds, duration);
+  const index = Math.min(steps - 1, Math.floor(position * fps));
+  if (!force && step === index && position < duration) return;
+  step = index;
+  const present = Motion.draw(clip, step, image.data, trails.checked ? grid : null);
+  context.putImageData(image, 0, 0);
+  el('prompt').hidden = present;
+  el('prompt').classList.add('missing');
+  el('message').textContent = 'No frame';
+  el('hint').textContent = 'The camera image is missing at this time.';
+  const time = position === duration ? duration : step / fps;
+  slider.value = step;
+  slider.setAttribute('aria-valuetext', time.toFixed(2) + ' seconds' + (present ? '' : ', no frame'));
+  el('time').textContent = time.toFixed(2) + ' / 4.00 s';
+  el('offset').textContent = (step > trigger ? '+' : '') + ((step - trigger) / fps).toFixed(2) + ' s';
+  el('motion').textContent = grid?.[step] ? grid[step].motion + '%' : '–';
+  el('light').textContent = grid?.[step] ? grid[step].light + '%' : '–';
+  Array.from(el('slots').children).forEach((slot, i) => slot.classList.toggle('past', i <= step));
+}
+
+function pause() {
+  cancelAnimationFrame(request);
+  request = null;
+  play.textContent = 'Play';
+  play.classList.remove('playing');
+}
+
+function tick(now) {
+  show(Math.max(0, (now - start) / 1000));
+  if (position >= duration) pause();
+  else request = requestAnimationFrame(tick);
+}
+
+play.addEventListener('click', () => {
+  if (request != null) return pause();
+  if (position >= duration) show(0);
+  start = performance.now() - position * 1000;
+  play.textContent = 'Pause';
+  play.classList.add('playing');
+  request = requestAnimationFrame(tick);
+});
+slider.addEventListener('input', () => { pause(); show(Number(slider.value) / fps); });
+el('trigger').addEventListener('click', () => { pause(); show(trigger / fps); });
+trails.addEventListener('change', () => show(position, true));
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+function loadRecording(file, data) {
+  clip = Motion.readRGB(data);
+  grid = null;
+  trails.checked = false;
+  el('file').textContent = file.name;
+  el('grid').textContent = gridHint;
+  el('session').textContent = String(clip.session).padStart(8, '0');
+  el('second').textContent = clip.second;
+  el('frames').textContent = clip.count + ' of ' + steps;
+  const gaps = steps - clip.count;
+  el('gaps').textContent = gaps ? gaps + (gaps === 1 ? ' missing frame' : ' missing frames') : '';
+  el('slots').replaceChildren(...clip.frames.map(frame => {
+    const slot = document.createElement('i');
+    if (frame === null) slot.className = 'gap';
+    return slot;
+  }));
+  show(0, true);
+}
+
+async function load(file, rgb) {
+  if (!file) return;
+  pause();
+  const controls = [el('open'), el('add'), el('trigger'), play, slider, trails];
+  controls.forEach(control => control.disabled = true);
+  el('error').textContent = '';
+  try {
+    if (file.size > (rgb ? Motion.maxRGB : Motion.maxGRD)) throw Error('This file is too large. Choose the original Tab5 file.');
+    const data = await file.arrayBuffer();
+    if (rgb) loadRecording(file, data);
+    else {
+      grid = Motion.readGRD(data, clip);
+      trails.checked = true;
+      el('grid').textContent = file.name + ' · Orange shows current changes. Blue shows earlier changes.';
+      show(position, true);
+    }
+  } catch (error) {
+    const problem = error instanceof DOMException ? 'Cannot read the file. Check your copy.' : error.message;
+    el('error').textContent = problem + (clip ? ' The previous selection stays open.' : '');
+  } finally {
+    controls.forEach(control => control.disabled = !clip);
+    el('open').disabled = false;
+    trails.disabled = !grid;
+    if (document.activeElement === document.body) {
+      const retry = rgb ? el('open') : el('add');
+      const next = rgb ? play : trails;
+      (el('error').textContent ? retry : next).focus({preventScroll: true});
+    }
+  }
+}
+
+function picker(button, input) {
+  el(button).addEventListener('click', () => { pause(); el(input).click(); });
+  el(input).addEventListener('change', event => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    load(file, input === 'rgb');
+  });
+}
+
+picker('open', 'rgb');
+picker('add', 'grd');
+</script>
+</body>
+</html>

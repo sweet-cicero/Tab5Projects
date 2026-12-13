@@ -12,12 +12,14 @@ On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. 
 2. Put the tablet on a steady table. Keep the microphones clear. Aim the camera at a plain wall in steady light.
 3. Open **Trap Cam**. Check that you can see your hand against the wall. Go back to **Home**.
 4. Check the power and the microSD card. If Home shows **Check card**, open [Review](../firmware/src/ui/ui_review.cpp). Tap **Refresh**. Return to Home.
-5. If the card is ready, tap **Set timer**. Set one minute. Tap **Use timer**. Tap **Arm all sensors**.
-6. If you have no card, tap **1 min test** instead. The test uses live sensors. Review shows the results once.
-7. Watch the lines for ten quiet seconds. Ask your partner to wave a hand across the view once.
-8. At 30 seconds, ask your partner to tap the table gently outside the view. Write down both times.
-9. Let the timer finish. To finish early, tap **Stop and save** or **End test**.
-10. Wait for **Review** before you move the tablet or remove the card.
+5. If you have no card, tap **1 min test**. Go to step 9. Review shows the results once. The test saves no files.
+6. With the card ready, tap **Options**. Check **Save motion frames**. The tablet starts with this switch on.
+7. With permission, set the switch to **ON** for a color replay. For a grid alone, turn all three switches off. Tap **Apply**.
+8. Tap **Set timer**. Set one minute. Tap **Use timer**. Tap **Arm all sensors**.
+9. Watch the lines for ten quiet seconds. Ask your partner to wave a hand across the view once.
+10. At 30 seconds, ask your partner to tap the table gently outside the view. Write down both times.
+11. Let the timer finish. To finish early, tap **Stop and save** or **End test**.
+12. Wait for **Review** before you move the tablet or remove the card.
 
 [Capture](../firmware/src/hal/hal_capture.cpp) skips findings for the first three seconds. The [default wait](../firmware/include/tab5_capture.h) between findings is eight seconds. During the wait, Capture still keeps readings. A tap or wave can be too small for a finding. If you set a longer wait, leave more time between tests.
 
@@ -41,7 +43,8 @@ A dash means the tablet has no reading. For Motion, zero means the camera found 
 Use the [Home controls](../firmware/src/ui/ui_trace.cpp) before each hunt.
 
 - **Set timer** accepts one minute to 24 hours. Choose a preset or use **+** and **−**. Tap **Use timer**. For an open session, tap **Until I stop**.
-- **Options** has separate switches for **Save photos** and **Save sound clips**. Tap **Apply** for one capture. Both switches start off. Capture can still save readings and motion grids.
+- **Options → Save motion frames** starts on. A motion finding can save four seconds of color pictures. Tap **Apply** to keep your choice for later hunts. After a restart, the switch is on again.
+- **Save photos** and **Save sound clips** start off for each hunt. Turn on the switches you want. Tap **Apply**. Even with **Save photos** off, **Save motion frames** can save pictures of people.
 - **Alert limits** controls the size of the change that starts a finding. The [defaults](../firmware/include/tab5_capture.h) are a 15 dB sound rise, 45 mg vibration, 10% motion and a 6 dB radio change. For smaller changes, tap **−** on one row. For fewer alerts, tap **+**. To restore the starting limits, tap **Defaults**. Tap **Apply** to save the limits.
 - **Wait time** sets the shortest gap between findings. If you increase the gap, allow more time between tests.
 
@@ -55,10 +58,24 @@ After Capture, [Review](../firmware/src/ui/ui_review.cpp) opens automatically. F
 2. Tap a finding in the list. Tap **Timeline** for the graph. Each diamond marks a finding. Orange bars show gaps.
 3. Tap a sensor to see its findings. Tap **2+ sensors** to find inputs that reached their limits in the same second. Wi-Fi and BLE count separately. One tap can raise both Sound and Vibration. Tap **All** to clear the filter.
 4. Tap **All readings**. Use **−1 s** and **+1 s** to check nearby seconds. Tap **Findings** to return.
-5. For a motion finding with a grid, tap **Motion replay**. Compare **Before**, **At trigger** and **After**. Tap **Pause** to inspect a grid. Tap **Replay** to continue. Tap **Findings** to return.
+5. For a motion finding with a replay, tap **Motion replay**. Compare **Before**, **At trigger** and **After**. Tap **Findings** to return.
 6. Tap **Star** to mark a clue. Tap **Starred** to find the clue later. Write down the time before you switch sessions. A new session clears the stars.
 
-The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest picture change of the trigger second near the center. Bright squares show where the picture changed. The grid cannot show who moved. **No reading** means a grid is missing. If many squares change together, check **Brightness**. Did a shadow pass over the wall?
+### Follow your hand in Motion replay
+
+The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest picture change of the trigger second near the center. Try these [replay controls](../firmware/src/ui/ui_review.cpp) with the hand wave from your first hunt.
+
+1. Start with **Trails**. Orange marks current changes. Blue marks earlier changes. The marks fade as the replay moves on. The red night display uses different colors.
+2. Tap **Pause**. Drag the bar below the picture to follow the wave one step at a time.
+3. Tap **Camera** to see the color pictures without the marks. Which way did the hand move?
+4. Tap **Grid**. Bright squares show where the picture changed. Can you still tell which way the hand moved?
+5. Tap **Replay** to watch again. Tap **Findings** to return.
+
+**CAMERA FRAMES** means the replay has color pictures. **STILL PHOTO** means the trails move over one photo. Tap **Photo** to see that picture alone. **GRID ONLY** means the tablet has no picture for the replay. A missing color frame can also leave a grid for one step. **No reading** means that step has no grid.
+
+Try moving a shadow across the same wall. Compare **Trails** with **Camera**. A shadow and a hand can leave similar marks. The tablet draws the marks to show changes. The marks alone cannot tell you what moved.
+
+For the color pictures on a computer, ask an adult to open the [offline motion viewer](../tools/motion-viewer.html). Follow the [Windows or Linux steps](ghosttrap-computer-review.md#color-motion-frames-on-windows-and-linux).
 
 ### Hear a saved clip
 
@@ -69,7 +86,7 @@ The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest p
 
 **Sound level only** means there is no clip for that finding. A reading of 69 dB tells you the sound level. You need the clip to hear the tap. For the next hunt, ask everyone first. Tap **Options** on Home. Turn on **Save sound clips**. Tap **Apply**.
 
-If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save readings without new grids, photos or clips. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
+If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save a grid without color pictures. With less space, the tablet can save readings alone. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
 
 ## Six tools for a closer look
 

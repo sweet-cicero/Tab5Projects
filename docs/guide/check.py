@@ -1,10 +1,11 @@
-"""Check the print size, links, and page references in the field guide."""
+"""Check the print size, images, links, and page references in the field guide."""
 
 import re
 from pathlib import Path
 
 import pdfplumber
 from pypdf import PdfReader
+from reportlab.lib.utils import ImageReader
 
 folder = Path(__file__).resolve().parents[2]
 file = folder / "output/pdf/Ghost-Trap-Field-Guide.pdf"
@@ -14,7 +15,7 @@ titles = {
     1: "Donald Lloyd Massey III", 2: "How ghost hunting works",
     3: "Signs of a visitor", 4: "Where did the energy go?", 5: "A shadow at seven",
     6: "The knock in the empty room", 10: "Find your way",
-    12: "already has a metal ring", 16: "Delete finding", 17: "Play sound", 18: "Trails",
+    12: "JOBY GorillaPod Custom 1K (JB01766)", 16: "Delete finding", 17: "Play sound", 18: "Trails",
     24: "Connect to Port A", 25: "U016", 26: "U172", 27: "U028",
     29: "electronic voice", 30: "Tripwire", 31: "cold spot", 32: "Radio",
     35: "Windows", 37: "Linux", 40: "Read the log", 44: "My hunt log",
@@ -25,7 +26,22 @@ references = {
     8: [14], 10: [2, 11], 11: [24], 19: [44], 30: [26], 31: [27],
     36: [34, 39], 38: [33, 39], 40: [41],
 }
-links = 0
+details = {
+    12: ["1/4-20 screw", "Brass socket", "Card slot", "blue feet"],
+    14: ["up to two seconds before the first motion trigger"],
+    18: ["Tap Resume", "During a gap, the last picture stays on screen", "low for about two seconds"],
+    34: ["00010.GRD", "Four-second grid", "00010.RGB"],
+    39: ["Open RGB file", ".RG1 to .RG8", "Only older clips need Add GRD file"],
+    43: ["160 x 90 pixels", "15 frames per second", "26 megabytes per minute", "JOBY tripod photo"],
+}
+mounted = ["photos/joby.jpg", "photos/C145_02.webp", "screens/home.png"]
+image_sources = {
+    1: mounted,
+    12: [*mounted, "photos/C145_07.webp"],
+    14: ["screens/timer.png", "screens/options.png"],
+    18: ["screens/motion-replay.png"],
+}
+links = images = 0
 definitions = {
     "PKE": "psychokinetic energy", "EVP": "electronic voice phenomenon",
     "RF": "radio frequency", "BLE": "Bluetooth Low Energy", "EMF": "electromagnetic field",
@@ -47,6 +63,17 @@ with pdfplumber.open(file) as pages:
         if i in optional:
             assert "If you have a " + optional[i] in words_in_order, i
         assert titles.get(i, "") in text, (i, titles.get(i))
+        for phrase in details.get(i, []):
+            assert phrase in words_in_order, (i, phrase)
+        images += len(pages.pages[i-1].images)
+        if i in image_sources:
+            # ReportLab keeps JPEG bytes. Other images use decoded pixels.
+            streams = [obj.get_object().get_data() for obj in page["/Resources"]["/XObject"].values()]
+            assert len(streams) == len(image_sources[i]), i
+            for source in image_sources[i]:
+                path = Path(__file__).parent / source
+                expected_data = path.read_bytes() if path.suffix == ".jpg" else ImageReader(str(path)).getRGBData()
+                assert expected_data in streams, (i, source)
         assert "\ufffd" not in text
         if i > 1:
             assert f"{i:02d}   /   44" in text, i
@@ -80,5 +107,6 @@ with pdfplumber.open(file) as pages:
             expected.extend(contents)
         assert targets == expected, (i, targets, expected)
 assert seen == set(definitions)
-assert links == 43 + 28 + 19, links
-print(f"Checked {len(book.pages)} Letter pages, {len(book.outline)} bookmarks and {links} links.")
+assert links == 43 + 28 + 21, links
+assert images == 62, images
+print(f"Checked {len(book.pages)} Letter pages, {len(book.outline)} bookmarks, {links} links and {images} image placements.")

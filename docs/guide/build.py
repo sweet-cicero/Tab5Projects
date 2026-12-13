@@ -63,11 +63,11 @@ def dot(x, y, r=3, color=teal):
     c.circle(x, 792-y, r, stroke=0, fill=1)
 
 
-def pulse(x, y, scale=1):
+def pulse(x, y, scale=1, color=teal, end=gold):
     points = [(0, 0), (10, 0), (15, -6), (19, 9), (25, -13), (30, 4), (34, 0), (46, 0)]
     for (a, b), (d, e) in zip(points, points[1:]):
-        rule(x+a*scale, y+b*scale, x+d*scale, y+e*scale, teal, 2*scale)
-    dot(x+46*scale, y, 2.5*scale, gold)
+        rule(x+a*scale, y+b*scale, x+d*scale, y+e*scale, color, 2*scale)
+    dot(x+46*scale, y, 2.5*scale, end)
 
 
 def para(x, y, w, s, size=13.4, leading=19.8, f="R", color=ink, lines=0):
@@ -165,6 +165,30 @@ def screen(name, x=X, y=126, w=W, crop=None):
     return y+ht
 
 
+def mounted_tab5(cx, top, w):
+    # The screw at x=831 in the JOBY photo sits under the center of the tablet.
+    tablet = w / 880
+    base = top + 549 * tablet
+    stand = w / 794
+    pic("photos/joby.jpg", cx-651*stand, base-24*stand, 1280*stand, 1354*stand,
+        (180, 147, 1460, 1501))
+
+    # Turn the original product photo clockwise. The right bezel contains the lens.
+    left = cx - w/2
+    c.saveState()
+    frame = c.beginPath()
+    frame.roundRect(left, 792-base, w, base-top, 28*tablet)
+    c.clipPath(frame, stroke=0)
+    c.translate(left-161*tablet, 792-top+320*tablet)
+    c.rotate(-90)
+    c.drawImage(source("photos/C145_02.webp"), 0, 0, 1200*tablet, 1200*tablet)
+    c.restoreState()
+
+    # Fill only the active display area with the native Home screen.
+    c.drawImage(source("screens/home.png"), left+59*tablet, 792-top-492*tablet,
+                758*tablet, 431*tablet)
+
+
 def page(title, section, sub):
     global n
     if n:
@@ -210,16 +234,22 @@ def sequence(y, *names):
 
 
 page("Ghost Trap field guide", "", "")
-pulse(44, 55, 1.2)
-tag(115, 59, "Official DON-tech     /     M5Stack Tab5")
-label(40, 147, "GHOST TRAP", 88, "C", navy, limit=530)
-label(45, 186, "Field guide", 31, "X", teal)
-art("cover", 40, 206, 532, 355)
-rule(43, 586, 569, 586)
-label(43, 625, "Catch a change. Follow the clues.", 24, "X", navy)
-para(44, 655, 506, "Start with a wave and a tap. Then use the times on your screen to find out what the tablet caught.", 15, 22)
-tag(44, 734, "Prepared for")
-label(151, 735, "Donald Lloyd Massey III", 14, "B", navy)
+cyan, amber = "#73E6E4", "#FFC66D"
+box(0, 0, 612, 295, navy)
+pulse(43, 51, 1.1, cyan, amber)
+label(109, 55, "Official DON-tech", 12.7, "M", white)
+label(569, 55, "M5Stack Tab5", 12.7, "M", cyan, "right")
+rule(42, 75, 570, 75, "#397086", .8)
+label(306, 178, "GHOST TRAP", 106, "C", white, "center", 533)
+label(42, 244, "Field guide", 38, "X", cyan, limit=247)
+mounted_tab5(433, 203, 221)
+rule(43, 373, 87, 373, "#E89825", 5)
+label(41, 422, "Who made", 32, "X", navy)
+label(41, 460, "that knock?", 32, "X", navy)
+para(43, 505, 220, "One tap can leave two clues. Listen for a sound. Look for a shake. Can you catch both on your tablet?", 16, 24, lines=5)
+rule(43, 719, 569, 719, teal, 1.5)
+tag(43, 749, "Prepared for")
+label(569, 750, "Donald Lloyd Massey III", 16, "X", navy, "right")
 
 
 page("How ghost hunting works", "Introduction", "Every evening at seven, a shadow slides across the hall. Who’s there?")
@@ -272,8 +302,8 @@ pair(411, "Heat on a surface", "If you have a U016 thermal camera, look for cool
 pair(411, "Power in a battery", "Some stories say a spirit borrows battery power. Power drain shows how much power the Tab5 uses. Chip temperature tells you how warm the tablet gets inside as it works.", True, 12.9, 7)
 rule(42, 566, 570, 566)
 h(42, 596, "Signals you can’t see", 17)
-para(42, 625, W, "Some hunters think a visitor can disturb radio signals. Radio frequency (RF) tells how fast a wave repeats. A phone can change Wi-Fi and Bluetooth Low Energy (BLE) signals.", 13.3, 19, lines=3)
-para(42, 684, W, "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Even the tripod magnet can change its reading.", 13.3, 19, lines=2)
+para(42, 625, W, "Some hunters think a visitor can disturb radio signals. Radio frequency (RF) tells how fast a wave repeats. Nearby devices can change Wi-Fi and Bluetooth Low Energy (BLE) signals.", 13.3, 19, lines=3)
+para(42, 684, W, "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Even turning the sensor can change the reading.", 13.3, 19, lines=2)
 
 
 page("A shadow at seven", "Introduction", "Here’s how one hunt might go. These are example readings.")
@@ -333,7 +363,7 @@ for i, (name, body) in enumerate([
     ("Sound", "The microphones listen. Sound uses decibels (dB). A louder clap gives a bigger number."),
     ("Vibration", "A tiny part called an accelerometer feels the tablet shake. A stronger shake gives a bigger number in milli-g (mg)."),
     ("Motion", "The camera looks for changes in the picture. A hand or a shadow can change part of the view."),
-    ("Radio", "The tablet checks signals from nearby devices. A moving phone can change how strong a signal is."),
+    ("Radio", "The tablet checks signals from nearby devices. A device that moves can change how strong a signal is."),
 ]):
     pair(425+155*(i//2), name, body, i % 2, 13.1, 6)
 
@@ -404,24 +434,42 @@ for a, title, offset in [(469, "microSD card", -32), (589, "Tripod socket", 41)]
     rule(px, 505, px+offset, 541, teal)
     rule(px+offset, 541, px+offset, 554, teal)
     label(px+offset, 572, title, 12.2, "B", teal, "center")
-note("Use the narrow black slot", "Ask a grown-up to insert the microSD card with the tablet off. The round brass socket stays empty with your magnetic tripod.", 616)
+note("Use the narrow black slot", "With the tablet off, ask a grown-up to insert the microSD card in the narrow slot. The round brass socket beside the slot takes the tripod screw.", 616)
 
 
-page("Set up the tripod", "Set up", "Your Tab5 already has a metal ring on the back.")
-art("stand", 42, 133, 528, 264)
-tag(59, 414, "1   Open all three legs")
-tag(309, 414, "2   Match the two circles")
-pic("photos/amazon-1.jpg", 42, 440, 113, 172, (304, 0, 1040, 1300),
-    [(304, 0), (900, 0), (900, 150), (855, 224), (855, 514), (1040, 514),
-     (1040, 1300), (304, 1300)])
-label(97, 623, "Lamicall STTP07", 9.6, "B", slate, "center")
-label(97, 636, "Photo with a phone", 9.3, "R", slate, "center")
-steps(454, ["Set the tripod on a low, steady table. Keep it away from the edge.",
-            "Ask a grown-up to hold the Tab5 with both hands.",
-            "Center the ring on the round magnet. Keep a hand under the Tab5.",
-            "Tilt the screen slowly. Check that the Tab5 stays still."],
-      x=174, w=396, gap=9, size=12.8, lead=17.6, bottom=623)
-note("Caution", "If the Tab5 slips or tips, take it off the tripod. The Tab5 could fall.", 650, True, 12.5)
+page("Set up the tripod", "Set up", "Use the JOBY GorillaPod Custom 1K (JB01766) with the blue feet.")
+x, y, k = pic("photos/joby.jpg", 42, 170, 192, 142, (572, 37, 1060, 398))
+px, py = x+(831-572)*k, y+(135-37)*k
+label(px, 156, "1/4-20 screw", 13, "B", teal, "center")
+c.linkURL("https://www.bhphotovideo.com/c/product/1889283-REG/joby_jb01766_gorillapod_custom_1k_flexible.html",
+          (px-44, 632, px+44, 650), relative=0, thickness=0)
+rule(px, 166, px, py-5, teal, 1.4)
+dot(px, py-5, 3)
+x, y, k = pic("photos/C145_07.webp", 249, 168, 321, 137, (292, 443, 1115, 794))
+px, py = x+(764-292)*k, y+(646-443)*k
+label(499, 156, "Brass socket", 13, "B", gold, "center")
+c.linkURL("https://shop.m5stack.com/products/m5stack-tab5-iot-development-kit-esp32-p4",
+          (455, 632, 543, 650), relative=0, thickness=0)
+rule(499, 166, 499, 183, gold, 1.4)
+rule(499, 183, px+9, py-10, gold, 1.4)
+dot(px+9, py-10, 3, gold)
+px, py = x+(661-292)*k, y+(679-443)*k
+rule(px, py+4, px-23, 295, teal, 1.4)
+rule(px-23, 295, px-23, 304, teal, 1.4)
+dot(px, py+4, 3)
+label(px-23, 321, "Card slot", 12, "B", teal, "center")
+rule(42, 343, 570, 343)
+mounted_tab5(479, 369, 150)
+h(42, 380, "Ask a grown-up for help", 17.5)
+steps(416, [
+    "Turn off the Tab5. Set the tripod on a low, steady table. Spread all three legs.",
+    "Find the brass socket on the bottom edge of the Tab5. Match the screw to the socket.",
+    "Ask a grown-up to hold the tablet. Turn the top wheel by hand. If the screw sticks, stop.",
+    "Aim the lens beside the screen. Tighten the side knob. Check all three feet on the table.",
+], w=316, gap=13, size=12.8, lead=17.6, bottom=622)
+box(42, 641, 319, 74, wheat, 6)
+label(56, 663, "Caution", 13.5, "X", gold)
+para(56, 684, 292, "Keep a hand under the tablet until it stays steady. A loose tablet can fall.", 12.4, 17.4, lines=2)
 
 
 page("Start on Home", "First hunt", "Press the power button. After the three-second title, Home opens.")
@@ -441,7 +489,7 @@ para(311, 307, 257, "For a longer hunt, choose any time from one minute to 24 ho
 rule(42, 379, 570, 379)
 screen("options", 42, 403, 243, (305, 116, 975, 671))
 h(311, 416, "2   Choose your files", 17.5)
-para(311, 445, 257, "Ask everyone before you record. Tap Options on Home. Save motion frames starts ON. It keeps up to four seconds of camera pictures around each motion clue.", 13, 18.6, lines=6)
+para(311, 445, 257, "Ask everyone before you record. Tap Options on Home. Save motion frames starts ON. A clip can start up to two seconds before the first motion trigger.", 13, 18.6, lines=6)
 para(311, 563, 257, "Want a photo or a sound clip too? Turn on that switch for this hunt. Tap Apply.", 12.8, 18, "B", teal, 3)
 note("To save readings without pictures", "Turn off Save motion frames and Save photos. Tap Apply. The trap can still save a grid of changes. A restart turns motion frames back on.", 621, True)
 
@@ -472,8 +520,8 @@ steps(468, ["Tap Last capture for the newest hunt. Or tap Review and pick a star
 rule(42, 567, 570, 567)
 screen("delete-finding", 43, 587, 164, (273, 105, 1007, 673))
 h(227, 599, "Clear a test with a grown-up", 15.8)
-para(227, 623, 341, "Tap Delete. Delete finding removes one clue and its files. The readings stay. Delete hunt removes the whole hunt. Check the time and file count.", 12.3, 16.8, lines=4)
-para(227, 694, 341, "Tap Cancel to keep everything. To confirm, tap your choice again. There’s no undo.", 12, 16.3, "B", gold, 2)
+para(227, 623, 341, "Make a backup first. Tap Delete. Delete finding removes one clue and its files but keeps the readings. Delete hunt removes the selected hunt folder. Check the time and file count.", 12.3, 16.8, lines=4)
+para(227, 694, 341, "Tap Cancel to keep everything. To confirm, tap your choice again. You cannot undo a deletion.", 12, 16.3, "B", gold, 2)
 
 
 page("Listen to a finding", "Review", "A sound level tells you how loud a sound was. A clip lets you hear it.")
@@ -487,9 +535,9 @@ note("If you only have a sound level", "A number cannot play a sound. For the ne
 
 page("Follow the motion", "Review", "In this test a book moves. Orange marks new changes. Blue trails fade.")
 screen("motion-replay", y=140)
-pair(479, "Trace the path", "Tap a Motion row. Tap Motion replay. Trails shows the path. Tap Pause. Drag the bar below the picture to watch one step at a time.", lines=6)
-pair(479, "Look behind the trail", "Tap Camera to hide the marks. Tap Grid to see only the changes. A shadow can make a trail too. Check Brightness for a light change.", True, lines=6)
-note("Older hunts", "If the hunt has just one photo, the trails move over that still photo. If the hunt has no pictures, you’ll see the grid of bright squares.", 626)
+pair(479, "Trace the path", "Tap a Motion row. Tap Motion replay. Trails shows the path. Tap Pause. Drag the bar to follow the book. Tap Resume. At the end, tap Replay to start again.", lines=6)
+pair(479, "Look behind the trail", "Tap Camera to hide the trails. A shadow can make a trail too. During a gap, the last picture stays on screen. A label gives its time.", True, lines=6)
+note("When does the clip end?", "The camera keeps recording until motion stays low for about two seconds. The clip also ends if you stop the hunt, the log ends or the card runs low on space.", 611)
 
 
 page("One tap, two clues", "Review", "Use the same second to compare Sound and Vibration.")
@@ -544,9 +592,9 @@ tools("Catch a wave or a shake", "Ask everyone first. Both tools can take a phot
 
 
 tools("Check nearby signals", "Radio frequency (RF) tells how fast radio waves repeat.", [
-    ("rf-drain", "RF & Drain", "Use Internal 3D. To check signals at 2.4 gigahertz (GHz), tap Rescan 2.4 GHz. Wait for Wi-Fi. Tap Lock baseline. Scan again. Watch the power use. Move a phone. Try one more scan.",
+    ("rf-drain", "RF & Drain", "Use Internal 3D. To check signals at 2.4 gigahertz (GHz), tap Rescan 2.4 GHz. Wait for Wi-Fi. Tap Lock baseline. Scan again. Watch the power use. Move a nearby device. Try one more scan.",
      "The signal changed by 1 decibel (dB). The tablet uses 3137 milliwatts (mW)."),
-    ("port-a", "Magnetic changes", "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Keep the sensor away from the tripod magnet. Tap Zero magnetic field. Turn the sensor to see how much a turn changes the reading.",
+    ("port-a", "Magnetic changes", "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Keep the sensor still. Tap Zero magnetic field. Turn the sensor to see how much a turn changes the reading.",
      "The magnetic field changed by 10.4 milligauss (mG)."),
 ], "Know which number to use", "Chip temperature tells you how warm the tablet gets inside. If you have a thermal camera or a spot thermometer, use it to check a wall.")
 
@@ -618,7 +666,7 @@ sensor_page("Watch a doorway", "If you have a U172 doorway sensor, try the book 
 
 sensor_page("Find a warm spot", "If you have a U028 non-contact infrared (NCIR) thermometer, try a book.",
             "U028", "Thermal sensor", "u028", [2, 3], [
-    "Tap Port A. Tap Thermal sensor. Point the silver ring at a book. Hold it close so the cover fills the view.",
+    "Tap Port A. Tap Thermal sensor. Aim the silver end at a book. Hold the sensor close to the cover.",
     "Write down Object temperature. Rest a hand on the cover for one minute.",
     "Lift your hand. Aim at the same spot from the same distance. Write down the new number. Check again after another minute.",
 ], "Example   /   The book keeps some heat",
@@ -682,11 +730,11 @@ story("Where did the heat go?", "A cold patch, a warm mark and a hot chip tell t
 story("The curious case of the signal", "Try these tests with the tablet in the same place each time.", 3,
       "Some people tell stories about radios crackling or batteries running down when a ghost comes near. That gives us three different things to check.", [
     ("Radio   /   A signal changes",
-     "Wi-Fi and Bluetooth Low Energy (BLE) use radio waves. The counts tell you how many networks and devices a scan found. Move a phone and scan again. A change in dB can mean a stronger or weaker signal."),
+     "Wi-Fi and Bluetooth Low Energy (BLE) use radio waves. The counts tell you how many networks and devices a scan found. Move a nearby device. Scan again. A change in dB can mean a stronger or weaker signal."),
     ("Power drain   /   A hungry battery",
      "One idea is that a spirit takes power from a battery. The tablet shows its own power use in milliwatts, or mW. Compare readings before and after a scan. A busy tablet can use more power all by itself."),
     ("Magnetic changes   /   An invisible field",
-     "Some hunters think a ghost can disturb a magnetic field. If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Keep it away from the tripod magnet. Set zero, then turn it. Even a turn can change the number."),
+     "Some hunters think a ghost can disturb a magnetic field. If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Set zero. Turn the sensor. Even a turn can change the number."),
 ])
 
 
@@ -706,8 +754,8 @@ def filetree(y):
         (1, "00000003", "Session 3"),
         (2, "LOG.CSV", "Comma-separated values (CSV)"),
         (2, "M00", "First ten minutes"),
-        (3, "00010.GRD", "Grid of changes at 10 seconds"),
-        (3, "00010.RGB", "Red, green and blue color frames"),
+        (3, "00010.GRD", "Four-second grid of changes"),
+        (3, "00010.RGB", "Red, green and blue (RGB) frames"),
         (3, "00010.BMP", "Bitmap photo at 10 seconds"),
         (3, "00030.WAV", "Sound clip at 30 seconds"),
     ]
@@ -812,7 +860,7 @@ rule(42, 410, 570, 410)
 h(42, 447, "Photo")
 steps(478, ["For the wave, double-click 00010.BMP. If a list appears, choose Photos in Windows or an image viewer in Linux.",
             "Zoom in on the edges. Check for a hand or a shadow. Compare the picture with the Motion replay on the Tab5."], start=4, gap=11, bottom=596)
-note("Motion replay on Windows or Linux", "Open motion-viewer.html in a browser. Click Open RGB file and select 00010.RGB. Click Add GRD file and select 00010.GRD for trails. Click Play. Both files stay on your computer.", 576)
+note("Motion replay on Windows or Linux", "Open motion-viewer.html in a browser. Click Open RGB file. Select 00010.RGB and any matching hourly parts (.RG1 to .RG8) together. Click Play. Only older clips need Add GRD file for trails.", 576, size=12.8)
 viewer = "Download the offline viewer from the GhostTrap project"
 label(58, 697, viewer, 11.3, "B", teal)
 end = 58 + width(viewer, "B", 11.3)
@@ -848,7 +896,7 @@ columns = [
     ("H / I", "Wi-Fi / BLE", "Size of each signal change in dB. Either direction counts."),
     ("J / K", "counts", "Wi-Fi networks and Bluetooth devices found in a scan."),
     ("L", "peak", "The combined score from 0 to 100."),
-    ("M / N / O", "grid / bmp / wav", "A 1 marks a saved replay, photo or sound clip."),
+    ("M / N / O", "grid / bmp / wav", "A 1 marks a saved grid, photo or sound clip."),
     ("P", "findings", "Total findings so far in this session."),
     ("Q / R", "cool / warm", "If you have a thermal camera, divide both by 10 for °C."),
     ("S", "spot_C10", "If you have a spot thermometer, divide by 10 for °C."),
@@ -873,7 +921,7 @@ for i, (name, reply) in enumerate([
     ("The screen went dim", "During a hunt, the screen dims after 30 seconds. Tap once to brighten it. The timer keeps running. If the screen stays dark, ask a grown-up to check the power."),
     ("No findings", "Tap All readings. You now have a quiet test to compare with the next hunt. Try a wider wave. Leave at least eight seconds between tests."),
     ("Too many findings", "Look for fans, pets and flickering lights. On Home, tap Alert limits. Tap + beside the line that jumps too often. Tap Apply."),
-    ("No clip or photo", "Check the row label. A sound level alone has no clip. Check Options for the next hunt. A nearly full card can keep readings but skip new files."),
+    ("No motion clip", "If the hunt has a grid, tap Grid to see four seconds of changes. If you have only a photo and a grid, tap Trails to see changes over the photo. Check Options and free card space."),
     ("No sensor", "Check the model and cable with a grown-up. Turn Bench sim off. Look for Connected in the right tool. Practice signals stay out of the log."),
 ]):
     top = 151+96*i
@@ -885,9 +933,9 @@ for i, (name, reply) in enumerate([
 page("Notes for grown-ups", "Reference", "Use these checks before a long hunt. Links open in a digital copy.")
 for i, (name, body) in enumerate([
     ("Power and privacy", "Start with a supervised short test. Check the tripod and power. Keep cables out of the walkway. Ask everyone before using the camera or microphones. Keep the files private."),
-    ("The long hunt", "A full color replay uses about 1.75 megabytes. Below 11 mebibytes (MiB) free, the tablet skips new color frames. Below 9 MiB, new media stops. Every eight hours the tablet needs 8 MiB for a new log."),
+    ("The long hunt", "New motion clips use 160 x 90 pixels at 15 frames per second. Allow about 26 megabytes per minute of motion. Below 11 mebibytes (MiB) free, color recording stops. Below 9 MiB, new media stops. Every eight hours the tablet needs 8 MiB for a new log."),
     ("Optional sensors", "If you have a U016 thermal camera or a U028 infrared thermometer, a 3 °C change can start a finding. If you have a U172 doorway sensor, a drop below 72% of the starting distance can start one."),
-    ("Pictures and measurements", "The ghost drawings illustrate stories. The screens use sample data. A reading can’t establish a ghost’s presence. The tripod photo shows a phone. Have an adult check that the magnetic head holds the Tab5 before each hunt."),
+    ("Pictures and measurements", "The cover and setup page combine photos of the Tab5 and the tripod. The screens show sample readings. The ghost drawings illustrate stories. The sensors cannot identify a ghost."),
 ]):
     y = 154+i*102
     h(42, y, name, 15.8)
@@ -900,7 +948,7 @@ links = [
     ("M5Stack  /  U016 thermal", "https://docs.m5stack.com/en/unit/Unit_Thermal"),
     ("M5Stack  /  U172 doorway", "https://docs.m5stack.com/en/unit/Unit_ToF4M"),
     ("M5Stack  /  U028 infrared", "https://docs.m5stack.com/en/unit/Unit_NCIR"),
-    ("Lamicall  /  STTP07 photo", "https://www.amazon.com/dp/B0FLD92XLB"),
+    ("LDLC  /  JOBY tripod photo", "https://www.ldlc.com/en/product/PB00561509.html"),
     ("Microsoft  /  Explorer", "https://support.microsoft.com/en-us/windows/experience/fileexplorer/file-explorer-in-windows"),
     ("Microsoft  /  Eject", "https://support.microsoft.com/en-us/windows/hardware/safely-remove-hardware-in-windows"),
     ("GNOME  /  Copy files", "https://help.gnome.org/gnome-help/files-copy.html"),

@@ -14,7 +14,7 @@ titles = {
     1: "Donald Lloyd Massey III", 2: "How ghost hunting works",
     3: "Signs of a visitor", 4: "Where did the energy go?", 5: "A shadow at seven",
     6: "The knock in the empty room", 10: "Find your way",
-    12: "already has a metal ring", 17: "Play sound",
+    12: "already has a metal ring", 16: "Delete finding", 17: "Play sound", 18: "Trails",
     24: "Connect to Port A", 25: "U016", 26: "U172", 27: "U028",
     29: "electronic voice", 30: "Tripwire", 31: "cold spot", 32: "Radio",
     35: "Windows", 37: "Linux", 40: "Read the log", 44: "My hunt log",
@@ -26,11 +26,26 @@ references = {
     36: [34, 39], 38: [33, 39], 40: [41],
 }
 links = 0
+definitions = {
+    "PKE": "psychokinetic energy", "EVP": "electronic voice phenomenon",
+    "RF": "radio frequency", "BLE": "Bluetooth Low Energy", "EMF": "electromagnetic field",
+    "ToF": "time of flight", "NCIR": "non-contact infrared",
+}
+optional = {25: "U016 thermal camera", 26: "U172 doorway sensor", 27: "U028 non-contact infrared"}
+seen = set()
 with pdfplumber.open(file) as pages:
     for i, (page, target) in enumerate(zip(book.pages, book.outline), 1):
         assert (page.mediabox.width, page.mediabox.height) == (612, 792)
         assert book.get_destination_page_number(target) == i - 1
         text = page.extract_text()
+        words_in_order = " ".join(text.split())
+        for name, meaning in definitions.items():
+            match = re.search(r"\b" + name + r"\b", words_in_order)
+            if match and name not in seen:
+                assert meaning.lower() in words_in_order[:match.start()].lower(), (i, name)
+                seen.add(name)
+        if i in optional:
+            assert "If you have a " + optional[i] in words_in_order, i
         assert titles.get(i, "") in text, (i, titles.get(i))
         assert "\ufffd" not in text
         if i > 1:
@@ -64,5 +79,6 @@ with pdfplumber.open(file) as pages:
         if i == 10:
             expected.extend(contents)
         assert targets == expected, (i, targets, expected)
-assert links == 43 + 28 + 18, links
+assert seen == set(definitions)
+assert links == 43 + 28 + 19, links
 print(f"Checked {len(book.pages)} Letter pages, {len(book.outline)} bookmarks and {links} links.")

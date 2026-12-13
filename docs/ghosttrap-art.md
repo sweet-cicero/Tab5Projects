@@ -30,7 +30,7 @@ The simulator groups triggers less than eight seconds from the latest peak. The 
 
 The [motion analyzer](../mockups/ghosttrap/motion.js) compares image brightness on a 320 × 180 grid. The [Tab5 camera code](../firmware/src/hal/hal_camera.cpp) also uses a brightness grid. The firmware weights and smooths its motion score. The browser camera test reports the percentage of pixels that changed.
 
-- **Motion trail** shows recent changes. Faded marks show older changes.
+- **Motion trail** shows the live camera picture with fading marks over recent changes. Without camera access, the browser shows a simulated grid.
 - **Motion only** uses a high-contrast mask.
 - **Red night** changes the display color. The camera still needs light.
 - **Thermal** uses a simulated Port A sensor.
@@ -38,9 +38,11 @@ The [motion analyzer](../mockups/ghosttrap/motion.js) compares image brightness 
 
 The local test checks brightness about ten times per second. A change in the same direction across more than 75% of the image can indicate an exposure change. The test excludes that frame from motion triggers. The test also flags low light.
 
-The [camera log](../mockups/ghosttrap/camera-log.js) checks motion every quarter second. Each replay holds up to 15 grids of 24 × 14 cells. Seven grids precede the trigger. Seven follow the trigger. Each grid stores change strength, motion percentage, and brightness. A missing grid stays empty.
+The [camera log](../mockups/ghosttrap/camera-log.js) checks motion every quarter second. Each replay holds 15 or 16 grids of 24 × 14 cells. Seven grids precede the trigger. Seven or eight follow the trigger. Each grid stores change strength, motion percentage, and brightness. A missing grid stays empty.
 
 The first 100 findings in each log can include a replay. Later findings keep their times and readings. The tab must stay visible. Leaving the tab releases the camera. A local camera log contains no simulated Tab5 readings.
+
+With **Save motion frames** on, the tab keeps up to four seconds of color images for each of the last eight automatic replays. **Trails** shows changes over the pictures. **Camera** hides the marks. **Grid** shows changes alone. Manual marks use grids only. Reloading the tab clears the pictures. The browser excludes camera images from storage and exports.
 
 ## Capture files
 

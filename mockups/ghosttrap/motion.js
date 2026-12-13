@@ -62,6 +62,14 @@
   let camera = null;
   const active = () => camera?.timer != null;
   const sample = () => camera?.reading ?? null;
+  const snapshot = reading => camera && camera.reading === reading ? camera.image : null;
+
+  function recordFrames(enabled) {
+    if (!camera) return;
+    // Do not use a preview frame from before the user started Capture.
+    camera.reading = camera.image = null;
+    camera.record = enabled;
+  }
 
   function clearPreviews(run, all = false) {
     for (const canvas of run.previews) {
@@ -79,6 +87,7 @@
     run.stream?.getTracks().forEach(track => track.stop());
     if (run.video) run.video.srcObject = null;
     if (run.ctx) run.ctx.canvas.width = 0;
+    run.image = null;
     run.background?.fill(0);
     clearPreviews(run, true);
   }
@@ -87,7 +96,8 @@
     const { ctx, video, background } = run;
     clearPreviews(run);
     ctx.drawImage(video, 0, 0, width, height);
-    const rgba = ctx.getImageData(0, 0, width, height).data;
+    const image = ctx.getImageData(0, 0, width, height);
+    const rgba = image.data;
     ctx.clearRect(0, 0, width, height);
     const frame = new Uint8Array(pixels);
     for (let i = 0, j = 0; i < pixels; i++, j += 4) {
@@ -95,6 +105,7 @@
     }
     const reading = analyze(frame, background, run.reading?.cells);
     run.reading = reading;
+    run.image = run.record ? image : null;
     // Reset the background after an exposure change so the change cannot trigger a motion event.
     if (!background || reading.kind === 'light' || reading.kind === 'dark') run.background = frame;
     else for (let i = 0; i < pixels; i++) background[i] = (3 * background[i] + frame[i] + 2) >> 2;
@@ -142,7 +153,29 @@
   }
   globalThis.addEventListener?.('pagehide', stop);
 
-  function draw(canvas, reading, mode = 'trail') {
+  let overlay, scratch;
+  function surface(w,h) {
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    return canvas.getContext('2d');
+  }
+
+  function trails(ctx, cells, w, h) {
+    // Interpolate the small grid to keep the camera detail visible under the trail.
+    overlay ??= surface(cols, rows);
+    overlay.clearRect(0, 0, cols, rows);
+    cells.forEach((value, i) => {
+      if (value < 16) return;
+      overlay.fillStyle = value > 195 ? '#ffbd52' : value > 116 ? '#b7ff9c' : '#2bfbd8';
+      overlay.globalAlpha = min(.65, value / 320);
+      overlay.fillRect(i % cols, floor(i / cols), 1, 1);
+    });
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(overlay.canvas, 0, 0, w, h);
+  }
+
+  function draw(canvas, reading, mode = 'trail', image = null) {
     const { width: w, height: h } = canvas;
     const ctx = canvas.getContext('2d');
     if (!w || !h || !ctx) return;
@@ -151,12 +184,22 @@
     const preview = active() && (mode === 'live' || mode === 'raw');
     ctx.save();
     ctx.resetTransform();
-    if (preview) {
-      camera.previews.add(canvas);
-      ctx.drawImage(camera.video, 0, 0, w, h);
-      if (mode === 'raw') { ctx.restore(); return; }
-    } else camera?.previews.delete(canvas);
-    ctx.fillStyle = preview ? '#04101355' : red ? '#11080a' : mask ? '#070809' : '#071114';
+    if (preview || image) {
+      if (image) {
+        scratch ??= surface(width, height);
+        scratch.putImageData(image, 0, 0);
+        ctx.drawImage(scratch.canvas, 0, 0, w, h);
+        scratch.clearRect(0, 0, width, height);
+      } else {
+        camera.previews.add(canvas);
+        ctx.drawImage(camera.video, 0, 0, w, h);
+      }
+      if (mode !== 'raw') trails(ctx, reading.cells, w, h);
+      ctx.restore();
+      return;
+    }
+    camera?.previews.delete(canvas);
+    ctx.fillStyle = red ? '#11080a' : mask ? '#070809' : '#071114';
     ctx.fillRect(0, 0, w, h);
 
     const line = max(1, round(unit / 23));
@@ -194,12 +237,12 @@
         ctx.fillRect(x-r, y-r, 2*r, 2*r);
       }
       ctx.fillStyle = color;
-      ctx.globalAlpha = mask ? 1 : min(1, value / 210) * (preview ? .65 : 1);
+      ctx.globalAlpha = mask ? 1 : min(1, value / 210);
       ctx.fillRect(x - dx/2 + gap, y - dy/2 + gap, dx - 2*gap, dy - 2*gap);
       ctx.globalAlpha = 1;
     });
     ctx.restore();
   }
 
-  Ghost.motion = { start, stop, active, sample, draw, demo, analyze };
+  Ghost.motion = { start, stop, active, sample, recordFrames, snapshot, draw, demo, analyze };
 })();

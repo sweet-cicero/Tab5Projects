@@ -389,7 +389,7 @@
     if (name === 'help') { help.show(); session.cue('open'); return; }
     if (name === 'guide') { help.showGuide(); session.cue('open'); return; }
     if (name === 'webcam') { cameraTest(); return; }
-    if (['tool','sessions','home','demo'].includes(name)) stopCamera();
+    if (['tool','sessions','home','demo'].includes(name) || (pendingCamera && name === 'setup')) stopCamera();
     if (name === 'download') { downloadSession(); return; }
     if (name === 'import') { byId('log-picker').click(); return; }
     if (name === 'listen' && !s.sound) {
@@ -485,6 +485,9 @@
     }
   });
   window.addEventListener('pagehide', () => { stopCamera(); session.capture.checkpoint(); });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && s.run?.camera) paint(true);
+  });
   window.addEventListener('hashchange', () => {
     stopCamera();
     if (!boot.hidden) endBoot();

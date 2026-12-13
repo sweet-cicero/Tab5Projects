@@ -287,7 +287,9 @@
         const mode = ['trail','mask','red','trail','raw'][photo?.filter ?? state.filter];
         const trail = photo?.trail;
         const frame = trail ? trail[Math.floor(time*5) % trail.length] : photo?.reading || state.cameraReading;
-        if (frame) Ghost.motion.draw(canvas,frame,photo && mode==='raw' ? 'trail' : mode);
+        // A saved grid must never display the current camera feed.
+        const live = state.webcam && !photo && mode === 'trail';
+        if (frame) Ghost.motion.draw(canvas,frame,live ? 'live' : photo && mode==='raw' ? 'trail' : mode);
       }
       else if (type.startsWith('log-')) Ghost.drawCapture(canvas, state, options);
 

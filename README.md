@@ -13,20 +13,22 @@ The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice 
 1. Insert a microSD card. If Home shows **Check card**, open **Review** and select **Refresh**.
 2. Put the tablet on a steady surface. Point the camera at a place with light.
 3. Select **Until I stop** or **Set timer**. The timer accepts one minute to 24 hours.
-4. To save photos or sound clips, ask everyone in the room first. Select **Options**. Select the files to save. Tap **Apply**.
+4. Ask everyone in the room before you record. Select **Options**. Check **Save motion frames**, **Save photos**, and **Save sound clips**. Tap **Apply**.
 5. Tap **Arm all sensors**. The tablet checks the card before the timer starts.
 6. After 30 seconds, the screen dims. The timer and readings stay current. Tap once to brighten the screen.
 7. To finish early, tap **Stop and save**. Wait for Review before you remove the card.
 
-The tablet saves readings and motion grids by default. Photo and sound options apply to one capture. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
+**Save motion frames** starts on after each restart. For each motion finding, the tablet can save up to four seconds of color images and a motion grid. To keep only the grid, turn off **Save motion frames** and **Save photos**. Separate photos and sound clips start off and apply to one hunt. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
 
 If the card is unavailable, tap **1 min test**. Move your hand in front of the camera. Tap **End test** or wait for Review. The test uses live sensors and temporary memory. The test does not write files.
 
-**Review** lists the latest 64 session folders. Select a time or filter by sensor. Use **Motion replay** to see which parts of the picture changed. **All readings** shows the saved data for each second. Stars clear when you switch sessions or restart the tablet.
+**Review** lists the latest 64 session folders. Select a time or filter by sensor. **All readings** shows the saved data for each second. Stars clear when you switch sessions or restart the tablet.
+
+Open **Motion replay**. **Trails** shows new changes in orange over the camera picture. Older changes fade to blue. Drag the time bar to check one moment. Tap **Camera** to hide the trails. Tap **Grid** for changes alone. Earlier hunts can show a single photo or only a grid. On a computer, use the [offline motion viewer](tools/motion-viewer.html) with the matching RGB and GRD files.
 
 To hear a sound, tap a finding with a **Sound clip** label. Tap **Play sound**. To stop early, tap **Stop sound**. Tap **View photo** to open a saved picture. **Sound level only** means there is no clip for that finding. For your next hunt, ask everyone first. Go to **Home**. Tap **Options**. Turn on **Save sound clips**. Tap **Apply**.
 
-The first session on an empty card uses `GT/00000001/LOG.CSV`. Capture starts another folder every eight hours. The Tab5 has no fixed limit on media sets. Below 9 MiB free, Capture stops saving new media for that log. Each new log needs 8 MiB free. The tablet does not format cards.
+The first session on an empty card uses `GT/00000001/LOG.CSV`. Capture starts another folder every eight hours. The Tab5 has no fixed limit on media sets. A full color replay uses about 1.75 MB. Below 11 MiB free, Capture skips color frames. Below 9 MiB free, Capture stops saving new media for that log. Each new log needs 8 MiB free. The tablet does not format cards.
 
 ![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)
 
@@ -65,12 +67,12 @@ The browser keeps completed sessions if local storage is available. A reload mar
 
 1. Ask everyone in the area before you start.
 2. Open **Trap Cam**. Select **Use camera**. Give the browser camera access for the test.
-3. Move a hand across the view. Check the **Motion trail** or **Motion only** grid.
-4. To save changes by time, select **Capture**. Select the smallest area change to record.
+3. Move a hand across the view. **Motion trail** shows the path over the live picture.
+4. Select **Capture**. Set the smallest area change to record. Check **Save motion frames**.
 5. Select **Start camera capture**. Keep the browser tab visible and the device awake.
-6. Select **Stop and review**. Open a finding to replay the change grids.
+6. Select **Stop and review**. Open a motion finding. Compare **Trails**, **Camera**, and **Grid**.
 
-The local test measures image changes and brightness. The browser saves no camera pictures, video, or microphone audio. The first 100 findings in each log include change grids. Leaving the tab stops the local camera. **Home** always uses the simulated sensor set.
+The first 100 findings in each log can include change grids. With **Save motion frames** on, the tab also holds color images for the last eight automatic replays. Reloading clears those images. Manual marks and exported camera logs keep no camera images or audio. Leaving the tab stops the local camera. **Home** always uses the simulated sensor set.
 
 ### Review controls
 

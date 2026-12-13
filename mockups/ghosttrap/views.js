@@ -262,7 +262,7 @@
           ${feed({ filter: s.filter, moving: s.spike > 0 })}
 
           <span class="feed-status">${led}${field('camState')}</span>
-          <span class="feed-mode">${filters[s.filter]}</span>
+          <span class="feed-mode">${s.webcam && !s.filter ? 'Camera + trails' : filters[s.filter]}</span>
           <span class="feed-motion">Motion ${field('motion')}%</span>
           <span class="feed-gain">${field("cameraLabel")}</span>
         </div>
@@ -270,11 +270,11 @@
       </div>
       <div class="instrument-panel">
         <div class="lab-title">Camera filter<span>${two(s.filter + 1)} / 05</span></div>
-        <div class="filter-options">${filters.map((f,i) => action('filter:' + i, f, '', '', s.filter === i)).join('')}</div>
+        <div class="filter-options">${filters.map((f,i) => action('filter:' + i, f, '', '', s.filter === i, s.webcam ? i===3 : i===4)).join('')}</div>
         ${action('snap',s.webcam ? 'Keep trail' : 'Save test frame','camera','primary')}
         <div class="pair">${action('motion',s.trap ? 'Disarm' : 'Arm trap', 'mark','',s.trap)}${action('move','Test motion','motion','',null,s.webcam)}</div>
         <div class="pair">${action('webcam',s.webcam ? 'Stop camera' : 'Use camera','camera','',s.webcam)}${action('evidence','Files','folder')}</div>
-        <p>${s.webcam ? 'Capture saves change grids and times only.' : s.filter === 3 ? 'Thermal mode uses a simulated Port A sensor.' : 'Use camera starts a local test. The trap triggers at 20% motion.'}</p>
+        <p>${s.webcam ? 'Select Capture for color replay. Keep trail saves a grid only.' : s.filter === 3 ? 'Thermal mode uses a simulated Port A sensor.' : 'This grid is simulated. Select Use camera for live video and trails.'}</p>
       </div>
     </div>`;
   }

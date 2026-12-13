@@ -234,6 +234,12 @@
 
 .sensitivity { grid-template-columns: repeat(3,1fr); }
 .camera-setup .capture-option { min-height: 63px; }
+.camera-options { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; }
+.camera-options .capture-option { text-transform: none; padding-inline: 15px; }
+.replay-modes { display: flex; gap: 8px; }
+.replay-modes .pad { flex: 1; padding-inline: 5px; font-size: 19px; }
+.replay-modes .pad[aria-pressed=true] { background: var(--a); color: var(--bg); }
+.portrait .replay-modes .pad { height: 68px; font-size: 23px; }
 .camera-active .live-summary strong { font: 500 64px var(--mono); color: var(--a); }
 .camera-active .live-summary { gap: 15px; }
 .camera-active progress { width: 100%; height: 12px; accent-color: var(--a); }

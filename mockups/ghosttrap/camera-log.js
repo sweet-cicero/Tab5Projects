@@ -1,15 +1,21 @@
 'use strict';
 
 (() => {
-  // The preview stores one change grid per quarter second near a trigger.
-  // The grid contains no video pixels. A null grid is a missing measurement.
-  function cameraLog(run, limit = run.duration || 28800) {
+  // Keep camera pixels outside the log. Checkpoints and exports contain grids only.
+  const color = new Map();
+  const motionFrames = event => color.get(event);
+  const forgetFrames = run => run.events.forEach(event => color.delete(event));
+  globalThis.addEventListener?.('pagehide', () => color.clear());
+
+  // A null grid is a missing measurement. Each step covers one quarter second.
+  function cameraLog(run, limit = run.duration || 28800, snapshot = null) {
     const before = Array(7).fill(null);
+    const images = Array(7).fill(null);
     let clock = 0, next = 0, lastTrigger = -Infinity;
     let pending = null, toFill = 0, high = false;
     let peak = null, reason = '', previous = null;
 
-    function mark(frame, at, manual) {
+    function mark(frame, at, manual, image) {
       if (!frame || at < lastTrigger + 8 || at >= limit) return;
       const event = {
         at, sources: ['motion'], peak: frame[0], saved: manual, test: false, clip: false, frame: false,
@@ -17,7 +23,13 @@
       if (manual) event.note = 'mark';
       // Limit the size of a browser log. Keep the times after the grid budget runs out.
       if (run.events.length < 100) {
-        event.trail = [...before,frame,...Array(7).fill(null)];
+        const after = Array(image && !manual ? 8 : 7).fill(null);
+        event.trail = [...before,frame,...after];
+        if (image && !manual) {
+          // Eight sequences of sixteen 320 × 180 RGBA frames use about 30 MB.
+          if (color.size >= 8) color.delete(color.keys().next().value);
+          color.set(event, [...images,image,...after]);
+        }
         pending = event;
         toFill = 8;
       }
@@ -25,17 +37,21 @@
       lastTrigger = at;
     }
 
-    function grid(frame, at, manual) {
+    function grid(frame, at, manual, image) {
       if (pending) {
+        const sequence = color.get(pending);
+        if (sequence) sequence[toFill] = image;
         pending.trail[toFill++] = frame;
-        if (toFill === 15) pending = null;
+        if (toFill === pending.trail.length) pending = null;
       }
       if (frame && (!peak || frame[0] > peak[0])) peak = frame;
       const active = frame && frame[0] >= run.threshold;
-      if (manual || (active && !high)) mark(frame, at, manual);
+      if (manual || (active && !high)) mark(frame, at, manual, image);
       high = !!active;
       before.shift();
       before.push(frame);
+      images.shift();
+      images.push(image);
     }
 
     function flush() {
@@ -52,7 +68,8 @@
         if (next && next % 1000 === 0) flush();
         const fresh = reading && clock-next < 250 && reading !== previous;
         const frame = fresh ? [reading.level,reading.light,...reading.cells] : null;
-        grid(frame,Math.floor(next/1000), manual && fresh);
+        const image = fresh && snapshot ? snapshot(reading) : null;
+        grid(frame,Math.floor(next/1000), manual && fresh, image);
         if (fresh) previous = reading;
         next += 250;
       }
@@ -74,5 +91,5 @@
     return { advance, stop };
   }
 
-  Ghost.cameraLog = cameraLog;
+  Object.assign(Ghost, { cameraLog, motionFrames, forgetFrames });
 })();

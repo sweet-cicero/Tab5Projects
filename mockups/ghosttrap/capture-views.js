@@ -61,16 +61,21 @@
           ${timerSwitch(s)}
           <div class="section-title">Motion trigger<span>Changed area</span></div>
           <div class="durations sensitivity">${[5,10,20].map(v=>action('sensitivity:'+v,v+'%','','',v===s.cameraThreshold)).join('')}</div>
-          ${row('dim','Dim after 30 seconds','moon',s.dim)}
+          <div class="camera-options">
+            ${row('motionFrames','Save motion frames','camera',s.saveMotion)}
+            ${row('dim','Auto dim','moon',s.dim)}
+          </div>
           <p>Ask everyone in the area before you start. Keep this tab visible and the device awake. If you leave the tab, Capture stops.</p>
         </div>
         <aside class="setup-status">
           <div class="section-title">Local camera</div>
-          ${check('Motion and brightness','On','motion')}
+          ${check('Color images',s.saveMotion?'Memory only':'Off','camera')}
           ${check('Microphone','Off','muted')}
-          ${check('Photos and video','Off','camera')}
-          <p>The browser saves times, levels, and small change grids locally. The first 100 findings include a replay.</p>
-          <p>${s.storage?'Open Review to see saved sessions.':'Storage is unavailable. Export the log before you leave.'}</p>
+          ${check('Saved log','Levels and grids','motion')}
+          <p>${s.saveMotion
+            ? 'Keep up to 4 s of color images for each of the last 8 motion replays. Images use about 30 MB of memory. Reloading clears them.'
+            : 'The camera shows live video. Capture keeps no camera images.'}</p>
+          <p>${s.storage?'The first 100 findings include grids.':'Storage is unavailable. Export before you leave.'} Export excludes camera images.</p>
         </aside>
       </div>
       <footer class="capture-buttons">${action('start','Start camera capture','rec','primary')}</footer>`;
@@ -120,7 +125,7 @@
     </button>${action('help','Help','help','help-key dim-help')}`;
     if (r.camera) return `${header('Capturing','rec','Local camera',action('sleep','Dim screen','moon'))}
       <div class="frame-body camera-active">
-        <div class="frame-grid">${plot('log-live',768,448,'Local motion grid')}</div>
+        <div class="frame-grid">${plot('log-live',768,432,'Local camera with motion trails')}</div>
         <div class="live-summary">
           <div class="section-title">Local camera<span>${field('liveStatus')}</span></div>
           <strong>${span(Ghost.elapsed(r))}</strong>
@@ -130,7 +135,7 @@
           ${check('Brightness',field('localLight'),'sun')}
           ${check('Trigger',r.threshold+'%','mark')}
           ${check('Findings',two(n),'folder')}
-          <p>${s.storage?'Keep this tab visible.':'Memory only. Export the session before you leave.'}</p>
+          <p>${s.saveMotion?'Color images stay in memory.':'Capture keeps grids only.'} ${s.storage?'Keep this tab visible.':'Export before you leave.'}</p>
         </div>
       </div>
       <footer class="capture-buttons">
@@ -211,14 +216,14 @@
     const media = [];
     if (e.clip) media.push('Sound clip');
     if (hasImage(e)) media.push('Image');
-    if (e.trail) media.push(media.length ? 'Replay' : 'Motion replay');
+    if (e.trail) media.push(Ghost.motionFrames(e) ? 'Color replay' : media.length ? 'Replay' : 'Motion grid');
     return media.join(' · ') || 'Readings only';
   }
 
   function media(s,e) {
     const r = s.run;
     if (r.camera && e.trail) return `<button class="replay-card" data-act="frame">
-      ${plot('log-motion',336,196,'Motion replay for the selected finding')}
+      ${plot('log-motion',336,189,'Motion replay for the selected finding')}
       <span>${icon('play')}Motion replay</span>
     </button>`;
     if (e.clip) return `<div class="event-media">
@@ -226,7 +231,7 @@
       <div class="sound-graph">${plot('log-audio',600,110,'Five-second sound clip')}</div>
       ${action('listen',s.listen?'Stop sound':'Play sound',s.listen?'stop':'play','primary',s.listen)}
     </div>`;
-    const tip = r.camera ? 'This camera log contains motion and brightness readings only.' :
+    const tip = r.camera ? 'This finding has motion and brightness readings only. The camera does not record sound.' :
       !r.audio ? 'Capture saved no clip. Next time, open Capture. Under Options, turn on <b>Save sound clips</b>.' :
       r.events.indexOf(e)>=100 ? 'Capture saves clips for the first 100 findings in each log.' :
       'The log has no sound clip for this finding.';
@@ -329,20 +334,27 @@
 
   function frame(s) {
     const r = s.run, e = matching(s)[s.cursor];
+    const color = Ghost.motionFrames(e);
+    const first = e.trail.findIndex(Boolean);
+    const last = e.trail.findLastIndex(Boolean);
+    const modes = [['trails','Trails'],['camera','Camera'],['grid','Grid']];
     return `${header('Motion replay','motion',stamp(r,e.at,'date')+' · '+stamp(r,e.at),back())}
       <div class="frame-body">
-        <div class="frame-grid">${plot('log-motion',768,448,'Image change at each quarter second')}</div>
+        <div class="frame-grid">${plot('log-motion',768,432,'Motion replay at four frames per second')}</div>
         <aside class="frame-info">
           <div class="section-title">${stamp(r,e.at)}<span>${test(s,r)}</span></div>
+          ${color ? `<div class="replay-modes">${modes.map(([key,label])=>action('replayView:'+key,label,'','',s.replayView===key)).join('')}</div>` : ''}
           ${check('Time','<span data-phase></span>','clock')}
           ${check('Motion','<span data-area></span>','motion')}
           ${check('Brightness','<span data-light></span>','sun')}
-          <p>${info(r,e)}. Bright cells show changes in the image. The grid does not identify the cause.</p>
-          <p>${e.frame ? 'The export includes a motion grid image.' : 'The log contains change grids only.'}</p>
+          ${color ? '<p>Trails show changes over the camera image. Reloading clears the images. Export keeps only readings and grids.</p>' :
+            `<p>${info(r,e)}. Bright cells show changes. The grid cannot identify the cause.</p>
+            <p>${r.camera?'Only the motion grid is available.':e.frame?'Export includes the simulated grid image.':'This simulation uses grids only.'}</p>`}
         </aside>
       </div>
       <footer class="capture-buttons frame-controls">
-        ${action('position:2','Before')+action('position:7','At trigger')+action('position:12','After')+action('freeze',s.replay?'Pause':'Replay',s.replay?'pause':'play','primary')}
+        ${action('position:'+Math.max(first,2),'Before','','',null,first<0||first>=7)+action('position:7','At trigger')+
+          action('position:'+Math.min(last,12),'After','','',null,last<=7)+action('freeze',s.replay?'Pause':'Replay',s.replay?'pause':'play','primary')}
       </footer>`;
   }
 
@@ -359,7 +371,7 @@
   function drawCapture(canvas,s,{accent,ink,time}) {
     const type = canvas.dataset.plot.slice(4);
     if (type==='live') {
-      if (s.liveReading) Ghost.motion.draw(canvas,s.liveReading,s.night?'red':'trail');
+      if (s.liveReading) Ghost.motion.draw(canvas,s.liveReading,'live');
       return;
     }
     if (type === 'audio' && s.listen) {
@@ -380,9 +392,15 @@
       if (!trail) return;
       const page = canvas.closest('.session-page');
       const pause = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const frame = s.captureView==='frame' && !s.replay ? s.frameIndex : pause ? 7 : Math.floor(time*4) % 15;
+      // A capture can start or stop within the replay interval. Preserve any gaps inside it.
+      const first = Math.max(0,trail.findIndex(Boolean));
+      const count = Math.max(1,trail.findLastIndex(Boolean)-first+1);
+      const replay = s.captureView==='frame';
+      const frame = replay && !s.replay ? s.frameIndex : !replay && pause ? 7 :
+        first + Math.floor(replay ? s.replayMs/250 : time*4) % count;
       if (canvas.dataset.drawn===String(frame)) return;
       canvas.dataset.drawn=String(frame);
+      if (replay) s.frameIndex=frame;
       if (!trail[frame]) {
         ctx.clearRect(0,0,w,h);
         ctx.fillStyle=ink;
@@ -393,12 +411,13 @@
         return;
       }
       const [level,light,...cells] = trail[frame];
-      Ghost.motion.draw(canvas,{level,light,cells},s.night ? 'red' : 'trail');
+      const mode = s.captureView==='frame' ? s.replayView : 'trails';
+      const image = mode==='grid' ? null : Ghost.motionFrames(selected)?.[frame];
+      Ghost.motion.draw(canvas,{level,light,cells},image && mode==='camera' ? 'raw' : s.night ? 'red' : 'trail',image);
       if (s.captureView==='frame') {
         page.querySelector('[data-area]').textContent = level+'%';
         page.querySelector('[data-light]').textContent = light+'%';
         page.querySelector('[data-phase]').textContent = (frame>7?'+':'')+((frame-7)/4).toFixed(2)+' s';
-        s.frameIndex=frame;
       }
       return;
     }

@@ -72,7 +72,7 @@ function browser() {
   const video = { async play() {} };
   const data = new Uint8ClampedArray(320 * 180 * 4).fill(100);
   const ctx = {
-    drawImage() {}, clearRect() {}, getImageData: () => ({ data }),
+    drawImage() {}, clearRect() {}, fillRect() {}, getImageData: () => ({ data }),
     canvas: { getContext: () => ctx },
   };
   const mediaDevices = { getUserMedia(input) { options = input; return stream; } };
@@ -89,9 +89,17 @@ test('Only start requests the camera. A disconnect stops the camera and clears t
   const b = browser();
   const { motion, video } = b;
   const ctx = {
-    frames: 0, clears: 0, save() {}, restore() {}, resetTransform() {}, fillRect() {},
+    frames: 0, overlays: 0, clears: 0, save() {}, restore() {}, resetTransform() {}, fillRect() {},
     createRadialGradient: () => ({ addColorStop() {} }),
-    drawImage(source) { assert.equal(source, video); this.frames++; },
+    drawImage(source) {
+      if (source === video) this.frames++;
+      else {
+        assert.equal(this.imageSmoothingEnabled, true);
+        assert.equal(source.width, 24);
+        assert.equal(source.height, 14);
+        this.overlays++;
+      }
+    },
     clearRect() { this.clears++; },
   };
   const canvas = { width: 480, height: 270, getContext: () => ctx };
@@ -110,6 +118,7 @@ test('Only start requests the camera. A disconnect stops the camera and clears t
   assert.equal(motion.sample().level, 50);
   for (const mode of ['trail', 'mask', 'red', 'live', 'raw']) motion.draw(canvas, motion.sample(), mode);
   assert.equal(ctx.frames, 2);
+  assert.equal(ctx.overlays, 1);
   b.track.dispatchEvent(new Event('ended'));
   assert.equal(ends, 1);
   assert.equal(ctx.clears, 1);
@@ -118,6 +127,27 @@ test('Only start requests the camera. A disconnect stops the camera and clears t
   assert.equal(video.srcObject, null);
   assert.equal(b.timer(), null);
   assert.equal(b.stops(), 1);
+});
+
+test('Only an active color capture can keep the current frame. A grid or stale reading returns no image.', async () => {
+  const b = browser();
+  const { motion } = b;
+  assert(await motion.start());
+  const preview = motion.sample();
+  assert.equal(motion.snapshot(preview), null);
+  motion.recordFrames(true);
+  assert.equal(motion.snapshot(preview), null);
+  b.timer().fn();
+  const reading = motion.sample();
+  assert.equal(motion.snapshot(reading).data, b.data);
+  assert(!JSON.stringify(reading).includes('data'));
+  b.timer().fn();
+  assert.equal(motion.snapshot(reading), null);
+  motion.recordFrames(false);
+  b.timer().fn();
+  assert.equal(motion.snapshot(motion.sample()), null);
+  motion.stop();
+  assert.equal(motion.snapshot(reading), null);
 });
 
 test('A late permission grant cannot restart the camera after a stop.', async () => {

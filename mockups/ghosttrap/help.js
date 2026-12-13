@@ -56,14 +56,14 @@
       ['@peak','Reset peak','Clear the peak and trigger count. The tablet sets a new starting level.'],
     ],
     camera: [
-      ['.viewfinder','Motion grid','Bright cells show where the image changed. The percentage shows how much changed. A light switch can change the whole image.'],
+      ['.viewfinder','Motion','The percentage shows how much of the image changed. A light switch can change the whole image.'],
       ['@webcam','Use camera','Ask everyone first. Start a local camera test. Select Stop camera to release the camera.'],
-      ['@setup','Camera capture','First select Use camera. Then select Capture to save real motion grids with times. Otherwise, Capture uses the simulation.'],
-      ['@filter:0','Motion trail','Follow the bright cells to see where the image changed. Older marks fade.'],
+      ['@setup','Camera capture','First select Use camera. Then select Capture to check the image settings. Without camera access, Capture uses a simulation.'],
+      ['@filter:0','Motion trail','When the local camera is on, colored trails show changes over the live image. Older marks fade.'],
       ['@filter:1','Motion only','Show changes in black and white. This view hides the camera image.'],
       ['@filter:2','Red night','Use red marks in dim light. The camera still needs light to see movement.'],
       ['@filter:3','Thermal','This example uses a simulated Port A sensor. The built-in camera cannot measure heat.'],
-      ['@filter:4','Live view','Select Use camera first. Live view shows the picture on the screen. The preview does not store camera pictures.'],
+      ['@filter:4','Live view','Select Use camera first. Live view shows the camera image without trails. To keep images in tab memory, select Capture.'],
       ['@snap','Keep a frame','Save a test frame or the recent change grids in memory. A reload clears these files.'],
       ['@motion','Arm trap','Arm Trap Cam to keep a change grid at 20% motion. This control works while Trap Cam is open.'],
       ['@move','Test motion','Send a test pattern across the grid. Stop the local camera first.'],
@@ -94,6 +94,7 @@
       ...timer,
       ['.inputs','Active sensors','All listed sensors run together. Select a sensor on Port A before setup to add an optional input.'],
       ['.sensitivity','Motion trigger','Select the smallest change to save. At 5%, a small movement can start a replay. At 20%, more must change.'],
+      ['@motionFrames','Save motion frames','This tab keeps up to four seconds of color images for each of the last eight automatic replays. For grids only, turn this option off.'],
       ['@audio','Save sound clips','Turn on Save sound clips before Capture. In Review, select Play sound to hear a test clip. With clips off, you still get sound levels.'],
       ['@frames','Save images','Turn on Save images before Capture. In Review, select View image to see a test image. Motion replay also works with images off.'],
       ['@dim','Auto dim','After 30 seconds, the display goes dark. Capture continues. Tap the screen to wake the display.'],
@@ -114,7 +115,7 @@
       ['.live-readings,.camera-active .frame-grid','Activity','Watch for a change. The log keeps readings even when no sensor reaches its trigger level.'],
       ['@sleep','Dim screen','Select Dim screen to darken the display. Tap to wake the display. Keep the browser tab visible.'],
       ['@spike','Test spike','Add a marked test change. The next log entry saves the change.'],
-      ['@markMoment','Mark time','Keep the current moment for review. Wait eight seconds between findings.'],
+      ['@markMoment','Mark time','Keep the current time and grid for review. Manual marks contain no camera images. Wait eight seconds between findings.'],
       ['@forward','Preview the rest','Fill the rest of the test with simulated readings. Then open the findings.'],
       ['@finish','Stop and review','Finish the log. Select a time to see which sensors changed.'],
     ],
@@ -146,7 +147,8 @@
       ['.capture-buttons','Move through time','Select minus to go back. Select plus to go forward. Each button moves one second or one minute.'],
     ],
     frame: [
-      ['.frame-grid','Motion replay','Bright cells show changes. Watch where they appear and fade. The grid cannot identify what moved.'],
+      ['.frame-grid','Motion replay','Bright areas show changes. Watch where they appear and fade. A change cannot identify what moved.'],
+      ['.replay-modes','Replay view','Select Trails to see changes over camera images. Select Camera for the images alone. Select Grid for the changes alone.'],
       ['.frame-info','Reading time','Zero marks the trigger. A minus sign means before the trigger. A plus sign means after the trigger.'],
       ['.frame-controls','Inspect the change','Select Before, At trigger, or After to freeze a frame. Pause holds the current frame. Replay starts the motion again.'],
     ],
@@ -201,7 +203,7 @@
       if (s.run?.camera && key==='results' && query==='.filter-bar')
         text='Select Starred to see your choices. Select All to show every motion finding.';
       if (s.webcam && key==='setup' && query==='.setup-status')
-        text='Only motion and brightness enter the log. The test stores no pictures or sound. Keep the browser tab visible.';
+        text='The log keeps motion, brightness, and grids. Optional color images stay in tab memory. Export excludes these images. The microphone stays off.';
       if (key==='detail' && s.run?.camera && query==='.reading-grid > div:first-child')
         text='Check the percentage of the image that changed and the brightness. A dash means no reading.';
       result.push({target,title,body:text});

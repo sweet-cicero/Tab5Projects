@@ -43,7 +43,7 @@
     if (run.events.filter(e=>e?.clip || e?.frame || e?.trail).length > 100) return false;
     return run.events.every((e,i,a) => e && validInt(e.at, 0, run.elapsed-1) && run.rows[e.at] &&
       (!i || e.at > a[i-1].at) && Array.isArray(e.sources) && e.sources.length > 0 &&
-      (!e.trail || (Array.isArray(e.trail) && e.trail.length === 15 &&
+      (!e.trail || (Array.isArray(e.trail) && (e.trail.length === 15 || (run.camera && e.trail.length === 16)) &&
         e.trail.every(f => f===null || (Array.isArray(f) && f.length === 338 && f.every(n => validInt(n,0,255)))))) &&
       (e.note===undefined || ['light','bump','mark'].includes(e.note)) &&
       (!run.camera || (e.sources.length === 1 && e.sources[0] === 'motion')) &&
@@ -177,7 +177,7 @@
     const records = [];
     let tickMs = 0, quietMs = 0, camera = null;
     Object.assign(s, {
-      records, unsaved: new Set(), liveReading: null, cameraThreshold: 10, run: null, captureView: '',
+      records, unsaved: new Set(), liveReading: null, cameraThreshold: 10, saveMotion: true, replayView: 'grid', run: null, captureView: '',
       duration: 0, timer: 28800, draft: 28800, timerFrom: '', saveAudio: false, saveFrames: false, dim: true,
       replay: true, frameIndex: 7, asleep: false, channel: 'all', cursor: 0, storage: true, listen: false, audioTime: 0, testPending: false,
     });
@@ -266,7 +266,7 @@
         elapsed:0, part:r.part+1, status:'running', rows:[], events:[],
       };
       records.unshift(s.run);
-      if (camera) camera = Ghost.cameraLog(s.run,limit(s.run));
+      if (camera) camera = Ghost.cameraLog(s.run,limit(s.run),s.saveMotion ? Ghost.motion.snapshot : null);
       save();
       invalidate();
     }
@@ -287,7 +287,8 @@
       };
       if (s.webcam && !demo) {
         Object.assign(s.run,{camera:true,threshold:s.cameraThreshold,audio:false,frames:false,port:'none'});
-        camera = Ghost.cameraLog(s.run,limit(s.run));
+        Ghost.motion.recordFrames(s.saveMotion);
+        camera = Ghost.cameraLog(s.run,limit(s.run),s.saveMotion ? Ghost.motion.snapshot : null);
       }
       records.unshift(s.run);
       tickMs = 0;
@@ -320,6 +321,7 @@
 
     function tick(ms) {
       if (s.listen && (s.audioTime += ms) >= 5000) { silence(); invalidate(); }
+      if (s.captureView === 'frame' && s.replay) s.replayMs += ms;
       if (s.captureView !== 'live') return;
       const r = s.run;
       tickMs += ms;
@@ -385,8 +387,9 @@
         }
         case 'audio': s.saveAudio = !s.saveAudio; break;
         case 'frames': s.saveFrames = !s.saveFrames; break;
+        case 'motionFrames': if (s.webcam && s.captureView === 'setup') s.saveMotion = !s.saveMotion; break;
         case 'dim': s.dim = !s.dim; break;
-        case 'start': start(false); break;
+        case 'start': if (!s.webcam || s.captureView === 'setup') start(false); break;
         case 'demo': start(true); break;
         case 'sleep': s.asleep = true; break;
         case 'wake': s.asleep = false; break;
@@ -423,8 +426,19 @@
         case 'detail': s.second = event?.at || 0; view('detail'); break;
         case 'time': s.second = Math.max(0, Math.min(r.elapsed - 1, Number(value))); view('detail'); break;
         case 'image': if (event?.frame && event.trail?.[7]) view('image'); break;
-        case 'frame': if (event?.trail) { s.replay = true; s.frameIndex = 7; view('frame'); } break;
-        case 'freeze': s.replay = !s.replay; break;
+        case 'frame':
+          if (!event?.trail) break;
+          s.replayView = r.camera && Ghost.motionFrames(event) ? 'trails' : 'grid';
+          s.replay = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+          s.replayMs = 0;
+          s.frameIndex = 7;
+          view('frame');
+          break;
+        case 'replayView':
+          if (s.captureView === 'frame' && r.camera && Ghost.motionFrames(event) &&
+              ['trails','camera','grid'].includes(value)) s.replayView = value;
+          break;
+        case 'freeze': s.replay = !s.replay; s.replayMs = 0; break;
         case 'position': s.replay = false; s.frameIndex = Number(value); break;
         case 'return': view('results'); break;
         case 'remove': view('remove'); break;
@@ -432,6 +446,7 @@
           try { localStorage.removeItem(prefix + r.id); }
           catch { if (s.storage) { message('The browser could not delete the session.'); break; } }
           s.unsaved.delete(r.id);
+          if (r.camera) Ghost.forgetFrames(r);
           records.splice(records.indexOf(r),1);
           s.run = records[0] || null;
           view('list');

@@ -32,6 +32,7 @@ constexpr int MaxSessions = 64;
 constexpr int TestFindings = (60 + MinThresholds.interval - 1) / MinThresholds.interval;
 constexpr Replay CurrentReplay{60, 15, 30}, OldReplay{15, 4, 7};
 constexpr uint32_t GridRate = CurrentReplay.fps;
+constexpr uint32_t GridTolerance = 200;  // Thousandths of a replay step.
 constexpr uint64_t LogReserve = 8u << 20;
 // The grid, photo, and audio need less than 1 MiB. A color replay needs another 2 MiB.
 constexpr uint64_t MediaReserve = LogReserve + (1u << 20);
@@ -423,8 +424,9 @@ bool needsMotionFrame() {
 void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, const uint16_t *motionFrame) {
     static uint8_t background[24 * 14];
     static uint8_t lastOrientation;
-    static uint32_t lastMs, lastGeneration, exposureMs;
+    static uint32_t lastMs, lastGeneration, exposureMs, lastTick = UINT32_MAX;
     const uint32_t now = millis();
+    const uint32_t gap = (now - lastMs) * GridRate;
     if (!rgb565 && !levels) return;
     uint32_t epoch;
     {
@@ -473,6 +475,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         Guard lock;
         if (epoch != generation) return;
         if (reset) {
+            lastTick = UINT32_MAX;
             latest.available &= ~Motion;
             return;
         }
@@ -485,7 +488,18 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         Interval *slot = interval(second);
         if (!slot) return;
         Finding &row = slot->row;
-        tick = ms * GridRate / 1000;
+        const uint64_t position = ms * GridRate;
+        tick = position / 1000;
+        // A 15 fps callback can arrive just before or after a step boundary.
+        // Count missed periods. Never move a sample into a different log second.
+        const uint32_t periods = (gap + 500) / 1000;
+        if (lastTick != UINT32_MAX && periods && abs(int(gap) - int(periods * 1000)) <= int(GridTolerance)) {
+            const uint32_t expected = lastTick + periods;
+            const uint64_t edge = uint64_t(expected) * 1000;
+            if (expected / GridRate == second && position + GridTolerance >= edge &&
+                position < edge + 1000 + GridTolerance) tick = expected;
+        }
+        lastTick = tick;
         Grid &grid = grids[tick % (Depth * GridRate)];
         // Keep the same sample for the grid and image. Skip duplicate levels within one step.
         if (grid.tick != tick || grid.frame.level < frame.level) {
@@ -928,27 +942,12 @@ FILE *newFile(Session &s) {
     return file;
 }
 
-bool saveMotion(uint32_t id, uint32_t at, uint32_t end, uint32_t gridCrc, uint64_t steps) {
-    if (freeSpace() < MotionReserve) return false;
-    uint64_t valid = 0;
-    // Pin only complete samples. A slow card must never make the camera wait.
-    {
-        Guard lock;
-        for (int i = 0; i < CurrentReplay.steps; ++i) {
-            const uint64_t bit = uint64_t(1) << i;
-            if (!(steps & bit)) continue;
-            const uint32_t tick = end + i - CurrentReplay.steps;
-            MotionSlot &slot = motionSlots[tick % MotionSlots];
-            if (slot.pinned || slot.tick != tick) continue;
-            slot.pinned = true;
-            valid |= bit;
-        }
-    }
-    if (!valid) return true;
+bool saveMotion(uint32_t id, const Finding &row, uint32_t end, uint32_t gridCrc, uint64_t valid) {
     char path[48];
-    filePath(id, at, "RGB", path);
-    FILE *file = fopen(path, "wb");
-    const MotionHeader header = motionHeader(id, at, gridCrc, valid);
+    filePath(id, row.at, "RGB", path);
+    // Release all pinned frames even if the grid write failed or the card is full.
+    FILE *file = row.trail && freeSpace() >= MotionReserve ? fopen(path, "wb") : nullptr;
+    const MotionHeader header = motionHeader(id, row.at, gridCrc, valid);
     uint32_t sum = crc(&header, sizeof(header));
     bool ok = file && writeBytes(file, &header, sizeof(header));
     for (int i = 0; i < CurrentReplay.steps; ++i) {
@@ -968,7 +967,7 @@ bool saveMotion(uint32_t id, uint32_t at, uint32_t end, uint32_t gridCrc, uint64
     return false;
 }
 
-bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
+bool saveGrid(uint32_t id, uint32_t second, Finding &row) {
     const bool temporary = id == UINT32_MAX;
     Trail &trail = cache->trails[temporary ? cache->count : 0];
     memset(&trail, 0, sizeof(trail));
@@ -988,11 +987,14 @@ bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
         {
             Guard lock;
             uint64_t ms = elapsedMs();
-            if (state.phase != Phase::Running || ms * GridRate / 1000 >= end ||
+            // Allow the last camera sample to arrive within the same tolerance.
+            if (state.phase != Phase::Running || ms * GridRate >= uint64_t(end) * 1000 + GridTolerance ||
                 (state.duration && ms / 1000 >= state.duration)) break;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
+    const bool color = !temporary && status().motionFrames;
+    uint64_t valid = 0;
     for (int i = 0; i < CurrentReplay.steps; ++i) {
         if (end + i < CurrentReplay.steps) continue;
         uint32_t tick = end + i - CurrentReplay.steps;
@@ -1000,25 +1002,30 @@ bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
         const Grid &grid = grids[tick % (Depth * GridRate)];
         if (grid.tick != tick) continue;
         trail.steps[i] = grid.frame;
-        trail.valid |= uint64_t(1) << i;
+        const uint64_t bit = uint64_t(1) << i;
+        trail.valid |= bit;
+        // Pin the matching image before a slow grid write can let the ring wrap.
+        MotionSlot &slot = motionSlots[tick % MotionSlots];
+        if (color && !slot.pinned && slot.tick == tick) {
+            slot.pinned = true;
+            valid |= bit;
+        }
     }
-    if (!trail.valid) return true;
     if (temporary) {
-        row.trail = true;
+        row.trail = trail.valid != 0;
         return true;
     }
     char path[48];
-    gridPath(id, at, path);
-    FILE *file = fopen(path, "wb");
-    if (!file) return false;
+    gridPath(id, row.at, path);
+    FILE *file = trail.valid ? fopen(path, "wb") : nullptr;
     const uint32_t sum = crc(&trail, sizeof(trail));
-    row.trail = finish(file, writeBytes(file, &trail, sizeof(trail)) && writeBytes(file, &sum, sizeof(sum)));
+    row.trail = file && finish(file, writeBytes(file, &trail, sizeof(trail)) && writeBytes(file, &sum, sizeof(sum)));
     // Keep the grid and the log even if the optional color file cannot fit.
-    if (row.trail && status().motionFrames && !saveMotion(id, at, end, sum, trail.valid)) {
+    if (color && (!valid || !saveMotion(id, row, end, sum, valid))) {
         Guard lock;
         state.motionFrames = false;
     }
-    return row.trail;
+    return !trail.valid || row.trail;
 }
 
 void put32(uint8_t *out, uint32_t value) {
@@ -1138,7 +1145,7 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder)
     // Copy the photo before the replay waits for the two seconds after the trigger.
     if (photo && !savePhoto(s.id, second, row)) return false;
     if (clip && !saveAudio(s.id, second, row)) return false;
-    if (grid && !saveGrid(s.id, row.at, second, row)) return false;
+    if (grid && !saveGrid(s.id, second, row)) return false;
     return true;
 }
 
@@ -1238,7 +1245,7 @@ const char *record(uint32_t highest) {
                 nextEvent = second + limits.interval;
                 if (temporary) {
                     // The trigger interval limits a 60-second test to eight findings.
-                    if (row.sources & Motion) saveGrid(part.id, row.at, second, row);
+                    if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
                 } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder)) {
                     error = "The media write failed.";

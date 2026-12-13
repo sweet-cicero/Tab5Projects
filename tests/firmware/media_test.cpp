@@ -7,8 +7,14 @@
 
 // Run a UI action or remove the card during a media read.
 static void (*duringRead)();
-static bool failMotionWrite, failMotionMemory, lowSpace;
+static void (*duringGridWrite)();
+static bool failMotionWrite, failMotionMemory, lowSpace, missingFrames, jitter;
 static size_t checkedWrite(const void *data, size_t size, size_t count, FILE *file) {
+    if (duringGridWrite && size * count > 10000) {
+        auto action = duringGridWrite;
+        duringGridWrite = nullptr;
+        action();
+    }
     if (failMotionWrite && size * count == 28800) return 0;
     return fwrite(data, size, count, file);
 }
@@ -56,10 +62,23 @@ void vTaskDelay(int ms) {
         assert(needsPhoto() != needsMotionFrame());
         const int tick = elapsedMs() * 15 / 1000;
         static uint16_t small[MotionWidth * MotionHeight];
+        if (jitter && elapsedMs() == 4000) {
+            // The camera misses 4200 ms. The strongest change occurs just before the second ends.
+            for (int time : {4000, 4066, 4134, 4266, 4334, 4400, 4467, 4533, 4600,
+                             4667, 4734, 4800, 4867, 4933, 4999, 5066, 5134}) {
+                nowUs = startUs + time * 1000;
+                memset(levels, 125, sizeof(levels));
+                if (time == 4066) levels[0] = 255;
+                if (time == 4999) memset(levels, 255, 48);
+                small[0] = time;
+                camera(nullptr, levels, 0, small);
+            }
+            return;
+        }
         image[2 * Width + 2] = small[0] = tick;
         image[(Height - 2) * Width + Width - 2] = small[MotionWidth * MotionHeight - 1] = 0xf800 | (tick & 31);
         // Step 17 of the second replay has no color. Step 18 has no camera sample.
-        if (tick == 167) camera(nullptr, levels);
+        if (missingFrames || tick == 167) camera(nullptr, levels);
         else if (tick != 168) {
             if (needsMotionFrame()) camera(nullptr, levels, 0, small);
             else camera(image, levels);
@@ -340,6 +359,7 @@ static void checkMotionFrames() {
         assert(start(8, false, false, true));
         waitWorker();
         assert(status().saved == 8 && !status().motionFrames && !status().mediaFull);
+        for (const auto &slot : motionSlots) assert(!slot.pinned);
         filePath(status().id, 4, "RGB", path);
         assert(!fs::exists(path));
         gridOnly();
@@ -357,12 +377,41 @@ static void checkMotionFrames() {
     failMotionWrite = true;
     fallback();
     failMotionWrite = false;
+    missingFrames = true;
+    fallback();
+    missingFrames = false;
+
+    jitter = true;
+    assert(start(8, false, false, true));
+    waitWorker();
+    jitter = false;
+    Finding row;
+    assert(finding(0, row) && row.at == 4 && row.motion == 14);
+    assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
+    assert(motionFrame(0, 16, pixels) && pixels[0] == 4000);
+    assert(motionFrame(0, 17, pixels) && pixels[0] == 4066);
+    assert(frame(0, 17, grid) && grid.cells[0] == 255);
+    assert(motionFrame(0, 18, pixels) && pixels[0] == 4134);
+    assert(!motionFrame(0, 19, pixels) && !frame(0, 19, grid));
+    assert(motionFrame(0, 20, pixels) && pixels[0] == 4266);
+    assert(motionFrame(0, clip.trigger, pixels) && pixels[0] == 4999);
+    assert(motionFrame(0, 31, pixels) && pixels[0] == 5066);
+    assert(motionFrame(0, 32, pixels) && pixels[0] == 5134);
+
+    // The ring wraps while the card writes the grid. Keep the original camera samples.
+    duringGridWrite = [] { for (int i = 0; i < 100; ++i) vTaskDelay(50); };
+    assert(start(12, false, false, true));
+    waitWorker();
+    assert(!duringGridWrite && status().motionFrames);
+    assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
+    for (int i = 0; i < clip.steps; ++i)
+        assert(motionFrame(0, i, pixels) && pixels[0] == 30 + i);
+    for (const auto &slot : motionSlots) assert(!slot.pinned);
 
     assert(start(16, false, false, true));
     waitWorker();
     const uint32_t id = status().id;
     assert(status().motionFrames && findingCount() == 2);
-    Finding row;
     assert(finding(0, row) && row.at == 4 && row.trail && !row.photo && !row.audio);
     assert(!requestMedia(4, false) && !requestMedia(4, true));
     filePath(id, 4, "RGB", path);

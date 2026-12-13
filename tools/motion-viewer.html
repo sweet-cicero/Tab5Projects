@@ -26,6 +26,7 @@
     display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 8px 17px;
     font: inherit; font-weight: 700; color: var(--ice); border: 1px solid var(--ice); background: #132e42; border-radius: 5px;
   }
+  [hidden] { display: none; }
   .primary { background: var(--ice); color: #07111d; }
   button:enabled, input:enabled, label:has(:enabled) { cursor: pointer; }
   button:enabled:hover { background: var(--ink); border-color: var(--ink); color: #07111d; }
@@ -44,15 +45,24 @@
   #prompt svg { display: block; margin: 0 auto 12px; width: clamp(44px, 9vw, 88px); height: auto; color: var(--ice); }
   #prompt strong { display: block; color: var(--ink); font-size: 1.15rem; }
   #prompt.missing strong, #prompt.missing svg, .gap, #error { color: var(--gold); }
+  .screen.loaded { background-image: none; }
+  #prompt.hold {
+    justify-self: start; align-self: end; text-align: left; padding: 6px 10px;
+    background: #050e18ed; color: var(--ink); border-radius: 4px; font-size: .88rem;
+  }
+  #prompt.hold svg { display: none; }
+  #prompt.hold strong { font-size: inherit; }
   .controls, aside { padding: 20px; }
+  .info { flex-wrap: wrap; }
   .info, .time, dt, p, label { color: var(--dim); }
   #file { overflow-wrap: anywhere; color: var(--ink); font-weight: 600; }
   #time, dd { font: 600 1rem/1.5 ui-monospace, Consolas, monospace; white-space: nowrap; }
   #time { color: var(--ice); }
-  .info label { min-height: 0; font-size: .9rem; white-space: nowrap; }
+  .info label { min-height: 0; font-size: .9rem; white-space: nowrap; flex-wrap: wrap; gap: 2px 12px; }
   .track { position: relative; margin-top: 9px; }
   #slots { position: absolute; inset: 14px 9px; display: flex; gap: 2px; }
   #slots:empty { background: #294055; }
+  #slots.stream { background: linear-gradient(to right,var(--ice) var(--played),#39546c var(--played)); }
   #slots i { flex: 1; background: #39546c; }
   #slots .past { background: var(--ice); }
   #slots .gap { background: repeating-linear-gradient(135deg,var(--gold) 0 2px,#47391d 2px 4px); }
@@ -66,7 +76,8 @@
   #play { min-width: 118px; }
   #play::before { content: ""; border: 8px solid transparent; border-left: 13px solid currentColor; border-right: none; }
   #play.playing::before { border: 0; border-inline: 4px solid currentColor; width: 5px; height: 16px; }
-  #gaps:empty { display: none; }
+  #gaps:empty, #notice:empty { display: none; }
+  #notice { margin-top: 10px; font-size: .9rem; }
   aside { border-top: 3px solid var(--ice); }
   dl { margin: 10px 0 18px; }
   dl div { padding: 9px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; gap: 5px; }
@@ -90,11 +101,11 @@
   }
   @media (max-width: 510px) {
     header button { width: 100%; }
-    .info { flex-wrap: wrap; gap: 5px; }
-    .playback { display: grid; grid-template-columns: 2fr 3fr; }
+    .info { gap: 5px; }
+    .playback { display: grid; grid-template-columns: 1fr 1fr; }
     .playback button { padding-inline: 6px; }
     #play { min-width: 0; }
-    #gaps { grid-column: 1/-1; }
+    #trigger, #gaps { grid-column: 1/-1; }
     #slots { gap: 1px; }
   }
 </style>
@@ -113,7 +124,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19V5h8l2 2h9v4M2 19l3-8h18l-3 8Z"/></svg>
       Open RGB file
     </button>
-    <input type="file" id="rgb" accept=".RGB" hidden>
+    <input type="file" id="rgb" accept=".RGB,.RG1,.RG2,.RG3,.RG4,.RG5,.RG6,.RG7,.RG8" multiple hidden>
     <input type="file" id="grd" accept=".GRD" hidden>
   </header>
   <p role="alert" id="error"></p>
@@ -127,24 +138,26 @@
             <rect x="17" y="16" width="28" height="24" rx="3"/><path d="m45 24 11-7v22l-11-7Z"/>
           </svg>
           <strong id="message">Choose a recording</strong>
-          <span id="hint">Open the .RGB file from a Tab5 session.</span>
+          <span id="hint">Select the .RGB file and any matching .RG1 to .RG8 parts together.</span>
         </div>
       </div>
       <div class="controls">
         <div class="info">
           <span id="file" role="status">No file open</span>
-          <label for="slider">Clip time <span id="time" aria-hidden="true">0.00 / 4.00 s</span></label>
+          <label for="slider">Clip time <span id="time" aria-hidden="true">–</span></label>
         </div>
         <div class="track">
           <div id="slots" aria-hidden="true"></div>
-          <input id="slider" type="range" min="0" max="59" step="1" value="0" disabled>
+          <input id="slider" type="range" min="0" max="1" step="1" value="0" disabled>
         </div>
-        <div class="time"><span>0 s</span><span>Trigger at 2 s</span><span>4 s</span></div>
+        <div class="time"><span>0 s</span><span id="mark">Trigger</span><span id="end">–</span></div>
         <div class="playback">
           <button class="primary" id="play" disabled>Play</button>
+          <button id="stop" disabled>Stop</button>
           <button id="trigger" disabled>Jump to trigger</button>
           <span class="gap" id="gaps"></span>
         </div>
+        <p id="notice" class="gap" role="status"></p>
       </div>
     </section>
     <aside aria-labelledby="details">
@@ -152,18 +165,19 @@
       <dl>
         <div><dt>Session</dt><dd id="session">–</dd></div>
         <div><dt>Elapsed second</dt><dd id="second">–</dd></div>
-        <div><dt>Frames</dt><dd id="frames">–</dd></div>
+        <div><dt id="frameLabel">Frames</dt><dd id="frames">–</dd></div>
         <div><dt>Time from trigger</dt><dd id="offset">–</dd></div>
         <div><dt>Motion</dt><dd id="motion">–</dd></div>
         <div><dt>Brightness</dt><dd id="light">–</dd></div>
       </dl>
-      <button id="add" disabled>Add GRD file</button>
+      <button id="add" hidden disabled>Add GRD file</button>
       <label><input type="checkbox" id="trails" disabled>Motion trails</label>
-      <p id="grid" role="status">For motion trails, add the .GRD file with the same name from the same folder.</p>
+      <p id="grid" role="status">New clips include motion trails. For an older clip, add its matching .GRD file.</p>
     </aside>
   </div>
   <footer>
     <p>Select Play to watch the clip. To check one frame, move the Clip time slider or use its arrow keys.</p>
+    <p>Stop returns to the start. For a long clip, open the .RGB file and its numbered parts together.</p>
     <p>The viewer reads files on this computer. It does not send or save your recordings.</p>
   </footer>
 </main>
@@ -179,12 +193,16 @@ const Motion = (() => {
     return n;
   });
 
-  function checksum(view) {
+  function crc32(view) {
     let crc = 0xffffffff;
     const end = view.byteLength - 4;
     for (let i = 0; i < end; i++) crc = (crc >>> 8) ^ table[(crc ^ view.getUint8(i)) & 255];
-    const sum = ~crc >>> 0;
-    if (sum !== view.getUint32(end, true)) throw Error('The checksum failed. Copy the file from the card again.');
+    return ~crc >>> 0;
+  }
+
+  function checksum(view) {
+    const sum = crc32(view);
+    if (sum !== view.getUint32(view.byteLength - 4, true)) throw Error('The checksum failed. Copy the file from the card again.');
     return sum;
   }
 
@@ -197,7 +215,7 @@ const Motion = (() => {
   function readRGB(buffer) {
     const view = new DataView(buffer);
     if (view.byteLength < 36 || view.byteLength > maxRGB || view.getUint32(0, false) !== 0x52474231)
-      throw Error('Choose a GhostTrap RGB1 recording from the session folder.');
+      throw Error('Choose a GhostTrap .RGB recording in GTC2 or RGB1 format.');
     if ([width, height, fps, steps].some((n, i) => view.getUint16(16 + i * 2, true) !== n))
       throw Error('This viewer needs a four-second recording at 160 × 90 and 15 frames per second.');
     const valid = mask(view, 24);
@@ -208,7 +226,7 @@ const Motion = (() => {
     if (view.byteLength !== 36 + count * frameSize)
       throw Error('The RGB file size does not match the frame list. Copy the file again.');
     checksum(view);
-    return {view, frames, valid, count, session: view.getUint32(4, true),
+    return {view, frames, valid, count, steps, trigger, session: view.getUint32(4, true),
       second: view.getUint32(8, true), gridCRC: view.getUint32(12, true)};
   }
 
@@ -225,13 +243,121 @@ const Motion = (() => {
     });
   }
 
+  // The Tab5 starts a new part after each hour to keep its file offsets below 2 GiB.
+  const headerSize = 512, recordSize = 29184, partSteps = 54000, maxParts = 9;
+
+  function readHeader(buffer, file, part) {
+    const view = new DataView(buffer);
+    if (view.byteLength !== headerSize || view.getUint32(0) !== 0x47544332)
+      throw Error('The clip header is missing. Choose the original .RGB file and its parts.');
+    checksum(view);
+    const trigger = view.getUint16(22, true);
+    if (view.getUint16(16, true) !== width || view.getUint16(18, true) !== height ||
+        view.getUint16(20, true) !== fps || trigger > 30 || view.getUint32(24, true) !== part * partSteps ||
+        new Uint8Array(buffer, 28, 480).some(byte => byte))
+      throw Error('The clip header is invalid. Check the numbered parts and copy the recording again.');
+    const size = file.size - headerSize;
+    if (size < recordSize || size > recordSize * partSteps)
+      throw Error('The clip part has an invalid size. Copy the recording again.');
+    return {session: view.getUint32(4, true), second: view.getUint32(8, true),
+      gridCRC: view.getUint32(12, true), trigger, steps: Math.floor(size / recordSize), partial: size % recordSize !== 0};
+  }
+
+  function record(buffer, offset, index) {
+    const view = new DataView(buffer, offset, recordSize);
+    const flags = view.getUint32(4, true);
+    if (crc32(view) !== view.getUint32(recordSize - 4, true)) return {error: 'The frame checksum failed.'};
+    if (view.getUint32(0, true) !== index || flags > 3) return {error: 'The frame header is invalid.'};
+    const motion = view.getUint8(344), light = view.getUint8(345);
+    if ((flags & 2) && (motion > 100 || light > 100)) return {error: 'The frame readings are invalid.'};
+    return {
+      view: flags & 1 ? new DataView(buffer, offset + 380, frameSize) : null,
+      grid: flags & 2 ? {motion, light, data: new Uint8Array(buffer, offset + 8, cells)} : null,
+    };
+  }
+
+  function reader(parts, count) {
+    // Keep one second on either side of the current second for trails and playback.
+    const cache = new Map();
+    let pending = false;
+    async function load(second) {
+      const first = second * fps, n = Math.min(fps, count - first);
+      const file = parts[Math.floor(first / partSteps)];
+      const offset = headerSize + (first % partSteps) * recordSize;
+      const buffer = await file.slice(offset, offset + n * recordSize).arrayBuffer();
+      if (buffer.byteLength !== n * recordSize) throw Error('The clip changed. Open the clip again.');
+      return Array.from({length: n}, (_, i) => record(buffer, i * recordSize, first + i));
+    }
+
+    function block(second) {
+      if (!cache.has(second)) cache.set(second, load(second));
+      return cache.get(second);
+    }
+
+    return async (index, playing = false) => {
+      if (!Number.isInteger(index) || index < 0 || index >= count) throw RangeError('Invalid frame number.');
+      const second = Math.floor(index / fps);
+      for (const key of cache.keys()) if (Math.abs(key - second) > 1) cache.delete(key);
+      const [past, current] = await Promise.all([second ? block(second - 1) : [], block(second)]);
+      const next = second + 1;
+      if (playing && !pending && next * fps < count && !cache.has(next)) {
+        pending = true;
+        block(next).catch(() => cache.delete(next)).finally(() => { pending = false; });
+      }
+      const history = past.concat(current.slice(0, index % fps + 1));
+      const frame = history.at(-1);
+      // Mark a short gap while keeping the last real image. Never draw a grid in its place.
+      const previous = frame.view ? null : history.slice(-fps - 1, -1).reverse().find(item => item.view);
+      return {...frame, previous: previous?.view, grids: history.map(item => item.grid)};
+    };
+  }
+
+  async function open(files) {
+    const file = files.find(item => /\.RGB$/i.test(item.name));
+    if (!file || files.length > maxParts) throw Error('Select one .RGB file and its matching numbered parts together.');
+    const base = file.name.slice(0, -1).toUpperCase();
+    const parts = [file];
+    for (const item of files) {
+      if (item === file) continue;
+      const part = Number(item.name.slice(-1));
+      if (item.name.slice(0, -1).toUpperCase() !== base || !part || part >= maxParts || parts[part])
+        throw Error('Select only the numbered parts with the same name as the .RGB file.');
+      parts[part] = item;
+    }
+    const header = await file.slice(0, headerSize).arrayBuffer();
+    if (header.byteLength < 4 || new DataView(header).getUint32(0) !== 0x47544332) {
+      if (file.size > maxRGB) throw Error('This file is too large for the earlier RGB1 format. Check the recording.');
+      if (parts.length > 1) throw Error('Open an earlier RGB1 recording without numbered parts.');
+      return {...readRGB(await file.arrayBuffer()), name: file.name};
+    }
+
+    const clip = readHeader(header, file, 0);
+    let notice = '';
+    for (let part = 1; part < parts.length; part++) {
+      const item = parts[part];
+      if (!item || clip.steps !== part * partSteps) {
+        notice = 'Playback stops before the missing or incomplete part. Select all parts together.';
+        break;
+      }
+      const info = readHeader(await item.slice(0, headerSize).arrayBuffer(), item, part);
+      if (['session', 'second', 'trigger', 'gridCRC'].some(key => clip[key] !== info[key]))
+        throw Error('The numbered part does not match this clip. Select files from the same session and second.');
+      clip.steps += info.steps;
+      clip.partial = info.partial;
+    }
+    if (clip.partial) notice = 'The last frame is incomplete. The viewer skips that frame.';
+    if (!notice && clip.steps % partSteps === 0 && parts.length < maxParts)
+      notice = 'If the clip continues, include .RG' + parts.length + ' with the other parts.';
+    return {...clip, name: file.name, notice, read: reader(parts, clip.steps)};
+  }
+
   function sample(data, x, y) {
     const i = Math.floor(y) * 24 + Math.floor(x);
     const u = x % 1, v = y % 1;
     return (data[i] * (1-u) + data[i+1] * u) * (1-v) + (data[i+24] * (1-u) + data[i+25] * u) * v;
   }
 
-  function tint(pixels, grid, step) {
+  function tint(pixels, grid, step, strength = 1) {
     const current = grid[step].data, past = new Float32Array(cells);
     // Rebuild the trail from earlier samples so seeking gives the same result as playback.
     const duration = Math.ceil(fps * .75);
@@ -247,8 +373,8 @@ const Motion = (() => {
       for (let x = 0; x < width; x++) {
         const sx = Math.max(0, Math.min(22.999, (x + .5) * 24 / width - .5));
         const level = sample(current, sx, sy) / 255;
-        const now = level * 2 / 3;
-        const before = sample(past, sx, sy) / 320 * (1 - level) * (1 - now);
+        const now = strength * level * 2 / 3;
+        const before = strength * sample(past, sx, sy) / 320 * (1 - level) * (1 - now);
         const keep = 1 - now - before;
         const i = (y * width + x) * 4;
         pixels[i] = pixels[i] * keep + 255 * now;
@@ -258,57 +384,104 @@ const Motion = (() => {
     }
   }
 
-  function draw(clip, step, pixels, grid) {
-    let offset = clip.frames[step];
+  function colors(view, offset, pixels) {
     if (offset == null) {
       pixels.fill(0);
       return false;
     }
     for (let i = 0; i < pixels.length; i += 4, offset += 2) {
-      const rgb = clip.view.getUint16(offset, true);
+      const rgb = view.getUint16(offset, true);
       pixels[i] = (rgb >>> 11) * 255 / 31;
       pixels[i+1] = ((rgb >>> 5) & 63) * 255 / 63;
       pixels[i+2] = (rgb & 31) * 255 / 31;
       pixels[i+3] = 255;
     }
-    if (grid) tint(pixels, grid, step);
     return true;
   }
 
-  return {width, height, steps, fps, trigger, maxRGB, maxGRD, readRGB, readGRD, draw};
+  function draw(clip, step, pixels, grid) {
+    const present = colors(clip.view, clip.frames[step], pixels);
+    if (present && grid) tint(pixels, grid, step);
+    return present;
+  }
+
+  function drawFrame(frame, pixels, trails) {
+    const view = frame.view || frame.previous;
+    colors(view, view ? 0 : null, pixels);
+    if (trails && frame.view && frame.grid) tint(pixels, frame.grids, frame.grids.length - 1, .48);
+    return Boolean(frame.view);
+  }
+
+  return {width, height, steps, fps, trigger, maxRGB, maxGRD, readRGB, readGRD, draw, open, drawFrame};
 })();
 </script>
 <script>
 'use strict';
 
 const el = id => document.getElementById(id);
-const {width, height, steps, fps, trigger} = Motion;
+const {width, height, fps} = Motion;
 const context = el('picture').getContext('2d');
 const image = context.createImageData(width, height);
 const slider = el('slider'), play = el('play'), trails = el('trails');
-const duration = steps / fps;
-const gridHint = el('grid').textContent;
-let clip, grid, request, start, position = 0, step = -1;
+const legend = 'Orange shows current changes. Blue shows earlier changes.';
+let clip, grid, request, start, duration, position = 0, step = -1;
+let revision = 0, reading = false;
 
-function show(seconds, force = false) {
-  position = Math.min(seconds, duration);
-  const index = Math.min(steps - 1, Math.floor(position * fps));
-  if (!force && step === index && position < duration) return;
-  step = index;
-  const present = Motion.draw(clip, step, image.data, trails.checked ? grid : null);
+function time(seconds) {
+  if (duration < 60) return seconds.toFixed(2);
+  const hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds / 60) % 60;
+  return (duration >= 3600 ? hours + ':' : '') + String(minutes).padStart(2, '0') +
+    ':' + (seconds % 60).toFixed(2).padStart(5, '0');
+}
+
+function paint(frame) {
+  const present = frame ? Motion.drawFrame(frame, image.data, trails.checked) :
+    Motion.draw(clip, step, image.data, trails.checked ? grid : null);
   context.putImageData(image, 0, 0);
   el('prompt').hidden = present;
-  el('prompt').classList.add('missing');
-  el('message').textContent = 'No frame';
-  el('hint').textContent = 'The camera image is missing at this time.';
-  const time = position === duration ? duration : step / fps;
+  el('prompt').classList.toggle('hold', Boolean(frame?.previous));
+  el('hint').textContent = frame?.previous ?
+    (frame.error ? frame.error + ' ' : '') + 'The viewer shows the previous image.' :
+    frame?.error || 'The camera image is missing at this time.';
+  const elapsed = position === duration ? duration : step / fps;
   slider.value = step;
-  slider.setAttribute('aria-valuetext', time.toFixed(2) + ' seconds' + (present ? '' : ', no frame'));
-  el('time').textContent = time.toFixed(2) + ' / 4.00 s';
-  el('offset').textContent = (step > trigger ? '+' : '') + ((step - trigger) / fps).toFixed(2) + ' s';
-  el('motion').textContent = grid?.[step] ? grid[step].motion + '%' : '–';
-  el('light').textContent = grid?.[step] ? grid[step].light + '%' : '–';
-  Array.from(el('slots').children).forEach((slot, i) => slot.classList.toggle('past', i <= step));
+  slider.setAttribute('aria-valuetext', elapsed.toFixed(2) + ' seconds' + (present ? '' : ', no frame'));
+  el('time').textContent = time(elapsed) + ' / ' + time(duration) + (duration < 60 ? ' s' : '');
+  el('offset').textContent = (step > clip.trigger ? '+' : '') + ((step - clip.trigger) / fps).toFixed(2) + ' s';
+  const sample = frame ? frame.grid : grid?.[step];
+  el('motion').textContent = sample ? sample.motion + '%' : '–';
+  el('light').textContent = sample ? sample.light + '%' : '–';
+  if (frame) {
+    el('frames').textContent = step + 1 + ' of ' + clip.steps;
+    el('slots').style.setProperty('--played', 100 * step / Math.max(clip.steps - 1, 1) + '%');
+  } else {
+    Array.from(el('slots').children).forEach((slot, i) => slot.classList.toggle('past', i <= step));
+  }
+}
+
+// Keep only the last seek while a disk read is in progress.
+async function show(seconds, force = false) {
+  position = Math.min(seconds, duration);
+  const index = Math.min(clip.steps - 1, Math.floor(position * fps + 1e-8));
+  if (!force && step === index && position < duration) return;
+  step = index;
+  revision++;
+  if (reading) return;
+  reading = true;
+  let current;
+  do {
+    current = revision;
+    try {
+      const frame = clip.read ? await clip.read(step, request != null) : null;
+      if (current === revision) paint(frame);
+    } catch {
+      if (current === revision) {
+        pause();
+        paint({error: 'Cannot read the frame. Open the recording again.'});
+      }
+    }
+  } while (current !== revision);
+  reading = false;
 }
 
 function pause() {
@@ -319,7 +492,9 @@ function pause() {
 }
 
 function tick(now) {
-  show(Math.max(0, (now - start) / 1000));
+  // Hold the clock if the card cannot supply the next buffered second in time.
+  if (reading) start = now - position * 1000;
+  else show(Math.max(0, (now - start) / 1000));
   if (position >= duration) pause();
   else request = requestAnimationFrame(tick);
 }
@@ -333,44 +508,57 @@ play.addEventListener('click', () => {
   request = requestAnimationFrame(tick);
 });
 slider.addEventListener('input', () => { pause(); show(Number(slider.value) / fps); });
-el('trigger').addEventListener('click', () => { pause(); show(trigger / fps); });
+el('stop').addEventListener('click', () => { pause(); show(0, true); });
+el('trigger').addEventListener('click', () => { pause(); show(clip.trigger / fps); });
 trails.addEventListener('change', () => show(position, true));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
-function loadRecording(file, data) {
-  clip = Motion.readRGB(data);
+function loadRecording(recording) {
+  clip = recording;
+  const embedded = Boolean(clip.read);
+  duration = clip.steps / fps;
   grid = null;
-  trails.checked = false;
-  el('file').textContent = file.name;
-  el('grid').textContent = gridHint;
+  trails.checked = embedded;
+  slider.max = clip.steps - 1;
+  el('file').textContent = clip.name;
+  el('grid').textContent = embedded ? legend : 'For motion trails, add the .GRD file with the same name from the same folder.';
+  el('add').hidden = embedded;
   el('session').textContent = String(clip.session).padStart(8, '0');
   el('second').textContent = clip.second;
-  el('frames').textContent = clip.count + ' of ' + steps;
-  const gaps = steps - clip.count;
+  el('notice').textContent = clip.notice || '';
+  el('mark').textContent = 'Trigger at ' + Number((clip.trigger / fps).toFixed(2)) + ' s';
+  el('end').textContent = duration < 60 ? Number(time(duration)) + ' s' : time(duration);
+  el('frameLabel').textContent = embedded ? 'Frame position' : 'Frames';
+  el('frames').textContent = embedded ? '–' : clip.count + ' of ' + clip.steps;
+  const gaps = embedded ? 0 : clip.steps - clip.count;
   el('gaps').textContent = gaps ? gaps + (gaps === 1 ? ' missing frame' : ' missing frames') : '';
-  el('slots').replaceChildren(...clip.frames.map(frame => {
+  el('slots').classList.toggle('stream', embedded);
+  el('slots').replaceChildren(...(clip.frames || []).map(frame => {
     const slot = document.createElement('i');
     if (frame === null) slot.className = 'gap';
     return slot;
   }));
-  show(0, true);
+  el('picture').parentElement.classList.add('loaded');
+  el('prompt').classList.add('missing');
+  el('message').textContent = 'No frame';
+  return show(0, true);
 }
 
-async function load(file, rgb) {
-  if (!file) return;
+async function load(files, rgb) {
+  if (!files.length) return;
   pause();
-  const controls = [el('open'), el('add'), el('trigger'), play, slider, trails];
+  const controls = [el('open'), el('add'), el('trigger'), el('stop'), play, slider, trails];
   controls.forEach(control => control.disabled = true);
   el('error').textContent = '';
   try {
-    if (file.size > (rgb ? Motion.maxRGB : Motion.maxGRD)) throw Error('This file is too large. Choose the original Tab5 file.');
-    const data = await file.arrayBuffer();
-    if (rgb) loadRecording(file, data);
+    if (rgb) await loadRecording(await Motion.open(files));
     else {
-      grid = Motion.readGRD(data, clip);
+      const file = files[0];
+      if (file.size > Motion.maxGRD) throw Error('This grid is too large. Choose the original .GRD file.');
+      grid = Motion.readGRD(await file.arrayBuffer(), clip);
       trails.checked = true;
-      el('grid').textContent = file.name + ' · Orange shows current changes. Blue shows earlier changes.';
-      show(position, true);
+      el('grid').textContent = file.name + ' · ' + legend;
+      await show(position, true);
     }
   } catch (error) {
     const problem = error instanceof DOMException ? 'Cannot read the file. Check your copy.' : error.message;
@@ -378,7 +566,8 @@ async function load(file, rgb) {
   } finally {
     controls.forEach(control => control.disabled = !clip);
     el('open').disabled = false;
-    trails.disabled = !grid;
+    trails.disabled = !grid && !clip?.read;
+    el('trigger').disabled = !clip || clip.trigger >= clip.steps;
     if (document.activeElement === document.body) {
       const retry = rgb ? el('open') : el('add');
       const next = rgb ? play : trails;
@@ -390,9 +579,9 @@ async function load(file, rgb) {
 function picker(button, input) {
   el(button).addEventListener('click', () => { pause(); el(input).click(); });
   el(input).addEventListener('change', event => {
-    const file = event.target.files[0];
+    const files = Array.from(event.target.files);
     event.target.value = '';
-    load(file, input === 'rgb');
+    load(files, input === 'rgb');
   });
 }
 

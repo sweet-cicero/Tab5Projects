@@ -10,6 +10,8 @@ On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. 
 
 The tablet uses a small Secure Digital (SD) memory card called a microSD card. For this hunt, you need only the sensors inside the tablet.
 
+If you use the [JOBY GorillaPod Custom 1K tripod](ghosttrap-hardware.md#joby-tripod), ask an adult to help. Spread the three blue feet on a steady table away from the edge. Have the adult support the tablet while fitting the screw into the brass socket beside the card slot. Check that the tablet stays steady.
+
 1. Choose a quiet room with an adult. Ask everyone before you use the camera or microphones.
 2. Put the tablet on a steady table. Keep the microphones clear. Aim the camera at a plain wall in steady light.
 3. Open **Trap Cam**. Check that you can see your hand against the wall. Go back to **Home**.
@@ -21,7 +23,7 @@ The tablet uses a small Secure Digital (SD) memory card called a microSD card. F
 9. Watch the lines for ten quiet seconds. Ask your partner to wave a hand across the view once.
 10. At 30 seconds, ask your partner to tap the table gently outside the view. Write down both times.
 11. Let the timer finish. To finish early, tap **Stop and save** or **End test**.
-12. Wait for **Review** before you move the tablet or remove the card.
+12. Wait for **Review** before you move the tablet. Before you remove the card, turn off the tablet.
 
 [Capture](../firmware/src/hal/hal_capture.cpp) skips findings for the first three seconds. The [default wait](../firmware/include/tab5_capture.h) between findings is eight seconds. During the wait, Capture still keeps readings. A tap or wave can be too small for a finding. If you set a longer wait, leave more time between tests.
 
@@ -36,7 +38,7 @@ Read the [last eight seconds](../firmware/src/ui/ui_plots.cpp) from left to righ
 | **Motion** | The [camera](../firmware/src/hal/hal_capture.cpp) checks 24 by 14 small areas. The number shows the percent of areas that changed. | Keep the light steady. Move a book across the view. Try a shadow next. Both can change the picture. |
 | **Radio** | [Home](../firmware/src/ui/ui_plots.cpp) shows the larger change in Wi-Fi or Bluetooth Low Energy (BLE) signal strength. | Keep the tablet and antenna in the same position. Compare several scans. Write down any nearby devices that moved. |
 
-**On arm** means the camera starts when you arm the sensors. [Capture](../firmware/src/hal/hal_capture.cpp) waits two seconds after the camera starts or turns. Very low light or a large change in light can leave a gap. If Motion stays blank, add steady light. Try the hand wave again.
+**On arm** means the camera starts when you arm the sensors. [Capture](../firmware/src/hal/hal_capture.cpp) waits two seconds after the camera starts or turns. Very low light can leave a gap in the readings. If Motion stays blank, add steady light. Try the hand wave again.
 
 A dash means the tablet has no reading. For Motion, zero means the camera found little or no change. The [radio](../firmware/src/hal/hal_wireless.cpp) requests scans about every 25 seconds. Home can hold the last result between scans. Review shows radio readings only for seconds with valid results. Wi-Fi can work when BLE has no reading.
 
@@ -45,7 +47,7 @@ A dash means the tablet has no reading. For Motion, zero means the camera found 
 Use the [Home controls](../firmware/src/ui/ui_trace.cpp) before each hunt.
 
 - **Set timer** accepts one minute to 24 hours. Choose a preset or use **+** and **−**. Tap **Use timer**. For an open session, tap **Until I stop**.
-- **Options → Save motion frames** starts on. A motion finding can save four seconds of color pictures. Tap **Apply** to keep your choice for later hunts. After a restart, the switch is on again.
+- **Options → Save motion frames** starts on. A motion finding can save color pictures from before, during and after the movement. Tap **Apply** to keep your choice for later hunts. After a restart, the switch is on again.
 - **Save photos** and **Save sound clips** start off for each hunt. Turn on the switches you want. Tap **Apply**. Even with **Save photos** off, **Save motion frames** can save pictures of people.
 - **Alert limits** controls the size of the change that starts a finding. The [defaults](../firmware/include/tab5_capture.h) are a 15 dB sound rise, 45 mg vibration, 10% motion and a 6 dB radio change. For smaller changes, tap **−** on one row. For fewer alerts, tap **+**. To restore the starting limits, tap **Defaults**. Tap **Apply** to save the limits.
 - **Wait time** sets the shortest gap between findings. If you increase the gap, allow more time between tests.
@@ -67,15 +69,20 @@ The time buttons use seconds (s). For example, **+1 s** moves forward one second
 
 ### Follow your hand in Motion replay
 
-The [four-second replay](../firmware/src/hal/hal_capture.cpp) puts the largest picture change of the trigger second near the center. Try these [replay controls](../firmware/src/ui/ui_review.cpp) with the hand wave from your first hunt.
+Watch for the first moment your hand changed enough of the picture to start a finding. The tablet calls that moment the **trigger**. The [color recording](../firmware/src/hal/hal_capture.cpp) can start up to two seconds earlier. The recording continues while your hand moves enough to keep the motion reading high. After about two seconds of little or no movement, the recording stops. Ending the hunt also stops the recording.
 
-1. Start with **Trails**. Orange marks current changes. Blue marks earlier changes. The marks fade as the replay moves on. The red night display uses different colors.
-2. Tap **Pause**. Drag the bar below the picture to follow the wave one step at a time.
-3. Tap **Camera** to see the color pictures without the marks. Which way did the hand move?
-4. Tap **Grid**. Bright squares show where the picture changed. Can you still tell which way the hand moved?
-5. Tap **Replay** to watch again. Tap **Findings** to return.
+Try these [replay controls](../firmware/src/ui/ui_review.cpp) with your partner.
 
-**CAMERA FRAMES** means the replay has color pictures. **STILL PHOTO** means the trails move over one photo. Tap **Photo** to see that picture alone. **GRID ONLY** means the tablet has no picture for the replay. A missing color frame can also leave a grid for one step. **No reading** means that step has no grid.
+1. Start with **Trails**. Orange marks current changes. Blue marks earlier changes. The red night display uses different colors.
+2. Tap **Pause**. Drag the time bar below the picture. Find the first picture that shows your hand.
+3. Tap **At trigger**. Did your hand enter the picture before the tablet marked the change?
+4. Tap **Camera** to hide the marks. Tap **Resume** to follow the wave.
+5. Tap **Grid**. Bright squares show where the picture changed. Can you still tell which way the hand moved?
+6. At the end, tap **Replay** to watch again. Tap **Findings** to return.
+
+**CAMERA FRAMES** means the replay has color pictures. During a gap, the tablet can keep a picture on the screen. Check the time in the gap message. The picture shows a different moment.
+
+**STILL PHOTO** means the trails move over one photo. Tap **Photo** to see that picture alone. **GRID ONLY** means the tablet has no picture for the replay. **No reading** means that step has no grid. A grid alone covers about four seconds.
 
 Try moving a shadow across the same wall. Compare **Trails** with **Camera**. A shadow and a hand can leave similar marks. The tablet draws the marks to show changes. The marks alone cannot tell you what moved.
 
@@ -92,7 +99,7 @@ For the color pictures on a computer, ask an adult to open the [offline motion v
 
 For the next hunt, ask everyone first. Tap **Options** on Home. Turn on **Save sound clips**. Tap **Apply**.
 
-If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save a grid without color pictures. With less space, the tablet can save readings alone. The [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) gives sizes for longer hunts.
+One minute of color pictures uses about 26 megabytes (MB). If card space gets low, [Capture](../firmware/src/hal/hal_capture.cpp) can save a short grid without color pictures. With less space, the tablet can save readings alone. See the [card guide](ghosttrap-hardware.md#eight-hour-microsd-estimate) for longer hunts.
 
 ### Delete a finding or a saved hunt
 
@@ -143,7 +150,7 @@ Compare **Now**, **Peak** and **Triggers**. **Test chime** plays the sound on pu
 
 ### [Trap Cam](../firmware/src/ui/ui_camera.cpp)
 
-Use **Live view** to aim. **Motion glow** marks changes. **Motion only** hides the background. **Red night** still needs light.
+**Motion glow** starts with the live color picture. Bright cyan trails mark changes. Tap **Live view** to aim without the trails. **Motion only** hides the background. **Red night** still needs light.
 
 If you have a U016 thermal camera, ask an adult to connect it for a live **Thermal** view. For practice, **Bench sim** shows a sample heat map.
 

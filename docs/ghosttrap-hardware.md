@@ -8,15 +8,42 @@ The [M5Stack reference code](https://github.com/m5stack/M5Tab5-UserDemo/blob/mai
 
 The [camera](../firmware/src/hal/hal_camera.cpp) supplies 1280 × 720 raw frames. The [exposure control](../firmware/src/hal/camera_rate.h) selects 15 frames per second in dim light or up to 30 in bright light. The preview and photos use 640 × 360 pixels. In a dim room, one Tab5 showed about 13 frames per second in **Motion glow** and 15 in **Live view**. These preview measurements apply to that test.
 
-The [motion detector](../firmware/src/hal/hal_capture.cpp) samples 16 positions in each cell of a 24 × 14 grid. The detector uses the same positions with or without color recording. The detector waits two seconds after startup, a frame gap over one second, or a change in orientation. It skips frames below 8% brightness and frames with a large change in light across most of the view.
+The [motion detector](../firmware/src/hal/hal_capture.cpp) samples 16 positions in each cell of a 24 × 14 grid. The detector uses the same positions with or without color recording. The detector waits two seconds after startup, a frame gap over one second, or a change in orientation. Below 8% brightness, the detector skips the grid reading. If most cells brighten or darken together, the detector subtracts the common change before measuring local movement.
 
 The preview, photos, motion frames and grid use the same [camera orientation](../firmware/src/hal/camera_view.h). The sensor on this Tab5 is 180 degrees from the display reference. The firmware corrects the direction as it reads the pixels. The correction keeps the mirror effect of the front camera.
 
-For a motion finding, [Capture](../firmware/src/hal/hal_capture.cpp) saves four seconds of change grids at 15 steps per second. Each step keeps the largest change in that interval. Step 30 of 60 marks the largest change in the trigger second, with steps numbered from zero. With **Save motion frames** on, Capture also saves the available 160 × 90 color frames. The camera can miss steps, especially near the start or end of a hunt.
+During Capture, the camera task reads the grid and the small color image from the same sensor frame. If a frame has the strongest motion so far in that second, the photo option keeps a raw copy. The card task converts the selected photo to BMP. The camera task has priority over card writes.
 
-In [Motion replay](../firmware/src/ui/ui_review.cpp), **Trails** uses orange for current changes and fading blue for earlier changes. The red night display uses different colors. **Camera** shows the color frames alone. **Grid** shows the brightness changes. The tablet draws the trails from the grid during playback. A shadow can leave a path like a moving hand.
+On one Tab5, a test with generated sensor data took about 17 to 18 milliseconds per motion image. The test included the grid and checksum. With a full photo copy, the longest time was 59.3 milliseconds. The test used 16 images in each of two orientations. These times exclude sensor delivery, display updates and card writes. At 15 frames per second, the time between frames is about 66.7 milliseconds.
 
-If no usable color recording exists, Review can draw trails over a saved BMP photo. **STILL PHOTO** identifies this view. Without a picture, Review shows **GRID ONLY**. A step without a color frame can still show the grid. A step without a grid shows **No reading**.
+### How long does a motion recording last?
+
+With **Save motion frames** on, [Capture](../firmware/src/hal/hal_capture.cpp) saves 160 × 90 color pictures and motion grids at 15 steps per second. Each step keeps the largest measured change and its matching picture when available. The camera can supply a picture during a gap in grid readings.
+
+1. The first change that reaches the motion limit in the finding second starts the recording. Capture includes up to two seconds before that change.
+2. Each reading at or above half the limit extends the recording by two seconds from that reading. Capture rounds the half limit up to a whole percent. For the default 10% limit, 5% keeps the recording open.
+3. After two seconds without another qualifying reading, Capture closes the recording. The timer or **Stop and save** can end the recording sooner.
+
+While the recording stays open, further motion belongs to the same finding. After the wait time, another sensor can start a separate finding. At an eight-hour session boundary, continued movement can start a new finding in the next session.
+
+Capture also writes a separate four-second grid for the start of a motion recording. The grid has 60 steps numbered from zero. Step 30 marks the trigger. With color recording off, the grid centers on the largest change in the finding second.
+
+### What Review shows
+
+In [Motion replay](../firmware/src/ui/ui_review.cpp), **Trails** marks current changes in orange and earlier changes in blue. The red night display uses different colors. **Camera** shows the pictures alone. **Grid** shows brightness changes. Review draws the trails from the grid during playback. A shadow can leave a path like a moving hand.
+
+If the card needs more time, Review pauses the playback clock. During a camera gap, Review can hold the last picture and show the time of that picture. **No reading** means the selected step has no grid. A gap does not establish that the scene stayed still.
+
+If the color recording is unavailable, Review can use the separate grid with a saved BMP photo. **STILL PHOTO** identifies this view. Without a picture, Review shows **GRID ONLY**.
+
+### JOBY tripod
+
+The [JOBY GorillaPod Custom 1K Kit](https://www.ldlc.com/en/product/PB00561509.html), model JB01766-BWW, has black legs and blue feet. The [ball head](https://www.bhphotovideo.com/lit_files/396654.pdf#page=7) uses the same 1/4″-20 thread as the [Tab5 tripod socket](https://docs.m5stack.com/en/core/Tab5).
+
+1. Spread the three feet on a steady table away from the edge.
+2. Ask an adult to support the Tab5 while attaching the screw to the brass socket beside the card slot.
+3. Check that all three feet stay on the table. Leave enough slack in the power cable.
+4. Open **Trap Cam**. Tap **Live view** to check the camera angle. Return to **Home** before Capture.
 
 ## Existing hardware and firmware
 
@@ -80,7 +107,7 @@ The [standard Tab5](https://docs.m5stack.com/en/core/Tab5?id=specifications) com
 2. **Card.** The [card worker](../firmware/src/hal/hal_capture.cpp) checks free space before each log. It writes the header and reads the header back before sampling. If the check fails, Capture reports a card error.
 3. **Sensors.** Place the tablet on a steady surface. Check Wi-Fi and BLE separately. The logger skips findings for the first three seconds. The default wait between findings is eight seconds.
 4. **Display.** After 30 seconds without a touch, the [screen](../firmware/src/ui/ui_manager.cpp) dims. Readings continue. Tap once to brighten the screen.
-5. **Save.** The logger synchronizes the card every five seconds and after each finding. A failed log write stops Capture. A failed RGB write stops color recording. **Saved on card** shows the last confirmed duration.
+5. **Save.** The logger synchronizes the log every five seconds and after each finding. A failed log write stops Capture. A failed color write stops color recording. **Saved on card** shows the last confirmed log duration.
 6. **Review.** Tap **Stop and save** or let the timer finish. Wait for Review before removing the card. A sensor change cannot identify its cause.
 
 **Save motion frames** starts on after each restart. The tablet keeps your selection for later hunts while the tablet stays on. **Save photos** and **Save sound clips** start off for each hunt. With all three switches off, Capture can still save readings and motion grids. The log omits network names, device names and addresses.
@@ -89,15 +116,54 @@ The [Home screen](../firmware/src/ui/ui_trace.cpp) calls [`capture::start(second
 
 ## GT3 card files
 
-The first session on an empty card starts at `GT/00000001/LOG.CSV`. The [logger](../firmware/src/hal/hal_capture.cpp) starts a new session folder every eight hours. Each ten-minute interval with media has a folder such as `M00` or `M01`. The file name gives elapsed seconds within that session. For example, `M01/00610.GRD` holds the motion grid for second 610. The optional `M01/00610.RGB` holds the matching color frames.
+The first session on an empty card starts at `GT/00000001/LOG.CSV`. The [logger](../firmware/src/hal/hal_capture.cpp) starts a new session folder every eight hours. Each ten-minute interval with new media has a folder such as `M00` or `M01`. The file name gives the finding second within that session.
+
+For example, `M01/00610.GRD` holds the short grid for second 610. The matching color recording starts in `M01/00610.RGB`. Longer recordings keep the original folder and five digits for all parts.
 
 The [source flags](../firmware/include/tab5_capture.h) identify fresh readings in `available` and finding triggers in `sources`. Check `available` before you use a zero value. GT3 adds `cool_C10`, `warm_C10`, `spot_C10` and `distance_mm`. The three temperature fields use tenths of a degree Celsius. The fourth field uses millimeters.
 
-Review checks the 64 newest numbered folders. It reads GT1, GT2 and GT3 logs. Earlier logs have no Port A fields. An interrupted log can retain complete rows with valid checksums. A failed grid checksum makes that replay unavailable on the tablet. A missing or invalid RGB file leaves the valid grid available.
+Review checks the 64 newest numbered folders. Review reads GT1, GT2 and GT3 logs. Earlier logs have no Port A fields. An interrupted log can retain complete rows with valid checksums.
+
+Keep the original log, grid and all color parts together. The tablet checks the separate GRD file before opening a color recording. If a later part is missing, playback can stop at the end of the previous part.
 
 ### Color motion files
 
-The GT3 column `grid` records the GRD file only. The CSV has no separate RGB flag. Look for the matching `.RGB` file in the same folder. The [offline motion viewer](../tools/motion-viewer.html) can open the color recording alone. For trails, select **Add GRD file**. See the [Windows and Linux instructions](ghosttrap-computer-review.md#color-motion-frames-on-windows-and-linux).
+The GT3 column `grid` records the GRD file only. The CSV has no separate RGB flag. Both current and earlier color recordings use the `.RGB` extension. The first four bytes identify the format. The [offline motion viewer](../tools/motion-viewer.html) reads both formats. See the [Windows and Linux instructions](ghosttrap-computer-review.md#color-motion-frames-on-windows-and-linux).
+
+#### GTC2 recordings
+
+Each [GTC2 part](../firmware/src/hal/motion_clip.h) holds up to 54,000 steps, or one hour. The first part uses `.RGB`. Further parts use `.RG1` through `.RG8` in order. Select all parts together in the viewer. Each part includes the grid readings for its own steps. The viewer can draw trails without the separate GRD file.
+
+All numbers use little-endian byte order. The following offsets start at zero in each 512-byte header.
+
+| Offset | Bytes | Header contents |
+| ---: | ---: | --- |
+| 0 | 4 | Format identifier `GTC2` |
+| 4 | 4 | Session number |
+| 8 | 4 | Finding second in this session |
+| 12 | 4 | CRC32 of the separate grid data |
+| 16 | 8 | Four 16-bit values for width, height, steps per second and trigger step. The first three values are 160, 90 and 15. |
+| 24 | 4 | First step in this part, counted from the start of the recording |
+| 28 | 480 | Reserved bytes, all zero |
+| 508 | 4 | CRC32 of the first 508 bytes |
+
+Each step uses 29,184 bytes. These offsets start at zero in each step.
+
+| Offset | Bytes | Step contents |
+| ---: | ---: | --- |
+| 0 | 4 | Step number from the start of the recording |
+| 4 | 4 | Bit 0 marks a valid picture. Bit 1 marks a valid grid. |
+| 8 | 336 | Grid cells in row order from the top left |
+| 344 | 2 | Motion percentage, then brightness percentage |
+| 346 | 34 | Reserved bytes, all zero |
+| 380 | 28,800 | RGB565 pixels in row order from the top left |
+| 29,180 | 4 | CRC32 of the preceding bytes in this step |
+
+Read the two flags separately. A step can contain only a picture, only a grid, both or neither. A missing picture takes the same space as a valid one. The viewer checks each step and skips an incomplete final step.
+
+#### Earlier RGB1 recordings
+
+Each RGB1 recording covers four seconds. For trails in the viewer, select **Add GRD file**. Choose the matching `.GRD` file. A full RGB1 file uses 1,728,036 bytes. Each missing picture reduces the size by 28,800 bytes.
 
 The [RGB1 file](../firmware/src/hal/hal_capture.cpp) uses little-endian numbers. All offsets count bytes from zero.
 
@@ -125,31 +191,31 @@ The [card worker](../firmware/src/hal/hal_capture.cpp) checks free space before 
 
 Low memory or insufficient card space can stop color recording for the rest of the hunt. The [Home screen](../firmware/src/ui/ui_trace.cpp) can show **Motion frames unavailable**. The message **Low space. Saving readings only.** means Capture will save no new media for that log.
 
-The tablet has no fixed limit of 100 media sets. The [host test](../tests/firmware/media_test.cpp) saves 101 replays. With the [minimum wait](../firmware/include/tab5_capture.h) of eight seconds, one eight-hour log can contain up to 3,600 findings. Only motion triggers request grids and color frames. Any finding can include an optional photo or clip if the camera or microphone supplies data.
+With the [minimum wait](../firmware/include/tab5_capture.h) of eight seconds, one eight-hour log can contain up to 3,600 findings. Only motion triggers request grids and color recordings. Any finding can include a photo or sound clip if you enabled the option and the sensor supplied data.
 
 | File | Calculation | Bytes |
 | --- | --- | ---: |
 | GRD motion grid | 60 [steps](../firmware/include/tab5_capture.h) of 338 bytes, 8 validity bytes and 4 checksum bytes | 20,292 |
-| Full RGB recording | 60 frames of 160 × 90 pixels at 2 bytes each, a 32-byte header and a 4-byte checksum | 1,728,036 |
+| GTC2 part header | One per RGB or numbered part | 512 |
+| GTC2 data per second | 15 steps of 29,184 bytes | 437,760 |
 | BMP photo | 640 × 360 pixels at 3 bytes each and a 54-byte header | 691,254 |
 | Full WAV clip | 5 seconds of 16 kHz mono audio at 2 bytes per sample and a 44-byte header | 160,044 |
 
-Each grid has 336 cells, a motion value and a brightness value. A full color replay uses 1,748,328 bytes for the GRD and RGB files together. Each missing color frame reduces the RGB file size by 28,800 bytes. The clip ends with the finding second. An early finding or a gap in audio can shorten the clip.
+The [card worker](../firmware/src/hal/hal_capture.cpp) checks free space each second during color recording. A minute of color recording uses about 26.3 MB. A full one-hour part uses 1,575,936,512 bytes. A WAV clip ends with the finding second. An early finding or a gap in audio can shorten the clip.
 
-The estimates allow 160 bytes per summary for 28,800 seconds. Each color replay includes one grid and 60 color frames. Each sound clip lasts five seconds. The rows with 100 findings illustrate one possible hunt.
+The estimates allow 160 bytes per summary for 28,800 seconds. Each color recording includes a separate grid. Each sound clip lasts five seconds. The durations include the pictures before and after motion.
 
-| Saved data | Bytes | MB |
+| Saved data for eight hours | Bytes | MB |
 | --- | ---: | ---: |
 | Summaries only | 4,608,000 | 4.61 |
 | Summaries and 100 grids without color | 6,637,200 | 6.64 |
-| Summaries and 100 color replays | 179,440,800 | 179.44 |
-| Summaries, 100 color replays and 100 clips | 195,445,200 | 195.45 |
-| Summaries, 100 color replays and 100 photos | 248,566,200 | 248.57 |
-| Summaries, 100 color replays, 100 photos and 100 clips | 264,570,600 | 264.57 |
-| Summaries and 3,600 color replays | 6,298,588,800 | 6,298.59 |
-| Summaries, 3,600 color replays, 3,600 photos and 3,600 clips | 9,363,261,600 | 9,363.26 |
+| Summaries and 100 ten-second color recordings | 444,448,400 | 444.45 |
+| Summaries, 100 ten-second color recordings and 100 sound clips | 460,452,800 | 460.45 |
+| Summaries, 100 ten-second color recordings, 100 photos and 100 sound clips | 529,578,200 | 529.58 |
+| Summaries and 100 one-minute color recordings | 2,633,248,400 | 2,633.25 |
+| Summaries and eight hours of color in one recording with eight parts | 12,612,120,388 | 12,612.12 |
 
-One MB equals 1,000,000 bytes. Allow extra space for the free space checks, log headers, folders and file allocation. File allocation can use more space than the file sizes shown here.
+One MB equals 1,000,000 bytes. The last row estimates the space for continuous movement. Allow extra space for the free space checks, log headers, folders and file allocation. More findings add more headers and grids.
 
 ## Bench tests before overnight use
 
@@ -161,6 +227,8 @@ The [host tests](../tests/firmware/run.py) use simulated hardware. The three Por
 | Table tap, clap and visible movement at known times | Each change appears with the correct time and source. The tablet stays silent. |
 | All three switches off, then each option on separately | Grids still work with all switches off. Only the selected camera images and sound clips appear. No radio identifiers appear. |
 | Two hunts with color off, then a restart | The second hunt keeps color off. After the restart, **Save motion frames** is on. |
+| Move a book for ten seconds. Stop the book. | One recording covers the movement and about two more seconds. |
+| Select a long recording with its numbered parts in the viewer | The pictures and trails continue across the hour boundary. |
 | A valid grid with no color file | Review shows trails on the matching photo if available. Otherwise Review shows the grid. |
 | Port A disconnection or failed radio scan | Missing readings produce status changes. No simulated findings appear. |
 | U016 hand test, U028 book test and U172 doorway test from the [field guide](ghosttrap-field-guide.md) | Each unit gives fresh readings. Review shows changes with the correct unit. The U028 supplies one value without a heat map. |

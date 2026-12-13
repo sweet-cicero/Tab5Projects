@@ -24,7 +24,7 @@ The [one-minute sensor test](../firmware/include/tab5_capture.h) uses memory onl
 2. On **Home**, look for **Card ready**.
 3. Tap **Set timer**. Set **Hours** to 00. Set **Minutes** to 01. Tap **Use timer**.
 4. With permission, tap **Options**. Check that **Save motion frames** is on. Turn on **Save photos**. Turn on **Save sound clips**. Tap **Apply**.
-5. Put the Tab5 on a steady table in steady light.
+5. Put the Tab5 on a steady table in steady light. If you use the [JOBY tripod](ghosttrap-hardware.md#joby-tripod), ask your grown-up to attach the Tab5.
 6. Tap **Arm all sensors**. Keep the room quiet for ten seconds.
 7. At 50 seconds left, clap once in view of the camera.
 8. At 30 seconds left, clap once outside the view. Keep the same distance from the tablet.
@@ -43,7 +43,8 @@ The [Ghost Trap (GT) folder](../firmware/src/hal/hal_capture.cpp) holds your sav
 | [Comma-separated values (CSV)](https://www.loc.gov/preservation/digital/formats/fdd/fdd000323.shtml) | `LOG.CSV` has the readings. |
 | [Waveform audio (WAV)](https://www.loc.gov/preservation/digital/formats/fdd/fdd000001.shtml) | A sound clip |
 | [Bitmap (BMP)](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/common-file-name-extensions-in-windows) | One still photo |
-| Red, green and blue (RGB) | Color motion frames |
+| Red, green and blue (RGB) | The color motion recording starts in the `.RGB` file. |
+| Numbered parts (`.RG1` through `.RG8`) | Each file continues a long color recording. |
 | Grid (GRD) | Changes in the picture |
 
 ### Your clue card
@@ -144,7 +145,7 @@ If you use a Windows personal computer (PC), follow the first set of steps. On L
 3. Open that folder. Look for `LOG.CSV`.
 4. In the card window, open the same session. Compare the file names in both windows.
 5. In each window, right-click `LOG.CSV`. Choose **Properties**. Compare the file sizes in bytes.
-6. Check that the copy includes the same RGB, GRD, BMP and WAV files as the card.
+6. Compare the RGB, GRD, BMP and WAV files. Check the sizes of all numbered parts, such as `.RG1`, too.
 7. If files are missing from the copy, leave the card in place. Ask your grown-up to check the free space.
 8. When the copies agree, close the card window. Keep the computer window open.
 
@@ -187,14 +188,16 @@ Ghost Trap 2026-12-12
         00610.RGB
 ```
 
-Only some findings have all four files. Repeated names in different sessions belong to different hunts or different parts of a hunt.
+Some findings have only readings. Two sessions can use the same file name. Check the session number before you open a file.
 
 | File | What you can check |
 | --- | --- |
-| `00610.RGB` | Four seconds of color motion frames. Use the [offline motion viewer](../tools/motion-viewer.html). |
-| `00610.GRD` | Changes in the camera grid. Add this file to the viewer to see fading trails. |
-| `00610.BMP` | One still photo. The photo can exist without a color replay. |
+| `00610.RGB` | The color pictures and, for new recordings, the motion grids. Open this file in the [offline motion viewer](../tools/motion-viewer.html). |
+| `00610.GRD` | Four seconds of grid readings around the trigger. Keep this file for the tablet and older color recordings. |
+| `00610.BMP` | One still photo. The photo can exist without a color recording. |
 | `00610.WAV` | Up to five seconds of sound. The RGB file has no sound. |
+
+For a recording longer than one hour, look for `00610.RG1` in the same folder. A third part uses `00610.RG2`. The number increases for each additional hour, up to `.RG8`. The names keep the original finding second. Copy the whole session folder so all parts stay together.
 
 ### From the tablet time to a file name
 
@@ -306,7 +309,7 @@ If you have a U172 doorway distance sensor, try this example. The value `availab
 
 **A missing reading is different from zero.** If B includes 4 and F is 0, the camera saw little or no change. If B excludes 4, ignore F and G. A zero there tells you nothing about the room. On the Tab5, a dash means no reading.
 
-If C is 0, the log has no finding for that second. Readings can still change. [Capture](../firmware/src/hal/hal_capture.cpp) skips findings during the first three seconds of a hunt and during **Wait time**. A deleted finding also leaves a zero in C.
+If C is 0, the log has no new finding for that second. Readings can still change. [Capture](../firmware/src/hal/hal_capture.cpp) skips findings during the first three seconds of a hunt and during **Wait time**. While a color recording continues, more motion belongs to the same finding. A deleted finding also leaves a zero in C.
 
 ### All 21 GT3 columns
 
@@ -386,23 +389,30 @@ Use the [Ghost Trap motion viewer](../tools/motion-viewer.html) from the project
 1. On the viewer page, click **Open RGB file**.
 2. In the file window, open your copy of `Ghost Trap 2026-12-12`.
 3. Open `GT`. Open `00000007`. Open `M01`.
-4. Select `00610.RGB`. Click **Open**. You can watch the color frames without the GRD file.
-5. Under **Recording details**, check **Session** and **Elapsed second**. In this example, look for `00000007` and `610`.
+4. Select `00610.RGB`. If the folder also has `00610.RG1`, hold **Ctrl** and select all numbered parts with the same five digits.
+5. Click **Open**. Under **Recording details**, check **Session** and **Elapsed second**. For this example, look for `00000007` and `610`.
 6. Click **Play**. Watch the hands. Click **Pause** to stop on one picture.
-7. Drag the **Clip time** slider below the picture. For one step at a time, select the slider. Press the left or right arrow key.
-8. Click **Jump to trigger**. Check **Time from trigger**. At the trigger, this value is zero.
+7. Drag the **Clip time** slider below the picture. To move one step, select the slider. Press the left or right arrow key.
+8. Click **Jump to trigger**. Check **Time from trigger**. At the trigger, the value is zero.
+9. Click **Stop** to return to the start.
 
-The trigger is two seconds into the four-second replay. That point marks the largest image change in the finding second. The camera can supply up to 60 color frames. **No frame** marks a missing picture. A gap cannot tell you whether anything moved.
+**Find the start and end of a movement**
 
-**Add the trails**
+A [new GTC2 recording](ghosttrap-hardware.md#gtc2-recordings) starts up to two seconds before the first change that reaches the motion limit. The recording continues until motion stays below half the limit for two seconds. The timer or **Stop and save** can end the recording sooner.
 
-1. Click **Add GRD file**. In the same folder, select `00610.GRD`. Click **Open**.
-2. Check that **Motion trails** is on. Click **Play**. Orange marks current changes. Blue marks earlier changes.
-3. Compare the bright marks with the hands. Check **Motion** and **Brightness** as the pictures change.
+Check **Elapsed second** against your clue card. In this example, the trigger occurred during second 610 of the session. **Clip time** starts at the first step in the recording. **Time from trigger** starts below zero for pictures before the trigger.
+
+Look at **Frame position**. Each second has 15 steps. If you see **No frame**, that step has no usable picture. During a short gap, the viewer can hold the previous picture. A gap cannot tell you whether anything moved.
+
+**Compare the trails with the pictures**
+
+1. For a new recording, leave **Motion trails** on. The recording already contains the grid readings.
+2. If **Add GRD file** appears, you have an [earlier RGB1 recording](ghosttrap-hardware.md#earlier-rgb1-recordings). Click **Add GRD file**. In the same folder, select `00610.GRD`. Click **Open**.
+3. Click **Play**. Orange marks current changes. Blue marks earlier changes. Check **Motion** and **Brightness**.
 4. Clear **Motion trails** to see the pictures alone. Did the marks follow a hand or a shadow?
 5. To check another finding, click **Open RGB file** again. Choose the other recording.
 
-Use the GRD file from the same session and second as the RGB file. The [two files](ghosttrap-hardware.md#color-motion-files) have matching information that the viewer checks. Keep both files in the copied folder.
+An earlier RGB1 recording holds up to 60 pictures in four seconds. Its trigger marks the largest change in the finding second. The viewer checks that the grid matches the recording. You can still view the pictures without the grid.
 
 ### Sound and photo apps
 
@@ -436,14 +446,14 @@ The [BMP photo](../firmware/src/hal/hal_capture.cpp) shows one 640 × 360 camera
 
 ### Motion replay on the Tab5
 
-The [tablet](../firmware/src/ui/ui_review.cpp) uses `00610.GRD` for Motion replay. The tablet looks for matching color frames or a still photo. Keep the original names. Changing a file extension cannot convert a recording into a movie.
+The [tablet](../firmware/src/ui/ui_review.cpp) checks `00610.GRD` before opening the matching color recording. Keep the grid, color files and any photo together. Keep the original names. Changing a file extension cannot convert a recording into a movie.
 
 1. With the original card back in the Tab5, turn on the tablet.
 2. Tap **Review**. If necessary, tap **Refresh**.
 3. Open session 7. Tap **Motion**. Select the finding at the time on your clue card.
 4. Tap **Motion replay**. Tap **Before**, **At trigger** and **After** in turn.
-5. Tap **Replay** to watch the changes. Tap **Pause** to inspect one step. Drag the time bar to another step.
-6. Check the label above the controls. Use the table below. Tap **Findings** to return.
+5. Tap **Resume** to continue. Tap **Pause** to inspect one step. Drag the time bar to another step.
+6. At the end, tap **Replay** to start again. Check the label above the controls. Tap **Findings** to return.
 
 | Label | What you see |
 | --- | --- |
@@ -451,7 +461,9 @@ The [tablet](../firmware/src/ui/ui_review.cpp) uses `00610.GRD` for Motion repla
 | **STILL PHOTO** | The picture stays still while the marks move. Tap **Photo** to see that one picture alone. |
 | **GRID ONLY** | The tablet has no usable picture for this replay. Bright squares show where the image changed. |
 
-Tap **Grid** to compare the picture with the changes. The [GT3 replay](../firmware/src/hal/hal_capture.cpp) covers four seconds in 60 steps. Each grid has 24 × 14 cells. A missing color frame can leave a grid for one step. **No reading** means the step has no grid. A shadow can move across the same cells as a hand.
+Tap **Grid** to compare the picture with the changes. Each grid has 24 × 14 cells. **No reading** means the step has no grid. During a camera gap, Review can hold the last picture. The gap message gives the time of the picture on the screen.
+
+A new color recording can cover a long movement. If the color recording is unavailable, Review can use the separate four-second grid.
 
 ### Delete a finding or hunt on the Tab5
 
@@ -471,7 +483,7 @@ First, ask your grown-up to back up the card. Check that the computer copy opens
 | **Delete finding** | Removes one finding and its media files. The readings for that second and all other findings stay in the log. |
 | **Delete hunt** | Removes the log and files in the selected session folder only. If a long hunt used two folders, the other folder stays. |
 
-For example, a finding at second 610 can have four files with names that start with `00610`. After **Delete finding**, the row for second 610 stays in `LOG.CSV`. Columns C, M, N and O change to zero. The count in column P decreases by one from that row onward. Your earlier computer copy stays unchanged.
+The files for second 610 start with `00610`. One long recording can include several numbered parts. After **Delete finding**, the row for second 610 stays in `LOG.CSV`. Columns C, M, N and O change to zero. The count in column P decreases by one from that row onward. Your earlier computer copy stays unchanged.
 
 ## 9. If something is missing
 
@@ -487,12 +499,14 @@ Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Revi
 | Motion without a photo | Check N. Photos start off. A photo also needs a camera image in the finding second. |
 | A clip or photo for a different trigger | Any finding can have a clip or photo if you enabled the option and the input supplied data. |
 | No RGB file | Look for a Motion trigger. Check **Save motion frames** before your next hunt. An older hunt can have a grid alone. |
-| A color recording with no trails | In the viewer, click **Add GRD file**. Choose the matching grid from the same folder. Check **Motion trails**. |
+| A color recording with no trails | Check **Motion trails**. If **Add GRD file** appears, select the matching grid from the same folder. |
+| Playback ends at an hour boundary | Open the `.RGB` file and all its numbered parts together. Playback stops before a missing part. |
+| An incomplete last frame | The viewer skips that frame. Check your copy against the card. Keep the original files. |
 | The viewer rejects a grid | Compare the session folder and five digits in each file name. A damaged or mismatched grid cannot supply trails. |
 | The viewer cannot open the RGB file | Check the copy against the original. Try the matching grid in **Review** on the Tab5. |
-| No grid | Only a Motion trigger requests a grid. If M is 1, check the folder and file name. Review rejects a damaged grid. |
+| No grid | Check column M. The tablet needs the matching GRD file. The computer viewer can read a new GTC2 recording without that file. |
 | A file flag is 1 but the file is missing | Check the session and elapsed second again. Compare the copy with the card. A saved file can later go missing. |
-| **Motion frames unavailable** | Color recording needs memory and at least 11 MiB of free card space. Grids, photos and sound clips can still work. |
+| **Motion frames unavailable** | Check the card and the [space estimate](ghosttrap-hardware.md#eight-hour-microsd-estimate). Color recording needs memory and at least 11 MiB free. A write failure can also stop color recording. |
 | No new media late in a hunt | Below 9 MiB free, Capture stops saving new media for that log. Readings can continue. Each new log needs 8 MiB free. |
 | No BLE readings | Check column B. A Wi-Fi scan can work when the tablet has no BLE reading. |
 | No **Port A** filter | If you have an extra sensor, check **All readings**. The filter appears only if an extra sensor triggered a finding. |

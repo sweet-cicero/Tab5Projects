@@ -45,14 +45,14 @@ constexpr const char* firstHunt[] = {
     "Tap Use timer to keep your choice.\n"
     "Now the trap can watch for one minute.",
 
-    "Keep the sound too\n"
-    "A sound level tells you how loud.\n"
-    "A sound clip lets you hear the knock.\n"
-    "With permission, tap Options on Home.\n"
-    "Turn Save sound clips ON.\n"
-    "For a picture too, turn Save photos ON.\n"
-    "Tap Apply for this hunt.\n"
-    "With clips OFF, you only get a number.",
+    "Choose what to save\n"
+    "Ask everyone before you record.\n"
+    "Tap Options on Home.\n"
+    "Save motion frames starts ON.\n"
+    "It keeps 4 s of pictures for motion.\n"
+    "To hear the knock, turn sound clips ON.\n"
+    "Tap Apply. Check your choices on Home.\n"
+    "With clips OFF, you get the level only.",
 
     "Start watching\n"
     "Back on Home, find Card ready.\n"
@@ -82,11 +82,11 @@ constexpr const char* firstHunt[] = {
     "At 19:31:10 the picture changed.",
 
     "Follow the wave\n"
-    "Tap Motion replay if you see it.\n"
-    "Bright squares show what changed.\n"
+    "Tap Motion replay on the Motion row.\n"
+    "Trails shows where the picture changed.\n"
     "Tap Before, At trigger, then After.\n"
     "At trigger means the moment of the clue.\n"
-    "Look for a trail from side to side.\n"
+    "Tap Camera to hide the trails.\n"
     "A moving shadow can leave a trail too.\n"
     "Our wave changed 24% of the picture.",
 
@@ -170,7 +170,7 @@ constexpr const char* ghostLore[] = {
     "Hunters look for shadows that cross\n"
     "a room when nobody seems to be there.\n"
     "The camera compares tiny picture areas.\n"
-    "Bright squares mark areas that changed.\n"
+    "Trails mark areas that changed.\n"
     "Wave once. Then cast only a shadow.\n"
     "Compare the paths in Motion replay.\n"
     "Both paths can look like a moving hand.",
@@ -297,13 +297,13 @@ constexpr const char* guidePages[] = {
     "00 h 01 min gives you one minute.",
 
     "Choose what to save\n"
-    "On Home, tap Options below the timer.\n"
-    "Ask everyone before you record.\n"
-    "Tap a switch to change OFF to ON.\n"
-    "Save photos adds pictures to clues.\n"
-    "For Play sound, turn Save sound clips ON.\n"
-    "Tap Apply for just this hunt.\n"
-    "With both OFF, you still get readings.",
+    "On Home, tap Options. Ask before saving.\n"
+    "Save motion frames starts ON.\n"
+    "Turn it OFF to keep just the grid.\n"
+    "Photos and sound clips last one hunt.\n"
+    "Tap Apply to keep your choices.\n"
+    "A restart turns motion frames back ON.\n"
+    "With all OFF, you still get readings.",
 
     "Start a hunt\n"
     "Look for Card ready on Home.\n"
@@ -351,11 +351,11 @@ constexpr const char* guidePages[] = {
     "At 19:31:10, 24% of the view changed.",
 
     "Follow the motion\n"
-    "Pick a Motion finding in Review.\n"
-    "For a replay, tap Motion replay.\n"
-    "Tap Before. Then tap At trigger.\n"
-    "Tap After to see what changed next.\n"
-    "Bright squares show a change.\n"
+    "In Review, tap a row with a replay.\n"
+    "Tap Motion replay. Try Trails.\n"
+    "Tap Camera to hide the trails.\n"
+    "Grid shows changes as bright squares.\n"
+    "Old hunts may have just a grid.\n"
     "Tap Findings to go back.\n"
     "A wave or shadow can leave a path.",
 

@@ -317,6 +317,19 @@ static void checkGuide() {
     assert(labels.count("ARM ALL SENSORS"));
 }
 
+static void checkRadioHelp() {
+    ui_navigate(TAB5_SCREEN_RF, false);
+    tab5_ui_update();
+    tapLabel("HELP");
+    assert(labels.count("Watch the strongest Wi-Fi signal change."));
+    tapLabel("Next");
+    assert(labels.count("The scan itself can use more power."));
+    tapLabel("Next");
+    assert(labels.count("Antenna and power"));
+    tapLabel("Done");
+    assert(ui_get_active_screen() == TAB5_SCREEN_RF);
+}
+
 static void checkPortHelp() {
     ui_navigate(TAB5_SCREEN_GROVE, false);
     tab5_ui_update();
@@ -385,6 +398,7 @@ static void checkLimits(bool portrait) {
 
     // The guide and alert limits must preserve the timer and consent for one capture.
     checkGuide();
+    checkRadioHelp();
     checkPortHelp();
     const int armX = portrait ? 360 : 1045;
     tap(armX, optionsY + 90);

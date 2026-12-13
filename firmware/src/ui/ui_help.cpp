@@ -193,8 +193,16 @@ constexpr const char* radio[] = {
     "Wi-Fi counts nearby networks.\n"
     "BLE counts nearby Bluetooth devices.\n"
     "Tap Lock baseline to set a starting level.\n"
-    "The graph shows changes from this level.\n"
+    "Watch the strongest Wi-Fi signal change.\n"
     "Tap Reset baseline to start again.",
+
+    "Why check both?\n"
+    "Some hunters think a ghost can change\n"
+    "a radio signal or borrow battery power.\n"
+    "Watch Power drain during a scan.\n"
+    "The scan itself can use more power.\n"
+    "Move a phone and scan again.\n"
+    "Compare the graphs with your first scan.",
 
     "Antenna and power\n"
     "Internal 3D uses the antenna in the tablet.\n"

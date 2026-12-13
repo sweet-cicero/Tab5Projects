@@ -120,11 +120,15 @@ Tap **Take photo** for one picture. For automatic photos, tap **Arm trap**. Keep
 
 ### [RF & Drain](../firmware/src/ui/ui_wireless.cpp)
 
+RF means radio frequency. Some ghost hunters wonder if a visitor could disturb a radio signal or borrow battery power to make a knock. With **RF & Drain**, you can test how much the signals and power change in a quiet room first.
+
 Use **Internal 3D** for the built-in antenna. **External MMCX** needs a separate antenna. Tap **Rescan 2.4 GHz**. Wait for a Wi-Fi reading. Tap **Lock baseline** to set a starting level. To start again, tap **Reset baseline**.
 
 The numbers beside Wi-Fi and BLE count networks and devices the scan found. The graph compares the strongest Wi-Fi signal with the starting level. The strongest network can change between [scans](https://docs.espressif.com/projects/esp-idf/en/release-v6.0/esp32c6/api-reference/network/esp_wifi.html). [Walls and distance](https://www.bluetooth.com/learn-about-bluetooth/key-attributes/range/) can affect radio signals. A change cannot locate a person.
 
 **Power drain** and **Chip temperature** describe the tablet. The chip cannot tell you the room temperature. [Capture](../firmware/src/hal/hal_capture.cpp) sets its own starting levels for Wi-Fi and BLE. A 6 dB change can mean that a signal got stronger or weaker.
+
+Try a scan with everyone still. Watch how much power the scan uses. Move a phone and scan again. Listen for a knock during your next hunt. In Review, compare the time of the knock with any radio change. Capture saves radio readings. The power and chip graphs are live only.
 
 ### [Port A](../firmware/src/ui/ui_hardware.cpp)
 

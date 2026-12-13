@@ -76,13 +76,15 @@ struct Example {
     }
 
     void options(bool clips) const {
-        for (int i = 0; i < 2; ++i) {
-            const int top = i * 132;
-            ui_draw_inset(box(0, top, width, 112));
-            icon(i ? Icon::Mic : Icon::Camera, 34, top + 56);
-            text(70, top + 56, i ? "Save sound clips" : "Save photos");
-            const bool enabled = clips && i;
-            button(394, top + 23, 132, enabled ? "ON" : "OFF", enabled);
+        const Icon icons[] = {Icon::Camera, Icon::Camera, Icon::Mic};
+        const char* labels[] = {"Save motion frames", "Save photos", "Save sound clips"};
+        for (int i = 0; i < 3; ++i) {
+            const int top = i * 98;
+            ui_draw_inset(box(0, top, width, 86));
+            icon(icons[i], 34, top + 43);
+            text(70, top + 43, labels[i]);
+            const bool enabled = i == 0 || (i == 2 && clips);
+            button(394, top + 10, 132, enabled ? "ON" : "OFF", enabled);
         }
         button(0, 299, 268, "Cancel");
         button(282, 299, 268, "Apply", true);
@@ -122,7 +124,8 @@ struct Example {
 
     void home() const;
     void camera(bool motion) const;
-    void grid(bool thermal) const;
+    void motionReplay() const;
+    void thermal() const;
     void spectrum() const;
     void socket() const;
     void drawHunt(int step) const;
@@ -210,11 +213,74 @@ void Example::camera(bool motion) const {
     }
 }
 
-// Draw one example hand at the resolution of each sensor.
-void Example::grid(bool thermal) const {
-    const int cols = thermal ? 32 : 24, rows = thermal ? 24 : 14;
-    const int cell = thermal ? 11 : 14;
-    const int left = x + (width - cols * cell) / 2, top = y + (thermal ? 3 : 85);
+void Example::motionReplay() const {
+    button(0, 0, 171, "Trails", true);
+    button(183, 0, 184, "Camera");
+    button(379, 0, 171, "Grid");
+    const int top = y + 82;
+    const auto wall = BM_RGB565(99, 90, 84), shadow = BM_RGB565(48, 37, 35);
+    const auto wood = BM_RGB565(151, 101, 71), light = BM_RGB565(255, 213, 143);
+    bm_fill_rect(x, top, width, 168, wall);
+    bm_fill_rect(x, top + 168, width, 32, shadow);
+    bm_fill_rect(x, top + 161, width, 7, BM_RGB565(184, 156, 131));
+    for (int i = -3; i <= 3; ++i)
+        bm_draw_line(x + 275 + i * 67, top + 168, x + 275 + i * 85, top + 199, wood);
+    const int door = x + 379;
+    bm_fill_rect(door - 9, top + 6, 120, 162, BM_RGB565(201, 180, 155));
+    bm_fill_rect(door - 3, top + 12, 108, 156, shadow);
+    bm_fill_rect(door, top + 15, 102, 152, wood);
+    for (int i = 0; i < 4; ++i) {
+        const int a = door + 11 + (i % 2) * 44, b = top + 26 + (i / 2) * 72;
+        bm_draw_rect(a + 1, b + 1, 34, 58, BM_RGB565(208, 151, 103));
+        bm_draw_rect(a, b, 34, 58, shadow);
+    }
+    bm_fill_circle(door + 90, top + 92, 6, shadow);
+    bm_fill_circle(door + 89, top + 91, 4, light);
+    const int lamp = x + 72;
+    for (int r = 70; r > 0; r -= 2)
+        bm_fill_circle(lamp, top + 77, r, bm_blend565(light, wall, 144 - r * 2));
+    bm_fill_rect(lamp - 3, top + 82, 6, 93, shadow);
+    bm_fill_round_rect(lamp - 28, top + 173, 56, 6, 3, shadow);
+    for (int i = 0; i < 45; ++i)
+        bm_hline(lamp - 22 - i / 3, top + 46 + i, 44 + 2 * (i / 3), bm_blend565(0xffff, light, i * 3));
+
+    // The fading curves show the direction of the wave.
+    const auto cyan = BM_RGB565(40, 232, 255);
+    for (int i = 0; i < 145; ++i) {
+        const int rise = (i - 85) * (i - 85) / 285;
+        for (int j = 0; j < 3; ++j) {
+            const int a = x + 144 + i, b = top + 47 + j * 38 + rise;
+            for (int d = 0; d <= 10; ++d) {
+                const int alpha = i * (11 - d) / 4;
+                const auto color = bm_blend565(cyan, wall, alpha > 255 ? 255 : alpha);
+                bm_hline(a, b - d, 1, color);
+                bm_hline(a, b + d, 1, color);
+            }
+        }
+    }
+    const uint16_t colors[] = {BM_RGB565(38, 144, 165), cyan, BM_RGB565(197, 252, 255), BM_RGB565(218, 154, 116)};
+    const int tips[] = {40, 25, 33, 52};
+    for (int i = 0; i < 4; ++i) {
+        const int pad = (3 - i) * 2;
+        const auto color = colors[i];
+        bm_fill_round_rect(x + 254 - pad, top + 86 - pad, 91 + pad * 2, 81 + pad * 2, 25 + pad, color);
+        bm_fill_rect(x + 273 - pad, top + 145, 53 + pad * 2, 55, color);
+        for (int k = 0; k < 4; ++k)
+            bm_draw_thick_line(x + 255 + k * 30, top + tips[k], x + 264 + k * 24, top + 102, 9 + pad, color);
+        bm_draw_thick_line(x + 224, top + 100, x + 271, top + 148, 11 + pad, color);
+    }
+    const auto crease = BM_RGB565(189, 122, 88);
+    bm_draw_line(x + 267, top + 108, x + 307, top + 114, crease);
+    bm_draw_line(x + 272, top + 131, x + 331, top + 119, crease);
+    bm_draw_line(x + 265, top + 121, x + 285, top + 147, crease);
+    button(0, 299, 171, "Before");
+    button(183, 299, 184, "At trigger", true);
+    button(379, 299, 171, "After");
+}
+
+void Example::thermal() const {
+    const int cols = 32, rows = 24, cell = 11;
+    const int left = x + (width - cols * cell) / 2, top = y + 3;
     auto spot = [](float u, float v) { return expf(-u * u - v * v); };
     for (int j = 0; j < rows; ++j) {
         for (int i = 0; i < cols; ++i) {
@@ -224,24 +290,13 @@ void Example::grid(bool thermal) const {
             heat += 0.6f * spot((u + 0.6f * v - 2) / 1.3f, (v - 12) / 3);
             for (int k = 0; k < 4; ++k)
                 heat += 0.8f * spot((u + 3.3f - k * 2.1f) / 0.9f, (v - 7 - (k == 3)) / (3.6f + k % 2));
-            auto color = thermal ? g_pal.bg_track : g_pal.bg_inset;
-            if (thermal && heat < 0.06f)
-                color = bm_blend565(g_pal.primary, color, 44);
-            else
-                color = bm_blend565(thermal || heat > 0.9f ? g_pal.amber : g_pal.secondary,
-                                    color, uint8_t(ui_clampf(heat * 325, 0, 255)));
+            const auto color = heat < 0.06f ? bm_blend565(g_pal.primary, g_pal.bg_track, 44) :
+                               bm_blend565(g_pal.amber, g_pal.bg_track, uint8_t(ui_clampf(heat * 325, 0, 255)));
             bm_fill_rect(left + i * cell, top + j * cell, cell - 1, cell - 1, color);
         }
     }
-    if (thermal) {
-        text(0, 325, "Lowest temperature");
-        text(width, 325, "20.9 C", g_pal.primary, BM_FONT_40, BM_ALIGN_MID_RIGHT);
-    } else {
-        button(0, 0, width, "Motion replay", true);
-        button(0, 299, 171, "Before");
-        button(183, 299, 184, "At trigger", true);
-        button(379, 299, 171, "After");
-    }
+    text(0, 325, "Lowest temperature");
+    text(width, 325, "20.9 C", g_pal.primary, BM_FONT_40, BM_ALIGN_MID_RIGHT);
 }
 
 void Example::spectrum() const {
@@ -502,7 +557,7 @@ void Example::draw(int lesson) const {
         }
         break;
     case 11:
-        grid(false);
+        motionReplay();
         break;
     case 12:
         button(0, 0, 207, "2+ sensors", true);
@@ -575,7 +630,7 @@ void Example::draw(int lesson) const {
         socket();
         break;
     case 21:
-        grid(true);
+        thermal();
         break;
     case 22:
         button(0, 0, 268, "Tripwire", true);

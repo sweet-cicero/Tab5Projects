@@ -71,8 +71,45 @@
       <path d="M45 135H204M263 45H433" stroke="#8effdc" stroke-width="8"/>`,180,true);
   }
 
-  // Each square represents one part of the camera view.
-  function hand(thermal=false, replay=false) {
+  function options(clips) {
+    return example('Options','grid',
+      value('Save motion frames',key('ON','','on'),'camera')+
+      value('Save photos',key('OFF'),'camera')+
+      value('Save sound clips',clips?key('ON','','on'):key('OFF'),'evp')+
+      row(key('Cancel')+key('Apply','','filled')));
+  }
+
+  function motionReplay() {
+    return chart('Bright cyan trails follow a hand in front of a door.',`
+      <defs>
+        <radialGradient id="guide-lamp"><stop stop-color="#ffd792"/><stop offset="1" stop-color="#635a54"/></radialGradient>
+        <linearGradient id="guide-trail"><stop stop-color="#28e8ff" stop-opacity="0"/><stop offset="1" stop-color="#28e8ff"/></linearGradient>
+        <path id="guide-wave" d="M110 82Q170 37 253 54M110 125Q170 80 253 97M110 168Q170 123 253 140"/>
+      </defs>
+      <rect width="480" height="220" fill="#635a54"/>
+      <rect y="185" width="480" height="35" fill="#302523"/>
+      <path d="M0 182H480" stroke="#b89c83" stroke-width="7"/>
+      <path d="M55 186L7 220M124 186L95 220M183 186L170 220M297 186L310 220M356 186L385 220M425 186L473 220" stroke="#976547"/>
+      <rect x="326" y="9" width="114" height="177" fill="#c9b49b"/>
+      <rect x="334" y="18" width="98" height="167" fill="#976547" stroke="#302523" stroke-width="3"/>
+      <path d="M344 30H378V90H344ZM388 30H422V90H388ZM344 109H378V173H344ZM388 109H422V173H388Z" stroke="#43281c" stroke-width="2"/>
+      <circle cx="420" cy="99" r="6" fill="#ffcc82" stroke="#302523" stroke-width="2"/>
+      <circle cx="72" cy="88" r="72" fill="url(#guide-lamp)"/>
+      <path d="M72 90V191M46 191H98" stroke="#342826" stroke-width="6"/>
+      <path d="M50 53H94L107 101H37Z" fill="#ffe5af"/>
+      <g stroke="url(#guide-trail)">
+        <use href="#guide-wave" stroke-width="20" opacity=".27"/>
+        <use href="#guide-wave" stroke-width="11" opacity=".65"/>
+        <use href="#guide-wave" stroke-width="5"/>
+      </g>
+      <path d="M227 224V170Q215 166 204 150L170 110C160 96 177 84 188 95L210 116L201 47
+        C199 32 217 30 220 45L228 91L229 30C229 15 248 15 248 30L249 91L257 38
+        C259 24 278 27 276 42L270 95L285 58C290 46 306 52 302 65L291 114
+        Q295 160 273 173L275 224" fill="#da9a74" stroke="#33edff" stroke-width="6"/>
+      <path d="M222 114Q242 117 261 118M230 138L277 128M218 127Q233 139 237 154" stroke="#bd7a58" stroke-width="2"/>`,220);
+  }
+
+  function hand(thermal=false) {
     const cells=[
       '......22......','...22.22.22...','...22.22.22...','...22.22.22.22',
       '...22.22.22.22','...22222222222','11.22333333222','12223333333322',
@@ -81,12 +118,10 @@
     ];
     const colors=thermal ? ['#294baf','#a5419b','#ff893e','#ffea68'] : ['#14283a','#2367a2','#59c3f5','#b3f7ff'];
     let squares='';
-    const size=replay?10:16, cols=480/size, rows=16;
+    const size=16, cols=480/size, rows=16;
     for (let r=0;r<rows;r++) for (let c=0;c<cols;c++) {
-      const offset=replay?c%16-Math.floor(c/16):c-8;
-      const color=Number(cells[r-1]?.[offset]) || 0;
-      const alpha=replay && (c<16 || c>=32) ? .35 : 1;
-      squares+=`<rect x="${c*size}" y="${r*size}" width="${size-1}" height="${size-1}" fill="${colors[color]}" opacity="${alpha}"/>`;
+      const color=Number(cells[r-1]?.[c-8]) || 0;
+      squares+=`<rect x="${c*size}" y="${r*size}" width="${size-1}" height="${size-1}" fill="${colors[color]}"/>`;
     }
     return chart(thermal?'A yellow hand on a cooler blue wall.':'Bright squares show where a hand moved.',squares,rows*size);
   }
@@ -124,9 +159,7 @@
     () => example('Set timer','clock',
       row(key('Until I stop','right')+key('Set timer','clock','on'))+
       adjust('Hours','00')+adjust('Minutes','01')+row(key('Use timer','','filled'))),
-    () => example('Capture options','grid',
-      row(key('Options','grid','on'))+value('Save photos',key('OFF'),'camera')+
-      value('Save sound clips',key('OFF'),'evp')+row(key('Apply','','filled'))),
+    () => options(false),
     () => example('Capturing','rec',
       row(key('Arm all sensors','rec','filled'))+number('Time left','00:00:24')+
       value('Findings','2','folder')),
@@ -146,7 +179,7 @@
         ${row(icon('pke')+'<b>19:31:30</b>2 sensors')}
       </div>`+row(key('Play sound','play')+key('View photo','camera'))),
     () => example('Motion replay','motion',
-      row(key('Motion replay','play','on'))+hand(false,true)+
+      row(key('Trails','','on')+key('Camera')+key('Grid'),true)+motionReplay()+
       row(key('Before')+key('At trigger','','on')+key('After'),true)),
     () => example('19:31:30','clock',
       row(key('All')+key('2+ sensors','','on')+key('Play sound','play'),true)+
@@ -224,9 +257,7 @@
       value('19:31:30','69 dB','clock')),
     examples[1],
     examples[3],
-    () => example('Capture options','grid',
-      row(key('Options','grid','on'))+value('Save photos',key('OFF'),'camera')+
-      value('Save sound clips',key('ON','','on'),'evp')+row(key('Apply','','filled'))),
+    () => options(true),
     () => example('Capture','rec',
       value('Card','Card ready','card')+row(key('Arm all sensors','rec','filled'))+number('Time left','00:01:00')),
     examples[6],

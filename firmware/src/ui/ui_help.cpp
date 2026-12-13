@@ -16,7 +16,7 @@ constexpr const char* home[] = {
     "Check the battery and the microSD card.\n"
     "Choose a time.\n"
     "Tap Arm all sensors to start.\n"
-    "The tablet saves readings on the card.",
+    "Check Options before you record.",
 
     "Set timer\n"
     "Tap Set timer.\n"
@@ -29,12 +29,12 @@ constexpr const char* home[] = {
 
     "Options\n"
     "Ask everyone before you record.\n"
-    "Tap Save photos to keep pictures.\n"
-    "Tap Save sound clips to keep sounds.\n"
-    "Tap Apply to use the options for one capture.\n"
-    "Tap Cancel to keep the old settings.\n"
-    "The tablet keeps card space for readings.\n"
-    "If space gets low, it saves only readings.",
+    "Save motion frames starts ON.\n"
+    "It keeps 4 s of pictures for motion clues.\n"
+    "Turn it off to keep just the motion grid.\n"
+    "The choice lasts until the next restart.\n"
+    "Photos and clips apply to one hunt.\n"
+    "Tap Apply to keep your choices.",
 
     "Alert limits\n"
     "For fewer alerts from a sensor, tap +.\n"
@@ -178,7 +178,7 @@ constexpr const char* camera[] = {
 
     "Camera views\n"
     "Live view shows the camera picture.\n"
-    "Motion glow marks changes in the picture.\n"
+    "Motion glow adds trails to the live view.\n"
     "Motion only hides the rest of the picture.\n"
     "Red night adds red marks in dim light.\n"
     "The camera still needs light.\n"

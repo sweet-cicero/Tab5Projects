@@ -30,7 +30,7 @@ static uint64_t s_win_pres_us       = 0;
  *   '0'..'5' : navigate to PKE HUB, EVP LAB, MUSIC BOX, TRAP CAM, RF & DRAIN, PORT A
  *   'R'      : cycle display orientation 0 (Portrait 720x1280) -> 1 (Landscape 1280x720) -> 2 (Inv Portrait) -> 3 (Inv Landscape)
  *   'L'      : toggle 1-tap orientation lock (AUTO <-> LOCKED)
- *   'F'      : cycle Trap Cam vision mode (0=Phosphor+Motion, 1=Motion X-Ray, 2=Red Night, 3=Cold-Spot IR, 4=63x Raw)
+ *   'F'      : cycle Trap Cam filters (0=Motion glow, 1=Motion only, 2=Red night, 3=Thermal, 4=Live view)
  *   'S'      : trigger timestamped Trap Cam evidence snapshot (160x90 PSRAM thumb + SD BMP)
  *   'T'      : trigger Paranormal Test Spike (EMF + Cold Spot + Laser Breach) + Spirit-Box FM sweep burst
  *   'M'      : play Haunted Music-Box chime melody

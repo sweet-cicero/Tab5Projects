@@ -8,8 +8,9 @@
  */
 
 #include "hal_internal.h"
-#include "camera_view.h"
+#include "camera_samples.h"
 #include "camera_rate.h"
+#include "camera_trail.h"
 #include "tab5_capture.h"
 #include "ui_common.h"
 #include <Arduino.h>
@@ -259,26 +260,21 @@ static bool sc2356_apply_exposure_gain(const CameraExposure& next, bool restore 
     return true;
 }
 
-// Each table entry holds an RGB565 field and its weighted luma in the upper
-// 16 bits. The color fields do not overlap. The largest luma sum is 64,088.
-static uint32_t s_red[256], s_green[256], s_blue[256];
-static uint8_t s_linear[256];
-static uint8_t s_glow[2][256];
-static uint16_t s_still[2][256];
-static uint8_t s_corrected[256], s_delta[256];
-static uint32_t s_glow_base[2][256], s_tint[256];
+// The three tables contain separate RGB565 fields for one Bayer block.
+static CameraColors s_colors;
+static uint8_t s_delta[256];
 
 static void build_color_tables() {
     for (unsigned i = 0; i < 256; ++i) {
-        const unsigned value = s_linear[i];
+        const unsigned value = s_colors.linear[i];
         const unsigned red = (value * s_awb_r_q8) >> 8;
         const unsigned blue = (value * s_awb_b_q8) >> 8;
         const uint32_t r = s_gamma_lut[red > 255 ? 255 : red] & 0xf8u;
         const uint32_t g = s_gamma_lut[value] & 0xfcu;
         const uint32_t b = s_gamma_lut[blue > 255 ? 255 : blue] & 0xf8u;
-        s_red[i] = ((r * 77u) << 16) | (r << 8);
-        s_green[i] = ((g * 150u) << 16) | (g << 3);
-        s_blue[i] = ((b * 29u) << 16) | (b >> 3);
+        s_colors.red[i] = r << 8;
+        s_colors.green[i] = g << 3;
+        s_colors.blue[i] = b >> 3;
     }
 }
 
@@ -291,19 +287,9 @@ static void build_luts(void) {
         if (v < 0)   v = 0;
         if (v > 255) v = 255;
         s_gamma_lut[i] = (uint8_t)v;
-        s_linear[i] = i > 14 ? ((i - 14) * 271) >> 8 : 0;
-        s_corrected[i] = s_gamma_lut[s_linear[i]];
+        s_colors.linear[i] = i > 14 ? ((i - 14) * 271) >> 8 : 0;
+        s_colors.corrected[i] = s_gamma_lut[s_colors.linear[i]];
         s_delta[i] = i < 16 ? 0 : (i >= 79 ? 255 : (i - 15) * 4);
-        // Leave ten bits for green so the motion tint cannot carry into blue.
-        const unsigned red = i > 40 ? ((i - 40) * 3 >> 2) : 0;
-        s_tint[i] = (red << 24) | ((i >> 1) << 16) | (i + (i >> 1));
-        for (int scan = 0; scan < 2; ++scan) {
-            unsigned green = ((i * 148u) >> 8) + 10u;
-            if (scan) green = (green * 3u) >> 2;
-            s_glow[scan][i] = green;
-            s_glow_base[scan][i] = ((green >> 4) << 24) | ((green >> 3) << 16) | green;
-            s_still[scan][i] = tab5_rgb565(green >> 4, green, green >> 3);
-        }
     }
 
     /* Thermal ironbow palette LUT */
@@ -402,13 +388,10 @@ struct PortraitRow {
 static PortraitRow s_portrait[8];
 static uint16_t s_portrait_offset[TAB5_CAM_PREVIEW_W];
 static uint8_t s_green_row[TAB5_CAM_PREVIEW_W];
-static uint8_t s_luma_row[TAB5_CAM_PREVIEW_W];
+static CameraTrail s_trail;
 static uint8_t s_motion_row[MOTION_GRID_W];
 static uint8_t s_background_row[MOTION_GRID_W];
 static uint8_t s_sensor_rows[2 * CSI_RAW_W];
-
-static int grid_x(int column) { return (column * 2 + 1) * TAB5_CAM_PREVIEW_W / (24 * 8); }
-static int grid_y(int row) { return (row * 2 + 1) * TAB5_CAM_PREVIEW_H / (14 * 8); }
 
 // Sample the same 16 green values per cell as Capture. This avoids a second
 // 640 x 360 color buffer when the preview only needs the filtered pixels.
@@ -418,10 +401,10 @@ struct PreviewGrid {
     int row;
 
     void sample(int y) {
-        if (row >= 14 * 4 || grid_y(row) != y) return;
+        if (row >= 14 * 4 || CameraSamples::gridY(row) != y) return;
         const int start = (row / 4) * 24;
         for (int i = 0; i < 24 * 4; ++i) {
-            sums[start + i / 4] += s_corrected[s_green_row[grid_x(i)]] >> 2;
+            sums[start + i / 4] += s_colors.corrected[s_green_row[CameraSamples::gridX(i)]] >> 2;
         }
         ++row;
     }
@@ -443,13 +426,6 @@ static void read_portrait_rows(const uint8_t* raw, int first) {
     }
 }
 
-struct CameraStats {
-    uint32_t red = 0, green = 0, blue = 0;
-    uint32_t samples = 0, total = 0;
-    uint32_t moving = 0, delta = 0;
-    uint8_t low = 255, high = 0;
-};
-
 template<bool Portrait, bool Reverse>
 static inline int sensor_offset(int x) {
     if (Portrait) return s_portrait_offset[x];
@@ -458,13 +434,11 @@ static inline int sensor_offset(int x) {
 
 template<bool Portrait, bool Reverse>
 static void convert_row(const uint8_t* blue, const uint8_t* red, int y, CameraStats& stats,
-                        bool glow, bool keep_color) {
+                        uint16_t* pixels) {
     for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
         const int i = sensor_offset<Portrait, Reverse>(x);
         const uint8_t g = (blue[i + 1] + red[i] + 1u) >> 1;
-        const uint32_t pixel = s_blue[blue[i]] + s_green[g] + s_red[red[i + 1]];
-        if (keep_color) s_cam_row_sram[x] = uint16_t(pixel);
-        if (glow) s_luma_row[x] = pixel >> 24;
+        pixels[x] = s_colors.pixel(blue[i], g, red[i + 1]);
         s_green_row[x] = g;
     }
 
@@ -472,19 +446,7 @@ static void convert_row(const uint8_t* blue, const uint8_t* red, int y, CameraSt
     if (y & 3) return;
     for (int x = 0; x < TAB5_CAM_PREVIEW_W; x += 4) {
         const int i = sensor_offset<Portrait, Reverse>(x);
-        const uint8_t sample = s_green_row[x];
-        const uint8_t g = s_linear[sample];
-        const uint8_t r = s_linear[red[i + 1]];
-        const uint8_t b = s_linear[blue[i]];
-        if (sample < stats.low) stats.low = sample;
-        if (sample > stats.high) stats.high = sample;
-        stats.total += g;
-        if (g > 14 && g < 232 && r < 238 && b < 238) {
-            stats.red += r;
-            stats.green += g;
-            stats.blue += b;
-            ++stats.samples;
-        }
+        stats.meter(s_colors, blue[i], s_green_row[x], red[i + 1]);
     }
 }
 
@@ -497,7 +459,7 @@ static void update_motion_row(int y, CameraStats& stats) {
         memcpy(motion, s_motion_delta + offset, MOTION_GRID_W);
     }
     for (int i = 0; i < MOTION_GRID_W; ++i) {
-        const int g = s_corrected[s_green_row[i * 2]];
+        const int g = s_colors.corrected[s_green_row[i * 2]];
         if (!s_prev_luma_ok) {
             prev[i] = g;
             motion[i] = 0;
@@ -516,34 +478,24 @@ static void update_motion_row(int y, CameraStats& stats) {
     memcpy(s_motion_delta + offset, motion, MOTION_GRID_W);
 }
 
-static inline uint16_t glow_pixel(unsigned pg, unsigned md, unsigned cold) {
-    const unsigned r = (pg >> 4) + (md > 40 ? ((md - 40) * 3 >> 2) : 0);
-    const unsigned g = pg + md + (md >> 1) + (cold >> 1);
-    const unsigned b = (pg >> 3) + (md >> 1) + cold;
-    return tab5_rgb565(r, g > 255 ? 255 : g, b > 255 ? 255 : b);
-}
-
-static inline uint16_t pack_glow(uint32_t color) {
-    const uint32_t green = color & 0x3ff;
-    return ((color >> 16) & 0xf800) | ((green > 255 ? 252 : green & 0xfc) << 3) |
-           ((color >> 19) & 31);
-}
-
-static void glow_row(int y) {
-    const int scan = (y & 3) == 0;
-    const uint16_t* still = s_still[scan];
-    const uint32_t* base = s_glow_base[scan];
-    for (int x = 0; x < TAB5_CAM_PREVIEW_W; x += 2) {
-        const unsigned md = s_motion_row[x / 2];
-        if (md == 0) {
-            s_cam_row_sram[x] = still[s_luma_row[x]];
-            s_cam_row_sram[x + 1] = still[s_luma_row[x + 1]];
-        } else {
-            const uint32_t tint = s_tint[md];
-            s_cam_row_sram[x] = pack_glow(base[s_luma_row[x]] + tint);
-            s_cam_row_sram[x + 1] = pack_glow(base[s_luma_row[x + 1]] + tint);
-        }
+static uint8_t update_meter(const CameraStats& stats) {
+    if (stats.samples > 400 && stats.red > 0 && stats.blue > 0) {
+        uint32_t target_r = (uint32_t)((stats.green * 256ULL) / stats.red);
+        uint32_t target_b = (uint32_t)((stats.green * 256ULL) / stats.blue);
+        if (target_r < 190u) target_r = 190u;
+        if (target_r > 460u) target_r = 460u;
+        if (target_b < 190u) target_b = 190u;
+        if (target_b > 480u) target_b = 480u;
+        s_awb_r_q8 = (s_awb_r_q8 * 7u + target_r) >> 3;
+        s_awb_b_q8 = (s_awb_b_q8 * 7u + target_b) >> 3;
     }
+
+    uint8_t mean_lin_g = (uint8_t)(stats.total / (TAB5_CAM_PREVIEW_W * TAB5_CAM_PREVIEW_H / 16));
+    s_diag.csi_isr_frames  = s_csi_isr_frames;
+    s_diag.raw_min         = stats.low;
+    s_diag.raw_max         = stats.high;
+    s_diag.raw_mean        = s_gamma_lut[mean_lin_g];
+    return mean_lin_g;
 }
 
 static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct, bool glow,
@@ -557,7 +509,6 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
 
     CameraStats stats;
     if (glow) s_grid = {};
-    const bool keep_color = !glow || count_colors;
     build_color_tables();
     uint32_t distinct = s_diag.distinct_colors;
     if (count_colors) {
@@ -571,7 +522,10 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
     }
     int first = -1;
     const bool track = s_prev_luma && s_motion_delta;
+    const bool trails = glow && track;
+    uint16_t* output = direct || glow ? s_preview_next : s_raw_buf;
     for (int y = 0; y < TAB5_CAM_PREVIEW_H; ++y) {
+        uint16_t* pixels = trails ? s_trail.row(y, s_cam_row_sram) : s_cam_row_sram;
         if (view.portrait) {
             const int col = view.portraitX(y);
             if ((col & ~7) != first) {
@@ -579,17 +533,18 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
                 read_portrait_rows(raw, first);
             }
             const auto& row = s_portrait[col - first];
-            convert_row<true, false>(row.blue, row.red, y, stats, glow, keep_color);
+            convert_row<true, false>(row.blue, row.red, y, stats, pixels);
         } else {
             const uint8_t* row = s_sensor_rows;
             memcpy(s_sensor_rows, raw + view.landscapeY(y) * 2 * CSI_RAW_W, sizeof(s_sensor_rows));
-            if (view.reverse) convert_row<false, true>(row, row + CSI_RAW_W, y, stats, glow, keep_color);
-            else convert_row<false, false>(row, row + CSI_RAW_W, y, stats, glow, keep_color);
+            if (view.reverse) convert_row<false, true>(row, row + CSI_RAW_W, y, stats, pixels);
+            else convert_row<false, false>(row, row + CSI_RAW_W, y, stats, pixels);
         }
         if (glow) s_grid.sample(y);
         if (track && !(y & 1)) update_motion_row(y, stats);
         if (count_colors) {
-            for (uint16_t pixel : s_cam_row_sram) {
+            for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
+                const uint16_t pixel = pixels[x];
                 uint8_t& bits = s_color_seen[pixel >> 3];
                 const uint8_t bit = 1u << (pixel & 7u);
                 if (!(bits & bit)) {
@@ -599,10 +554,8 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
             }
         }
 
-        const size_t offset = y * TAB5_CAM_PREVIEW_W;
-        if (glow) glow_row(y);
-        uint16_t* output = direct || glow ? s_preview_next : s_raw_buf;
-        memcpy(output + offset, s_cam_row_sram, sizeof(s_cam_row_sram));
+        if (trails) s_trail.write(y, s_cam_row_sram, s_motion_row, output);
+        else memcpy(output + y * TAB5_CAM_PREVIEW_W, pixels, sizeof(s_cam_row_sram));
     }
 
     if (glow) s_grid.finish();
@@ -620,25 +573,9 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
         }
     }
 
-    if (stats.samples > 400 && stats.red > 0 && stats.blue > 0) {
-        uint32_t target_r = (uint32_t)((stats.green * 256ULL) / stats.red);
-        uint32_t target_b = (uint32_t)((stats.green * 256ULL) / stats.blue);
-        if (target_r < 190u) target_r = 190u;
-        if (target_r > 460u) target_r = 460u;
-        if (target_b < 190u) target_b = 190u;
-        if (target_b > 480u) target_b = 480u;
-        s_awb_r_q8 = (s_awb_r_q8 * 7u + target_r) >> 3;
-        s_awb_b_q8 = (s_awb_b_q8 * 7u + target_b) >> 3;
-    }
-
-    uint8_t mean_lin_g = (uint8_t)(stats.total / (TAB5_CAM_PREVIEW_W * TAB5_CAM_PREVIEW_H / 16));
-    s_diag.csi_isr_frames  = s_csi_isr_frames;
-    s_diag.raw_min         = stats.low;
-    s_diag.raw_max         = stats.high;
-    s_diag.raw_mean        = s_gamma_lut[mean_lin_g];
     s_diag.distinct_colors = (distinct > 65535u) ? 65535u : (uint16_t)distinct;
     s_diag.motion_pct      = s_motion_score;
-    return mean_lin_g;
+    return update_meter(stats);
 }
 
 static void update_auto_exposure(uint8_t mean_lin_g) {
@@ -704,53 +641,36 @@ static void apply_camera_filter(tab5_cam_filter_t filter) {
         build_coldspot_cell_map(ir_cells, &ir_ok);
     }
 
-    /* Mode 4: 63x Raw Full-Color Night Boost (with optional Port-A Cold-Spot IR overlay) */
-    if (filter == TAB5_CAM_FILTER_NORMAL) {
-        if (!ir_ok) {
+    // Both modes start with the same color image and optional Port A overlay.
+    if (filter == TAB5_CAM_FILTER_NORMAL || filter == TAB5_CAM_FILTER_NIGHT_MOTION) {
+        const bool trails = filter == TAB5_CAM_FILTER_NIGHT_MOTION && s_motion_delta;
+        if (!trails && !ir_ok) {
             memcpy(s_preview_next, s_raw_buf, (size_t)TAB5_CAM_PREVIEW_H * row_bytes);
             return;
         }
         for (int y = 0; y < TAB5_CAM_PREVIEW_H; ++y) {
-            const uint16_t* srow = s_raw_buf + (size_t)y * TAB5_CAM_PREVIEW_W;
-            const int16_t*  trow = ir_cells + ((y * 24) / TAB5_CAM_PREVIEW_H) * 32;
-            for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
-                uint16_t p = srow[x];
-                int td = trow[(x * 32) / TAB5_CAM_PREVIEW_W];
-                if (td < -45) {
-                    int w = (-td > 220) ? 220 : -td;
-                    int r = (((p >> 8) & 0xF8) * (256 - w)) >> 8;
-                    int g = ((((p >> 3) & 0xFC) * (256 - (w >> 1))) + 210 * (w >> 1)) >> 8;
-                    int b = ((((p << 3) & 0xF8) * (256 - w)) + 255 * w) >> 8;
-                    s_cam_row_sram[x] = tab5_rgb565((uint8_t)r, (uint8_t)g, (uint8_t)b);
-                } else {
-                    s_cam_row_sram[x] = p;
+            const int offset = y * TAB5_CAM_PREVIEW_W;
+            uint16_t* pixels = trails ? s_trail.row(y, s_cam_row_sram) : s_cam_row_sram;
+            memcpy(pixels, s_raw_buf + offset, row_bytes);
+            if (ir_ok) {
+                const int16_t* trow = ir_cells + ((y * 24) / TAB5_CAM_PREVIEW_H) * 32;
+                for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
+                    const int td = trow[(x * 32) / TAB5_CAM_PREVIEW_W];
+                    if (td >= -45) continue;
+                    const uint16_t p = pixels[x];
+                    const int w = (-td > 220) ? 220 : -td;
+                    const int r = (((p >> 8) & 0xF8) * (256 - w)) >> 8;
+                    const int g = ((((p >> 3) & 0xFC) * (256 - (w >> 1))) + 210 * (w >> 1)) >> 8;
+                    const int b = ((((p << 3) & 0xF8) * (256 - w)) + 255 * w) >> 8;
+                    pixels[x] = tab5_rgb565(r, g, b);
                 }
             }
-            memcpy(s_preview_next + (size_t)y * TAB5_CAM_PREVIEW_W, s_cam_row_sram, row_bytes);
-        }
-        return;
-    }
-
-    /* Mode 0: PHOSPHOR + MOTION GLOW (dim green phosphor room + blazing neon ectoplasm motion delta!) */
-    if (filter == TAB5_CAM_FILTER_NIGHT_MOTION) {
-        for (int y = 0; y < TAB5_CAM_PREVIEW_H; ++y) {
-            const uint16_t* srow  = s_raw_buf + (size_t)y * TAB5_CAM_PREVIEW_W;
-            const uint8_t*  mrow  = s_motion_delta ? (s_motion_delta + (size_t)(y >> 1) * MOTION_GRID_W) : nullptr;
-            const int16_t*  trow  = ir_ok ? (ir_cells + ((y * 24) / TAB5_CAM_PREVIEW_H) * 32) : nullptr;
-            const bool      scanl = ((y & 3) == 0);
-
-            for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
-                uint16_t p = srow[x];
-                uint32_t r0 = (p >> 8) & 0xF8u;
-                uint32_t g0 = (p >> 3) & 0xFCu;
-                uint32_t b0 = (p << 3) & 0xF8u;
-                uint32_t lum = (r0 * 77u + g0 * 150u + b0 * 29u) >> 8;
-
-                const int td = trow ? trow[(x * 32) / TAB5_CAM_PREVIEW_W] : 0;
-                const unsigned md = mrow ? mrow[x >> 1] : 0;
-                s_cam_row_sram[x] = glow_pixel(s_glow[scanl][lum], md, td < -45 ? -td : 0);
+            if (trails) {
+                const uint8_t* motion = s_motion_delta + (y >> 1) * MOTION_GRID_W;
+                s_trail.write(y, s_cam_row_sram, motion, s_preview_next);
+            } else {
+                memcpy(s_preview_next + offset, pixels, row_bytes);
             }
-            memcpy(s_preview_next + (size_t)y * TAB5_CAM_PREVIEW_W, s_cam_row_sram, row_bytes);
         }
         return;
     }
@@ -881,29 +801,6 @@ static void publish_preview() {
     s_cam.frame_rgb565 = s_filtered_buf;
 }
 
-// Read the two green pixels from each sampled Bayer block. Use the same mirror,
-// crop, black level, and gamma correction as the full preview.
-static uint8_t measure_motion(const uint8_t* raw, uint8_t* levels, tab5_orientation_t angle) {
-    const CameraView view(angle);
-    unsigned total = 0;
-    for (int i = 0; i < 24 * 14; ++i) {
-        unsigned green = 0;
-        for (int j = 0; j < 16; ++j) {
-            const int x = grid_x((i % 24) * 4 + j % 4);
-            const int y = grid_y((i / 24) * 4 + j / 4);
-            const int sx = view.portrait ? view.portraitX(y) : view.landscapeX(x);
-            const int sy = view.portrait ? view.portraitY(x) : view.landscapeY(y);
-            const uint8_t* p = raw + 2 * (sy * CSI_RAW_W + sx);
-            const int sample = (p[1] + p[CSI_RAW_W] + 1) / 2;
-            const int linear = s_linear[sample];
-            total += linear;
-            green += s_gamma_lut[linear] >> 2;
-        }
-        levels[i] = green * 255 / (16 * 63);
-    }
-    return total / (24 * 14 * 16);
-}
-
 static bool process_latest_csi_frame(bool run_ae) {
     int idx = -1;
     portENTER_CRITICAL(&s_csi_mux);
@@ -927,11 +824,22 @@ static bool process_latest_csi_frame(bool run_ae) {
     const bool logging = capture::active();
     if (logging && !capture::needsPhoto()) {
         uint8_t levels[24 * 14];
-        const auto mean = measure_motion(s_csi_raw[idx], levels, angle);
+        const CameraSamples samples(s_csi_raw[idx], angle, s_colors);
+        uint8_t mean = samples.measure(levels);
+        uint16_t* motion_frame = nullptr;
+        if (capture::needsMotionFrame()) {
+            // Capture owns the camera. Reuse the color buffer for its smaller image.
+            s_cam.raw_rgb565 = nullptr;
+            motion_frame = s_raw_buf;
+            CameraStats stats;
+            build_color_tables();
+            samples.motionFrame(motion_frame, stats);
+            mean = update_meter(stats);
+        }
         portENTER_CRITICAL(&s_csi_mux);
         s_proc_idx = -1;
         portEXIT_CRITICAL(&s_csi_mux);
-        capture::camera(nullptr, levels, angle);
+        capture::camera(nullptr, levels, angle, motion_frame);
         if (run_ae) update_auto_exposure(mean);
         return true;
     }
@@ -1336,7 +1244,7 @@ void hal_camera_init(void) {
     }
     s_evid_count = 0;
 
-    /* Default to Mode 0: 63x Green Phosphor + Glowing Motion Delta Overlay! */
+    // Motion glow keeps the live colors and shows cyan trails.
     s_cam.available     = false;
     s_cam.width         = TAB5_CAM_PREVIEW_W;
     s_cam.height        = TAB5_CAM_PREVIEW_H;
@@ -1438,12 +1346,12 @@ extern "C" tab5_cam_filter_t tab5_camera_get_filter(void) {
 
 extern "C" const char* tab5_camera_filter_name(tab5_cam_filter_t filter) {
     switch (filter) {
-        case TAB5_CAM_FILTER_NIGHT_MOTION: return "Phosphor + Motion";
+        case TAB5_CAM_FILTER_NIGHT_MOTION: return "Motion glow";
         case TAB5_CAM_FILTER_MOTION_XRAY:  return "Motion Delta X-Ray";
         case TAB5_CAM_FILTER_RED_NIGHT:    return "Red Night Watch";
         case TAB5_CAM_FILTER_THERMAL:      return "Cold-Spot IR";
         case TAB5_CAM_FILTER_NORMAL:       return "63x Night Boost";
-        default:                           return "Phosphor + Motion";
+        default:                           return "Motion glow";
     }
 }
 

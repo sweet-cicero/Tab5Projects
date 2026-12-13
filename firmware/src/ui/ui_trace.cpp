@@ -7,6 +7,7 @@ namespace {
 TracePanel panel;
 int minutes, draft;
 bool photos, clips, draftPhotos, draftClips;
+bool motionFrames = true, draftFrames;
 capture::Thresholds draftLimits;
 bool saveFailed;
 uint32_t lastDraw;
@@ -49,6 +50,7 @@ void settings(const tab5_touch_state_t* t, bool full) {
             if (timer)
                 minutes = draft;
             else {
+                motionFrames = draftFrames;
                 photos = draftPhotos;
                 clips = draftClips;
             }
@@ -97,25 +99,35 @@ void settings(const tab5_touch_state_t* t, bool full) {
             tab5_fb_mark_dirty(x + 22, y + 132, 612, 258);
         }
     } else {
-        for (int i = 0; i < 2; i++) {
-            const auto r = rect(x + 24, y + 134 + 114 * i, 608, 98);
-            bool& on = i ? draftClips : draftPhotos;
+        struct Option {
+            const char* name;
+            const char* hint;
+            TraceIcon icon;
+            bool& enabled;
+        };
+        const Option settings[] = {
+            {"Save motion frames", "4 s of camera images with trails.", TraceIcon::Camera, draftFrames},
+            {"Save photos", "One still picture per finding.", TraceIcon::Camera, draftPhotos},
+            {"Save sound clips", "Listen with Play sound in Review.", TraceIcon::Mic, draftClips},
+        };
+        for (int i = 0; i < 3; i++) {
+            const auto r = rect(x + 24, y + 118 + 86 * i, 608, 79);
+            const Option& option = settings[i];
+            bool& on = option.enabled;
             const bool tap = ui_rect_tapped(r, t, 0);
             if (tap) on = !on;
             if (full || tap) {
                 bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
-                ui_trace_icon(i ? TraceIcon::Mic : TraceIcon::Camera, r.x + 38, r.y + 49, g_pal.primary,
-                              g_pal.bg_inset);
-                text(r.x + 74, r.y + 32, i ? "Save sound clips" : "Save photos", g_pal.text_primary, BM_FONT_24);
-                text(r.x + 74, r.y + 68, i ? "Listen with Play sound in Review."
-                                             : "Use View photo in Review.", g_pal.text_muted);
-                ui_draw_pill(rect(r.x + 472, r.y + 18, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
+                ui_trace_icon(option.icon, r.x + 38, r.y + 39, g_pal.primary, g_pal.bg_inset);
+                text(r.x + 74, r.y + 24, option.name, g_pal.text_primary, BM_FONT_24);
+                text(r.x + 74, r.y + 56, option.hint, g_pal.text_muted);
+                ui_draw_pill(rect(r.x + 472, r.y + 9, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
                 ui_mark_rect_dirty(r);
             }
         }
         if (full) {
-            text(x + 24, y + 376, "The switches apply to one hunt.", g_pal.text_muted);
-            text(x + 24, y + 408, "With sound clips off, you get sound levels only.", g_pal.text_primary);
+            text(x + 24, y + 390, "Motion frames start ON each time the tablet starts.", g_pal.text_primary);
+            text(x + 24, y + 418, "Photos and sound clips apply to one hunt.", g_pal.text_muted);
         }
     }
 }
@@ -279,6 +291,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             full = true;
         }
         if (ui_rect_tapped(options, t, 0)) {
+            draftFrames = motionFrames;
             draftPhotos = photos;
             draftClips = clips;
             open_panel(TracePanel::Options);
@@ -299,7 +312,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             return;
         }
         if (ui_rect_tapped(arm, t, 0) && !state.loading) {
-            if (capture::start(minutes * 60, photos, clips)) photos = clips = false;
+            if (capture::start(minutes * 60, photos, clips, motionFrames)) photos = clips = false;
             ui_request_full_redraw();
             return;
         }
@@ -314,10 +327,10 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     static int count = -1;
     static uint32_t elapsed, saved, findings;
     static uint16_t sources;
-    static bool loading, mediaFull;
+    static bool loading, mediaFull, savingFrames;
     const int sessions = capture::sessionCount();
     const bool changed = full || phase != state.phase || loading != state.loading || count != sessions ||
-                         mediaFull != state.mediaFull;
+                         mediaFull != state.mediaFull || savingFrames != state.motionFrames;
     if (changed || now - lastDraw >= 1000) {
         footer(rect(area.x, area.y + area.h + 6, area.w, port ? 58 : 66));
         lastDraw = now;
@@ -365,6 +378,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     loading = state.loading;
     elapsed = state.elapsed;
     mediaFull = state.mediaFull;
+    savingFrames = state.motionFrames;
     sources = state.available;
     findings = state.findings;
     saved = state.saved;
@@ -394,6 +408,10 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
         if (state.mediaFull) text(x, y + 317, "Low space. Saving readings only.", g_pal.amber);
+        else if (!state.temporary && phase == capture::Phase::Running) {
+            if (savingFrames) text(x, y + 317, "Motion frames ON", accent);
+            else if (motionFrames) text(x, y + 317, "Motion frames unavailable", g_pal.amber);
+        }
         const bool saving = phase == capture::Phase::Stopping;
         const char* action = state.temporary ? "END TEST" : saving ? "SAVING" : "STOP AND SAVE";
         ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, false, BM_FONT_24);
@@ -426,12 +444,13 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         }
         text(mid - 22, y + 100, "No timer", accent, BM_FONT_24);
     }
-    const char* mode = photos ? (clips ? "Photos and sound clips on" : "Photos on")
-                              : clips ? "Sound clips on" : "No photos or sound clips";
-    text(mid, y + 153, mode, photos || clips ? g_pal.amber : g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_CENTER);
+    const char* mode = motionFrames ? "Motion frames ON" : "Motion frames OFF";
+    snprintf(buf, sizeof buf, "%s%s%s", mode, photos ? " + photos" : "", clips ? " + sound" : "");
+    text(mid, y + 153, buf, motionFrames || photos || clips ? g_pal.amber : g_pal.text_muted,
+         BM_FONT_18, BM_ALIGN_MID_CENTER);
     button(indefinite, "Until I stop", !minutes, TraceIcon::Next);
     button(timer, "Set timer", minutes, TraceIcon::Timer);
-    button(options, "Options", photos || clips, TraceIcon::Grid);
+    button(options, "Options", motionFrames || photos || clips, TraceIcon::Grid);
     button(limits, "Alert limits", false, TraceIcon::Pke);
     ui_draw_button(arm, loading ? "READING CARD" : "ARM ALL SENSORS", loading ? g_pal.text_muted : accent,
                    g_pal.text_dark, false, BM_FONT_24);

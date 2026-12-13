@@ -17,7 +17,7 @@ static char timer[32] = "", screen[32] = "";
 static tab5_touch_state_t touch;
 static capture::Status state{};
 static capture::Thresholds savedLimits;
-static bool failSave, saveError, photos, clips;
+static bool failSave, saveError, photos, clips, frames;
 static uint32_t duration;
 struct Label {
     int x, y;
@@ -109,10 +109,11 @@ MOCK(grove)
 namespace capture {
 Status status() { return state; }
 bool active() { return state.phase == Phase::Running; }
-bool start(uint32_t seconds, bool savePhotos, bool saveClips) {
+bool start(uint32_t seconds, bool savePhotos, bool saveClips, bool saveFrames) {
     duration = seconds;
     photos = savePhotos;
     clips = saveClips;
+    frames = saveFrames;
     return true;
 }
 Thresholds thresholds() { return savedLimits; }
@@ -344,8 +345,9 @@ static void checkLimits(bool portrait) {
     const int limitsX = portrait ? 522 : 1140;
     tap(portrait ? 198 : 950, optionsY);
     assert(ui_trace_panel() == TracePanel::Options);
-    tap(x, y - 50);
-    tap(x, y + 64);
+    assert(labels.count("Save motion frames"));
+    tap(x, y + 10);
+    tap(x, y + 96);
     tap(x + 156, y + 247);
 
     tap(limitsX, optionsY);
@@ -386,9 +388,28 @@ static void checkLimits(bool portrait) {
     checkPortHelp();
     const int armX = portrait ? 360 : 1045;
     tap(armX, optionsY + 90);
-    assert(duration == 3600 && photos && clips);
+    assert(duration == 3600 && photos && clips && frames);
     tap(armX, optionsY + 90);
-    assert(!photos && !clips);
+    assert(!photos && !clips && frames);
+
+    // Cancel must not change the next hunt. Apply keeps the choice across hunts.
+    const int optionsX = portrait ? 198 : 950;
+    tap(optionsX, optionsY);
+    tapLabel("Save motion frames");
+    tap(x - 156, y + 247);
+    assert(labels.count("Motion frames ON"));
+    tap(optionsX, optionsY);
+    tapLabel("Save motion frames");
+    tap(x + 156, y + 247);
+    assert(labels.count("Motion frames OFF"));
+    for (int i = 0; i < 2; ++i) {
+        tap(armX, optionsY + 90);
+        assert(!photos && !clips && !frames);
+    }
+    tap(optionsX, optionsY);
+    tapLabel("Save motion frames");
+    tap(x + 156, y + 247);
+    assert(labels.count("Motion frames ON"));
 }
 
 int main() {

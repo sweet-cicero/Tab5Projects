@@ -142,7 +142,7 @@ typedef struct {
 #define TAB5_GHOST_HAL_CONTRACT     1
 
 /* Camera filter modes (keep enum name tab5_cam_filter_t):
- *  0 = NIGHT_MOTION (63x Green Phosphor + glowing frame-diff motion overlay)
+ *  0 = NIGHT_MOTION (color camera view with fading motion trails)
  *  1 = MOTION_XRAY  (pure glowing motion delta silhouette X-ray)
  *  2 = RED_NIGHT    (blood-red low-glare night watch)
  *  3 = THERMAL      (Grove 32x24 Cold-Spot IR overlay on live camera)

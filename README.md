@@ -28,6 +28,18 @@ Open **Motion replay**. **Trails** shows new changes in orange over the camera p
 
 To hear a sound, tap a finding with a **Sound clip** label. Tap **Play sound**. To stop early, tap **Stop sound**. Tap **View photo** to open a saved picture. **Sound level only** means there is no clip for that finding. For your next hunt, ask everyone first. Go to **Home**. Tap **Options**. Turn on **Save sound clips**. Tap **Apply**.
 
+### Clear practice findings on the Tab5
+
+1. In **Review**, open the saved hunt. Select a finding. Tap **Delete**.
+2. To remove one finding and its files, tap **Delete finding**. All sensor readings and the other findings stay on the card.
+3. To remove the selected hunt and its files, tap **Delete hunt** instead. This option also works for a hunt with no findings.
+4. Check the date, time, finding count, and file count. To keep everything, tap **Cancel**.
+5. To confirm, tap the same delete option again. You cannot undo a deletion. Leave the card in place until Review updates.
+
+Each eight-hour folder counts as a separate hunt. Review checks the log and files before deletion. If the check fails, copy the folder to a computer before you inspect the files.
+
+### Card space
+
 The first session on an empty card uses `GT/00000001/LOG.CSV`. Capture starts another folder every eight hours. The Tab5 has no fixed limit on media sets. A full color replay uses about 1.75 MB. Below 11 MiB free, Capture skips color frames. Below 9 MiB free, Capture stops saving new media for that log. Each new log needs 8 MiB free. The tablet does not format cards.
 
 ![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)

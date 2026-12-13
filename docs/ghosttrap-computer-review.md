@@ -6,7 +6,7 @@ Can a single clap make two sensors react? Match a finding on your Tab5 with its 
 
 **Your job** is to pick a clue. Write down what you see and hear. **Your grown-up's job** is to handle the card and keep the files private.
 
-You need the Tab5, its microSD card and a computer with a card reader. If the reader has a full-size SD slot, use a microSD adapter. Keep a pencil and paper nearby.
+The tablet uses a small Secure Digital (SD) memory card called a microSD card. You need the Tab5, the card and a computer with a card reader. If the reader has a full-size SD slot, use a microSD adapter. Keep a pencil and paper nearby.
 
 1. Pick a finding on the Tab5.
 2. Follow the copy steps for **one** computer below.
@@ -34,6 +34,18 @@ Look for Sound and Motion in the first test. Did the second clap change the pict
 
 **Save motion frames** starts on after each restart. The Tab5 keeps your choice for later hunts while the tablet stays on. **Save photos** and **Save sound clips** start off for each hunt. To keep only readings and motion grids, turn all three switches off. Tap **Apply**.
 
+### File names on the card
+
+The [Ghost Trap (GT) folder](../firmware/src/hal/hal_capture.cpp) holds your saved hunts. The letters after the dot in a file name tell you what the file holds.
+
+| What the name means | What to look for |
+| --- | --- |
+| [Comma-separated values (CSV)](https://www.loc.gov/preservation/digital/formats/fdd/fdd000323.shtml) | `LOG.CSV` has the readings. |
+| [Waveform audio (WAV)](https://www.loc.gov/preservation/digital/formats/fdd/fdd000001.shtml) | A sound clip |
+| [Bitmap (BMP)](https://support.microsoft.com/en-us/windows/experience/storage-filemanagement/common-file-name-extensions-in-windows) | One still photo |
+| Red, green and blue (RGB) | Color motion frames |
+| Grid (GRD) | Changes in the picture |
+
 ### Your clue card
 
 If a hunt is still running, tap **Stop and save**. Wait for [Review](../firmware/src/ui/ui_review.cpp) to finish loading. For an older hunt, tap **Review** on Home.
@@ -46,7 +58,7 @@ If a hunt is still running, tap **Stop and save**. Wait for [Review](../firmware
 6. If **Motion replay** appears, check for **CAMERA FRAMES**, **STILL PHOTO** or **GRID ONLY**. Tap **Findings** to return.
 7. To see trends across the session, tap **Timeline**. Tap **Findings** to return.
 8. Tap **All readings**. Copy the **Elapsed** time. If a sound clip path appears, copy the path.
-9. Tap **−1 s** to check the second before the finding. Tap **+1 s** twice to check the next second.
+9. The time buttons use seconds (s). Tap **−1 s** to check the second before the finding. Tap **+1 s** twice to check the next second.
 
 Use a separate line for each clue. **Star** marks a finding temporarily. Opening another session clears the stars.
 
@@ -69,6 +81,8 @@ Keep the original files on the card. Use **Copy**. Avoid **Cut**, **Move** and d
 Use a new folder for each copy. The example folder is `Ghost Trap 2026-12-12`. If the folder exists, add a number to the new name. If the computer asks to replace or merge files, cancel the copy. Start again with an empty folder.
 
 Ask your grown-up to put the card in the reader. If the computer offers to format, erase or repair the card, cancel the prompt. Keep the card unchanged.
+
+If you use a Windows personal computer (PC), follow the first set of steps. On Linux, choose the steps for your desktop. The GNOME desktop uses Files. The KDE Plasma desktop uses Dolphin. The Xfce desktop uses Thunar. On the keyboard, **Ctrl** means the Control key.
 
 ### Windows 11 with File Explorer
 
@@ -134,7 +148,7 @@ Ask your grown-up to put the card in the reader. If the computer offers to forma
 7. If files are missing from the copy, leave the card in place. Ask your grown-up to check the free space.
 8. When the copies agree, close the card window. Keep the computer window open.
 
-The [manual camera](../firmware/src/hal/hal_camera.cpp) can also save BMP files with names that start with `EVID_` at the top of the card. [EVP Lab](../firmware/src/hal/hal_audio.cpp) can save WAV files there with names that start with `EVP_`. These files are outside `GT`. If you want these files, copy them separately before you eject the card.
+The [manual camera](../firmware/src/hal/hal_camera.cpp) can also save BMP files at the top of the card. Their names start with `EVID_`. Ghost hunters call a sound that seems like a recorded voice an electronic voice phenomenon (EVP). [EVP Lab](../firmware/src/hal/hal_audio.cpp) can save WAV files there with names that start with `EVP_`. These files are outside `GT`. If you want these files, copy them separately before you eject the card.
 
 ## 4. Eject the card
 
@@ -225,7 +239,7 @@ A CSV file stores values in text. Commas separate the values. A text editor show
 
 ### What the lines mean
 
-The [GT3 log](../firmware/src/hal/hal_capture.cpp) starts with the session settings. This example uses a 15-minute timer.
+The [Ghost Trap log, version 3 (GT3)](../firmware/src/hal/hal_capture.cpp) starts with the session settings. Sound and radio changes use decibels (dB). Vibration uses thousandths of gravity (mg). This example uses a 15-minute timer.
 
 ```text
 GT3,7,900,2026-12-12 23:55:00,15,45,10,6,8,a12fbbd4
@@ -261,7 +275,7 @@ These steps work on Windows and Linux with Calc installed. Keep the original CSV
 8. Click **OK**. Check that cell A1 contains `elapsed_s` and A2 contains `0`.
 9. For second 610, go to row 612. Check that A612 contains `610`.
 10. Compare rows 611, 612 and 613. Ignore the final `END` row.
-11. If you want to add notes, use **File → Save As**. Choose a different name such as `Clap test.ods`.
+11. If you want to add notes, use **File → Save As**. Save a separate spreadsheet with a different name, such as `Clap test`.
 12. If you only read the file, close Calc without saving.
 
 If the whole line appears in one column, reopen the copy with **Comma** selected. If A1 contains `GT3`, the import included line 1. Set **From Row** to **2** before you use the row numbers above.
@@ -280,23 +294,23 @@ First look at columns **B** and **C**. The [sensor flags](../firmware/include/ta
 | 1 | Sound | D |
 | 2 | Vibration | E |
 | 4 | Camera | F and G |
-| 8 | Wi-Fi | H and J |
+| 8 | Wi-Fi network | H and J |
 | 16 | Bluetooth Low Energy (BLE) | I and K |
-| 32 | U016 thermal camera | Q and R |
-| 64 | U028 NCIR thermometer | S |
-| 128 | U172 ToF4M distance sensor | T |
+| 32 | If you have a U016 thermal camera | Q and R |
+| 64 | If you have a U028 non-contact infrared (NCIR) thermometer | S |
+| 128 | If you have a U172 doorway distance sensor | T |
 
 For a large number, start with the largest value in the table that fits. Subtract that value once. Repeat with the remainder until you reach zero.
 
-For example, `available = 135` gives 128 + 4 + 2 + 1. The distance sensor, camera, vibration sensor and microphones gave readings. If `sources = 128`, only the distance sensor triggered the finding.
+If you have a U172 doorway distance sensor, try this example. The value `available = 135` gives 128 + 4 + 2 + 1. The four inputs gave readings. If `sources = 128`, only the doorway distance sensor triggered the finding.
 
 **A missing reading is different from zero.** If B includes 4 and F is 0, the camera saw little or no change. If B excludes 4, ignore F and G. A zero there tells you nothing about the room. On the Tab5, a dash means no reading.
 
-If C is 0, the tablet made no new finding in that second. Readings can still change. [Capture](../firmware/src/hal/hal_capture.cpp) skips findings during the first three seconds of a hunt and during **Wait time**.
+If C is 0, the log has no finding for that second. Readings can still change. [Capture](../firmware/src/hal/hal_capture.cpp) skips findings during the first three seconds of a hunt and during **Wait time**. A deleted finding also leaves a zero in C.
 
 ### All 21 GT3 columns
 
-The [GT3 writer](../firmware/src/hal/hal_capture.cpp) saves one summary per second. Use the letters below when Calc shows `elapsed_s` in column A.
+The [GT3 writer](../firmware/src/hal/hal_capture.cpp) saves one summary per second. Use the letters below when Calc shows `elapsed_s` in column A. Temperatures use degrees Celsius (°C). A 32-bit cyclic redundancy check (CRC32) helps the tablet detect a damaged line.
 
 | Column | Name in LOG.CSV | How to read the value |
 | --- | --- | --- |
@@ -311,20 +325,27 @@ The [GT3 writer](../firmware/src/hal/hal_capture.cpp) saves one summary per seco
 | I | `ble_dB` | Size of the change in the strongest BLE signal from its reference level, in dB. |
 | J | `wifi_count` | Wi-Fi results in the scan, up to 16. |
 | K | `ble_count` | BLE results in the scan, up to 16. |
-| L | `peak` | Score from 0 to 100 for sound, vibration, motion and radio. Port A does not add points. |
+| L | `peak` | Score from 0 to 100 for sound, vibration, motion and radio only. |
 | M | `grid` | 1 if Capture saved a GRD grid. Otherwise 0. Check the folder for a separate RGB file. |
 | N | `bmp` | 1 if Capture saved a photo. Otherwise 0. |
 | O | `wav` | 1 if Capture saved a sound clip. Otherwise 0. |
 | P | `findings` | Total findings in this session through this second. The count stays the same between findings. |
-| Q | `cool_C10` | Lowest U016 surface temperature. Divide by 10 for °C. |
-| R | `warm_C10` | Highest U016 surface temperature. Divide by 10 for °C. |
-| S | `spot_C10` | U028 surface temperature at one spot. Divide by 10 for °C. |
-| T | `distance_mm` | Shortest valid U172 distance in millimeters. |
+| Q | `cool_C10` | If you have a U016 thermal camera, divide by 10 for the lowest surface temperature in °C. |
+| R | `warm_C10` | If you have a U016 thermal camera, divide by 10 for the highest surface temperature in °C. |
+| S | `spot_C10` | If you have a U028 non-contact infrared thermometer, divide by 10 for the surface temperature in °C. |
+| T | `distance_mm` | If you have a U172 doorway distance sensor, read the shortest distance in millimeters. |
 | U | `crc32` | Eight characters that help the tablet detect a changed or damaged row. |
 
 The [radio](../firmware/src/hal/hal_wireless.cpp) requests scans about every 25 seconds. Gaps between scans are normal. The change values show the size of a change. They do not show whether the signal got stronger or weaker.
 
-The [Port A readings](ghosttrap-hardware.md#port-a-findings) need a live sensor with **Bench sim** off. In the first second with a U028 reading, the log keeps the lowest temperature. Then the log keeps the reading farthest from the starting level. The U016 supplies two temperatures. The log has no heat map.
+### If you have an extra sensor
+
+If you have a sensor for the red [Port A socket](ghosttrap-hardware.md#port-a-findings), turn off **Bench sim** before the hunt. Check column B before you use columns Q through T.
+
+- If you have a U016 thermal camera, the log gives two temperatures. The heat map stays on the live screen.
+- If you have a U028 non-contact infrared thermometer, the log keeps the lowest temperature in the first second. Then the log keeps the reading farthest from the starting level.
+- If you have a U172 doorway distance sensor, the tablet measures how long light takes to travel out and back. The tablet calls this travel time **time of flight (ToF)**. **ToF** in Review shows the distance.
+- If you have a magnetic sensor, the electromagnetic field (EMF) meter shows magnetic changes on the tablet. The log leaves out those readings.
 
 ### Solve the example
 
@@ -351,7 +372,7 @@ Open the copied `GT/00000007/M01` folder for the example. For your own hunt, use
 
 Look for `00610.RGB` beside `00610.GRD`. A color replay can exist with **Save photos** off. If you have only the grid, use [Motion replay on the Tab5](#motion-replay-on-the-tab5).
 
-Use the [Ghost Trap motion viewer](../tools/motion-viewer.html) from the project folder. The tablet saves recordings on the card. The viewer is a separate HTML file. The viewer reads files on your computer without a server or an internet connection. It does not upload your files.
+Use the [Ghost Trap motion viewer](../tools/motion-viewer.html) from the project folder. The tablet saves recordings on the card. The viewer is a separate web page in [HyperText Markup Language (HTML)](https://developer.mozilla.org/en-US/docs/Web/HTML). The viewer reads files on your computer without a server or an internet connection. It does not upload your files.
 
 **Open the viewer first**
 
@@ -401,7 +422,7 @@ Use the GRD file from the same session and second as the RGB file. The [two file
 5. Listen once at normal speed. Write down the number and length of the sounds.
 6. Let your partner listen before you share your notes. Compare your notes.
 
-The [WAV clip](../firmware/src/hal/hal_capture.cpp) holds up to five seconds of mono sound at 16 kHz. The clip ends with the finding second. Listen near the end. A finding near the start or a gap in the sound can give you a shorter clip.
+The [WAV clip](../firmware/src/hal/hal_capture.cpp) holds up to five seconds of sound on one channel. The tablet saves 16,000 sound samples per second. The clip ends with the finding second. Listen near the end. A finding near the start or a gap in the sound can give you a shorter clip.
 
 ### Photo — 00610.BMP
 
@@ -432,9 +453,29 @@ The [tablet](../firmware/src/ui/ui_review.cpp) uses `00610.GRD` for Motion repla
 
 Tap **Grid** to compare the picture with the changes. The [GT3 replay](../firmware/src/hal/hal_capture.cpp) covers four seconds in 60 steps. Each grid has 24 × 14 cells. A missing color frame can leave a grid for one step. **No reading** means the step has no grid. A shadow can move across the same cells as a hand.
 
+### Delete a finding or hunt on the Tab5
+
+**CAUTION**
+First, ask your grown-up to back up the card. Check that the computer copy opens. You cannot undo a deletion on the tablet.
+
+1. Follow sections 2 through 4 for the backup. With the Tab5 off, ask your grown-up to put the card back.
+2. Turn on the Tab5. Tap [Review](../firmware/src/ui/ui_review.cpp). Open the saved session.
+3. Check the session number and start time against your clue card. For one finding, tap its row.
+4. Tap **Delete**. Tap **Delete finding** or **Delete hunt**. Wait for the tablet to check the files.
+5. Check the date, time and counts of findings and files. If the clock failed, check the session number and elapsed time.
+6. To keep everything, tap **Cancel**. To confirm, tap the same delete option again.
+7. Leave the card in the tablet until Review returns. Check the remaining findings or sessions.
+
+| Option | What the [tablet changes](../firmware/src/hal/hal_capture.cpp) |
+| --- | --- |
+| **Delete finding** | Removes one finding and its media files. The readings for that second and all other findings stay in the log. |
+| **Delete hunt** | Removes the log and files in the selected session folder only. If a long hunt used two folders, the other folder stays. |
+
+For example, a finding at second 610 can have four files with names that start with `00610`. After **Delete finding**, the row for second 610 stays in `LOG.CSV`. Columns C, M, N and O change to zero. The count in column P decreases by one from that row onward. Your earlier computer copy stays unchanged.
+
 ## 9. If something is missing
 
-Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Review controls](../firmware/src/ui/ui_review.cpp) before you repeat a hunt.
+Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Review controls](../firmware/src/ui/ui_review.cpp) before you repeat a hunt. Card space here uses mebibytes (MiB). One MiB is 1,048,576 bytes.
 
 | What you see | What to check |
 | --- | --- |
@@ -453,9 +494,11 @@ Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Revi
 | A file flag is 1 but the file is missing | Check the session and elapsed second again. Compare the copy with the card. A saved file can later go missing. |
 | **Motion frames unavailable** | Color recording needs memory and at least 11 MiB of free card space. Grids, photos and sound clips can still work. |
 | No new media late in a hunt | Below 9 MiB free, Capture stops saving new media for that log. Readings can continue. Each new log needs 8 MiB free. |
-| No BLE or Port A readings | Check B before you use a value. For a new hunt, check the live sensor first. Keep **Bench sim** off. |
-| No **Port A** filter | The filter needs a Port A trigger. Look for fresh values in **All readings** even without a trigger. |
-| Different columns | GT1 and GT2 logs omit Q through T. Their checksum follows `findings`. GT1 media files sit beside `LOG.CSV`. |
+| No BLE readings | Check column B. A Wi-Fi scan can work when the tablet has no BLE reading. |
+| No **Port A** filter | If you have an extra sensor, check **All readings**. The filter appears only if an extra sensor triggered a finding. |
+| No **Delete finding** | Open a saved session. Tap **All**. Select a finding. **1 min test** has no files to delete. |
+| The tablet cannot verify a session | Keep the backup. Check the card with your grown-up. Tap **Refresh** in Review. |
+| Different columns | Earlier Ghost Trap logs (GT1 and GT2) omit Q through T. Their checksum follows `findings`. GT1 media files sit beside `LOG.CSV`. |
 | **Interrupted** or no final `END` | Keep the original unchanged. Review can read complete rows before a damaged row. Do not add an end marker. |
 
 For the next hunt, check [Home → Options](../firmware/src/ui/ui_trace.cpp). With permission, turn on the media you want. Tap **Apply**. Check **Save motion frames** again after a restart. For a longer hunt, check the [card space estimates](ghosttrap-hardware.md#eight-hour-microsd-estimate).

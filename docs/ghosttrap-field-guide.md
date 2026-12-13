@@ -17,8 +17,8 @@ If you use the [JOBY GorillaPod Custom 1K tripod](ghosttrap-hardware.md#joby-tri
 3. Open **Trap Cam**. Check that you can see your hand against the wall. Go back to **Home**.
 4. Check the power and the microSD card. If Home shows **Check card**, open [Review](../firmware/src/ui/ui_review.cpp). Tap **Refresh**. Return to Home.
 5. If you have no card, tap **1 min test**. Go to step 9. Review shows the results once. The test saves no files.
-6. With the card ready, tap **Options**. Check **Save motion frames**. The tablet starts with this switch on.
-7. With permission, set the switch to **ON** for a color replay. For a grid alone, turn all three switches off. Tap **Apply**.
+6. With the card ready, tap **Options**. The first time you open Options, all three switches are **ON**.
+7. With permission, keep all three switches on to save motion, photos and sound. Tap **Apply** to keep your choices.
 8. Tap **Set timer**. Set one minute. Tap **Use timer**. Tap **Arm all sensors**.
 9. Watch the lines for ten quiet seconds. Ask your partner to wave a hand across the view once.
 10. At 30 seconds, ask your partner to tap the table gently outside the view. Write down both times.
@@ -47,8 +47,8 @@ A dash means the tablet has no reading. For Motion, zero means the camera found 
 Use the [Home controls](../firmware/src/ui/ui_trace.cpp) before each hunt.
 
 - **Set timer** accepts one minute to 24 hours. Choose a preset or use **+** and **−**. Tap **Use timer**. For an open session, tap **Until I stop**.
-- **Options → Save motion frames** starts on. A motion finding can save color pictures from before, during and after the movement. Tap **Apply** to keep your choice for later hunts. After a restart, the switch is on again.
-- **Save photos** and **Save sound clips** start off for each hunt. Turn on the switches you want. Tap **Apply**. Even with **Save photos** off, **Save motion frames** can save pictures of people.
+- **Options** has three switches. **Save motion frames** saves color pictures before, during and after movement. **Save photos** keeps a still picture. **Save sound clips** lets you hear a sound again.
+- Tap a switch to change it. Tap **Apply** to save your choices. The tablet remembers them even after you turn it off. To keep only readings and motion grids, turn all three switches **OFF**. Tap **Apply**.
 - **Alert limits** controls the size of the change that starts a finding. The [defaults](../firmware/include/tab5_capture.h) are a 15 dB sound rise, 45 mg vibration, 10% motion and a 6 dB radio change. For smaller changes, tap **−** on one row. For fewer alerts, tap **+**. To restore the starting limits, tap **Defaults**. Tap **Apply** to save the limits.
 - **Wait time** sets the shortest gap between findings. If you increase the gap, allow more time between tests.
 

@@ -23,7 +23,7 @@ The [one-minute sensor test](../firmware/include/tab5_capture.h) uses memory onl
 1. Ask everyone in the room before you record.
 2. On **Home**, look for **Card ready**.
 3. Tap **Set timer**. Set **Hours** to 00. Set **Minutes** to 01. Tap **Use timer**.
-4. With permission, tap **Options**. Check that **Save motion frames** is on. Turn on **Save photos**. Turn on **Save sound clips**. Tap **Apply**.
+4. With permission, tap **Options**. Check that **Save motion frames**, **Save photos** and **Save sound clips** are **ON**. Tap **Apply**.
 5. Put the Tab5 on a steady table in steady light. If you use the [JOBY tripod](ghosttrap-hardware.md#joby-tripod), ask your grown-up to attach the Tab5.
 6. Tap **Arm all sensors**. Keep the room quiet for ten seconds.
 7. At 50 seconds left, clap once in view of the camera.
@@ -32,7 +32,7 @@ The [one-minute sensor test](../firmware/include/tab5_capture.h) uses memory onl
 
 Look for Sound and Motion in the first test. Did the second clap change the picture too? A quiet second also gives you information.
 
-**Save motion frames** starts on after each restart. The Tab5 keeps your choice for later hunts while the tablet stays on. **Save photos** and **Save sound clips** start off for each hunt. To keep only readings and motion grids, turn all three switches off. Tap **Apply**.
+All three switches start **ON**. The Tab5 keeps the choices you apply, even after a restart or a card change. To keep only readings and motion grids, turn all three switches **OFF**. Tap **Apply**.
 
 ### File names on the card
 
@@ -496,7 +496,7 @@ Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Revi
 | A different session number | Check **Sessions**. For a hunt longer than eight hours, check the next folder too. |
 | Only `LOG.CSV` | Check column C for findings. The tablet creates media folders only when it tries to save media. |
 | Sound level without a WAV file | Check O. If O is 0, there is no saved clip for that row. A sound level cannot recreate a voice. |
-| Motion without a photo | Check N. Photos start off. A photo also needs a camera image in the finding second. |
+| Motion without a photo | Check N. Check **Save photos** in Options. A photo also needs a camera image in the finding second. |
 | A clip or photo for a different trigger | Any finding can have a clip or photo if you enabled the option and the input supplied data. |
 | No RGB file | Look for a Motion trigger. Check **Save motion frames** before your next hunt. An older hunt can have a grid alone. |
 | A color recording with no trails | Check **Motion trails**. If **Add GRD file** appears, select the matching grid from the same folder. |
@@ -515,7 +515,7 @@ Check the [card writer](../firmware/src/hal/hal_capture.cpp) rules and the [Revi
 | Different columns | Earlier Ghost Trap logs (GT1 and GT2) omit Q through T. Their checksum follows `findings`. GT1 media files sit beside `LOG.CSV`. |
 | **Interrupted** or no final `END` | Keep the original unchanged. Review can read complete rows before a damaged row. Do not add an end marker. |
 
-For the next hunt, check [Home → Options](../firmware/src/ui/ui_trace.cpp). With permission, turn on the media you want. Tap **Apply**. Check **Save motion frames** again after a restart. For a longer hunt, check the [card space estimates](ghosttrap-hardware.md#eight-hour-microsd-estimate).
+For the next hunt, check [Home → Options](../firmware/src/ui/ui_trace.cpp). With permission, turn on the media you want. Tap **Apply**. For a longer hunt, check the [card space estimates](ghosttrap-hardware.md#eight-hour-microsd-estimate).
 
 ## 10. Write your finding
 

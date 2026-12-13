@@ -18,9 +18,11 @@ The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice 
 6. After 30 seconds, the screen dims. The timer and readings stay current. Tap once to brighten the screen.
 7. To finish early, tap **Stop and save**. Wait for Review. Before you remove the card, turn off the tablet.
 
-**Save motion frames** starts on after each restart. A color recording starts up to two seconds before the motion trigger. It continues until motion stays below half the alert limit for two seconds or Capture ends. A person who walks across the room can appear in one recording from start to finish.
+All three recording switches start **ON**. Tap **Apply** to save your choices on the tablet. The tablet keeps them across hunts, restarts and card changes. Tap **Cancel** to discard a change.
 
-Photos and sound clips start off for each hunt. To keep only readings and short motion grids, turn off all three switches. Tap **Apply**. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
+A color recording starts up to two seconds before the motion trigger. It continues until motion stays below half the alert limit for two seconds or Capture ends. A person who walks across the room can appear in one recording from start to finish.
+
+To keep only readings and short motion grids, turn off all three switches. Tap **Apply**. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
 
 If the card is unavailable, tap **1 min test**. Move your hand in front of the camera. Tap **End test** or wait for Review. The test uses live sensors and temporary memory. The test does not write files.
 
@@ -63,6 +65,8 @@ Open `mockups/index.html` in a current browser. Keep the `mockups/ghosttrap` fol
 5. On Home, select **Arm all sensors**. On the options screen, select **Start capture**.
 6. Keep the page open. Select **Test spike** to check the simulated sensors.
 7. To finish early, select **Stop and review**. A timer opens the findings automatically.
+
+The browser starts all Capture switches in the **ON** position. It saves changes in local browser storage. The camera still needs your permission. If you clear browser storage, the switches return to **ON**.
 
 The timer accepts one minute through 24 hours. A continuous capture has no time limit. Each eight-hour interval starts a new log. A full browser store can prevent new saves. Export the log if the screen shows **Memory only**.
 

@@ -489,9 +489,9 @@ para(311, 307, 257, "For a longer hunt, choose any time from one minute to 24 ho
 rule(42, 379, 570, 379)
 screen("options", 42, 403, 243, (305, 116, 975, 671))
 h(311, 416, "2   Choose your files", 17.5)
-para(311, 445, 257, "Ask everyone before you record. Tap Options on Home. Save motion frames starts ON. A clip can start up to two seconds before the first motion trigger.", 13, 18.6, lines=6)
-para(311, 563, 257, "Want a photo or a sound clip too? Turn on that switch for this hunt. Tap Apply.", 12.8, 18, "B", teal, 3)
-note("To save readings without pictures", "Turn off Save motion frames and Save photos. Tap Apply. The trap can still save a grid of changes. A restart turns motion frames back on.", 621, True)
+para(311, 445, 257, "Ask everyone before you record. On Home, tap Options. All three switches start ON. Check Save motion frames, Save photos and Save sound clips. Tap a switch to change it.", 13, 18.6, lines=5)
+para(311, 550, 257, "Tap Apply. The tablet keeps your choices for later hunts, even after a restart.", 12.8, 18, "B", teal, 3)
+note("To save readings without pictures or sound clips", "Turn all three switches OFF. Tap Apply. The tablet can still save readings and a grid of changes. Check the switches before each hunt.", 621, True)
 
 
 page("A wave and a tap", "First hunt", "After you aim the camera, tap Arm all sensors. Watch Time left.")
@@ -530,14 +530,14 @@ steps(473, ["Tap a row with a saved sound. Tap Play sound. Tap Stop sound to sto
             "If View photo appears, tap it to see the picture for that second. Check the edges for a hand, a pet or a shadow.",
             "Tap All readings for the numbers. Write down the time, the sound level and what you heard."],
       gap=9, bottom=607)
-note("If you only have a sound level", "A number cannot play a sound. For the next hunt, ask everyone first. On Home, tap Options. Turn Save sound clips ON. Tap Apply.", 615, True)
+note("If you only have a sound level", "Before your next hunt, ask everyone for permission. On Home, tap Options. If Save sound clips is OFF, turn it ON. Tap Apply.", 615, True)
 
 
 page("Follow the motion", "Review", "In this test a book moves. Orange marks new changes. Blue trails fade.")
 screen("motion-replay", y=140)
 pair(479, "Trace the path", "Tap a Motion row. Tap Motion replay. Trails shows the path. Tap Pause. Drag the bar to follow the book. Tap Resume. At the end, tap Replay to start again.", lines=6)
 pair(479, "Look behind the trail", "Tap Camera to hide the trails. A shadow can make a trail too. During a gap, the last picture stays on screen. A label gives its time.", True, lines=6)
-note("When does the clip end?", "The camera keeps recording until motion stays low for about two seconds. The clip also ends if you stop the hunt, the log ends or the card runs low on space.", 611)
+note("When does the clip start and stop?", "A clip can start up to two seconds before the first motion trigger. It ends when motion stays low for about two seconds. It can end sooner if you stop the hunt, the log ends or the card runs low on space.", 611)
 
 
 page("One tap, two clues", "Review", "Use the same second to compare Sound and Vibration.")
@@ -552,7 +552,7 @@ note("A clue worth keeping", "If the clap makes a loud sound with little shake, 
 page("Plan a longer hunt", "Capture", "Keep the tablet still. Use steady light. Let a grown-up check the power.")
 screen("capture", 43, 148, 243, (833, 152, 1268, 711))
 h(310, 169, "Leave the trap", 18)
-para(310, 197, 258, "On Home, tap Until I stop. Or set a timer. Check the card and file switches. Tap Arm all sensors.", lines=5)
+para(310, 197, 258, "Ask everyone before you record. On Home, tap Until I stop or set a timer. Check the card and all three switches. Tap Arm all sensors.", lines=5)
 para(310, 303, 258, "After 30 seconds, the screen dims. The hunt continues. Tap once to brighten the screen.", lines=5)
 para(310, 401, 258, "To finish early, tap Stop and save. Wait for Review.", 13, 19, "B", teal, 3)
 rule(42, 477, 570, 477)

@@ -28,8 +28,14 @@ references = {
 }
 details = {
     12: ["1/4-20 screw", "Brass socket", "Card slot", "blue feet"],
-    14: ["up to two seconds before the first motion trigger"],
-    18: ["Tap Resume", "During a gap, the last picture stays on screen", "low for about two seconds"],
+    14: ["Ask everyone before you record", "All three switches start ON",
+         "Save motion frames, Save photos and Save sound clips",
+         "Tap Apply. The tablet keeps your choices for later hunts, even after a restart",
+         "Turn all three switches OFF. Tap Apply"],
+    17: ["ask everyone for permission", "If Save sound clips is OFF, turn it ON"],
+    18: ["Tap Resume", "During a gap, the last picture stays on screen",
+         "up to two seconds before the first motion trigger", "low for about two seconds"],
+    20: ["Ask everyone before you record", "Check the card and all three switches"],
     34: ["00010.GRD", "Four-second grid", "00010.RGB"],
     39: ["Open RGB file", ".RG1 to .RG8", "Only older clips need Add GRD file"],
     43: ["160 x 90 pixels", "15 frames per second", "26 megabytes per minute", "JOBY tripod photo"],

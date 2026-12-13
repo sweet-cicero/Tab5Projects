@@ -110,7 +110,9 @@ The [standard Tab5](https://docs.m5stack.com/en/core/Tab5?id=specifications) com
 5. **Save.** The logger synchronizes the log every five seconds and after each finding. A failed log write stops Capture. A failed color write stops color recording. **Saved on card** shows the last confirmed log duration.
 6. **Review.** Tap **Stop and save** or let the timer finish. Wait for Review before removing the card. A sensor change cannot identify its cause.
 
-**Save motion frames** starts on after each restart. The tablet keeps your selection for later hunts while the tablet stays on. **Save photos** and **Save sound clips** start off for each hunt. With all three switches off, Capture can still save readings and motion grids. The log omits network names, device names and addresses.
+**Save motion frames**, **Save photos** and **Save sound clips** start **ON**. Tap **Apply** to store all three choices together in the tablet's nonvolatile memory. The choices stay in effect across hunts, restarts and card changes. Tap **Cancel** to discard changes. If the tablet cannot save your choices, the Options screen stays open. Tap **Apply** to try again.
+
+With all three switches off, Capture can still save readings and motion grids. The log omits network names, device names and addresses. A low card space warning can stop new recordings during a hunt. The warning does not change the saved options.
 
 The [Home screen](../firmware/src/ui/ui_trace.cpp) calls [`capture::start(seconds, photos, clips, motionFrames)`](../firmware/include/tab5_capture.h) with the selected options. Other callers must pass `true` for the fourth argument to request color frames. The one-minute memory test saves no files.
 

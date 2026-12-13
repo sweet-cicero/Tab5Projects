@@ -257,6 +257,94 @@ test('Home opens in Trace View with no files or findings. Hold freezes the meter
   assert.equal(s.pke, 100);
 });
 
+test('Capture switches start on and survive a reload. The camera and timer stay off.', () => {
+  const storage = store();
+  const settings = s => [s.saveAudio, s.saveFrames, s.saveMotion, s.dim];
+  const first = simulation(storage);
+  assert.deepEqual(settings(first.s), [true, true, true, true]);
+  first.press('setup');
+  first.press('audio');
+  first.press('frames');
+  first.press('dim');
+  first.press('home');
+  first.press('local', 'on');
+  first.press('setup');
+  first.press('motionFrames');
+  first.press('timer');
+  first.press('duration', '900');
+  first.press('setTime');
+  assert.equal(first.s.duration, 900);
+  assert.equal(storage.length, 4);
+  for (let i = 0; i < storage.length; i++) assert.equal(storage.getItem(storage.key(i)), 'false');
+
+  const next = simulation(storage);
+  assert.deepEqual(settings(next.s), [false, false, false, false]);
+  assert.equal(next.s.webcam, false);
+  assert.equal(next.s.duration, 0);
+  assert.equal(next.s.records.length, 0);
+  next.press('setup');
+  next.press('start');
+  next.press('spike');
+  next.advance(1000);
+  next.advance(31000);
+  assert.equal(next.s.asleep, false);
+  next.press('finish');
+  assert.equal(next.s.run.events[0].clip || next.s.run.events[0].frame, false);
+  next.press('setup');
+  next.press('frames');
+  next.press('demo');
+  assert.equal(next.s.run.frames, true);
+  assert.equal(next.s.run.audio, false);
+  assert.deepEqual(settings(next.s), [false, true, false, false]);
+  next.press('remove');
+  next.press('confirm');
+  const last = simulation(storage);
+  assert.deepEqual(settings(last.s), [false, true, false, false]);
+  assert.equal(last.s.records.length, 1);
+  assert.equal(last.s.run.frames, false);
+});
+
+test('Camera logs exclude simulated media and preserve the simulation switches.', () => {
+  const storage = store();
+  const { s, press } = simulation(storage);
+  press('local', 'on');
+  press('setup');
+  press('motionFrames');
+  press('start');
+  assert.equal(s.run.camera, true);
+  assert.equal(s.run.audio || s.run.frames, false);
+  press('finish');
+  assert.equal(s.webcam, false);
+  assert.equal(s.saveAudio && s.saveFrames, true);
+  assert.equal(simulation(storage).s.saveMotion, false);
+  press('local', 'on');
+  press('setup');
+  press('motionFrames');
+  const fresh = simulation(storage);
+  assert.equal(fresh.s.webcam, false);
+  assert.equal(fresh.s.saveMotion, true);
+});
+
+test('A damaged option affects only that switch. Failed saves leave the tab usable.', () => {
+  const storage = store();
+  const first = simulation(storage);
+  first.press('setup');
+  first.press('audio');
+  first.press('dim');
+  storage.setItem(storage.key(0), 'invalid');
+  const next = simulation(storage);
+  assert.equal(next.s.saveAudio, true);
+  assert.equal(next.s.dim, false);
+  storage.setItem = () => { throw Error('Full'); };
+  next.press('setup');
+  assert.match(next.press('frames').notice, /could not save the option/);
+  next.press('start');
+  assert.equal(next.s.run.frames, false);
+  next.press('finish');
+  assert.equal(next.s.saveFrames, false);
+  assert.equal(simulation(storage).s.saveFrames, true);
+});
+
 test('The timer accepts preset and custom times. Cancel keeps the previous setting.', () => {
   const { s, press, advance } = simulation(store());
   press('timer');
@@ -339,7 +427,7 @@ test('Capture stays silent. It groups coincident sources and saves one marked fi
   const event=s.run.events[0];
   assert.equal(event.test,true);
   assert.equal(event.sources.length,4);
-  assert.equal(event.clip || event.frame,false);
+  assert.equal(event.clip && event.frame,true);
   assert.deepEqual(cues,[]);
   press('finish');
   press('bookmark');
@@ -358,8 +446,6 @@ test('Capture stays silent. It groups coincident sources and saves one marked fi
 
 test('The night demo crosses midnight. A recorded grid and its matching timestamp survive import.', () => {
   const { s, press, api, capture }=simulation(store());
-  press('audio');
-  press('frames');
   press('demo');
   const r=s.run;
   assert.equal(r.rows.length,28800);
@@ -382,7 +468,7 @@ test('The night demo crosses midnight. A recorded grid and its matching timestam
   assert.equal(s.second,0);
   press('return');
   assert.equal(s.cursor,1);
-  assert.equal(s.saveAudio || s.saveFrames,false);
+  assert.equal(s.saveAudio && s.saveFrames,true);
   const text=JSON.stringify(r);
   capture.importLog(text);
   assert.equal(s.records.length,1);
@@ -471,9 +557,11 @@ test('An eight-hour checkpoint preserves every reading and uses less space than 
 test('A compact checkpoint can store missing camera readings without a false zero.', () => {
   const storage=store();
   const { s, api, press, capture }=simulation(storage);
+  press('local','on');
+  press('setup');
   press('start');
   const run=s.run;
-  Object.assign(run,{camera:true,threshold:10,rows:Array.from({length:120},()=>[15,50]),elapsed:120});
+  Object.assign(run,{rows:Array.from({length:120},()=>[15,50]),elapsed:120});
   run.rows[50]=null;
   assert(api.validateRun(run));
   capture.checkpoint();

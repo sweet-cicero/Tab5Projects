@@ -93,11 +93,11 @@
       <path d="M45 135H204M263 45H433" stroke="#8effdc" stroke-width="8"/>`,180,true);
   }
 
-  function options(clips) {
+  function options() {
     return example('Options','grid',
       value('Save motion frames',key('ON','','on'),'camera')+
-      value('Save photos',key('OFF'),'camera')+
-      value('Save sound clips',clips?key('ON','','on'):key('OFF'),'evp')+
+      value('Save photos',key('ON','','on'),'camera')+
+      value('Save sound clips',key('ON','','on'),'evp')+
       row(key('Cancel')+key('Apply','','filled')));
   }
 
@@ -181,7 +181,7 @@
     () => example('Set timer','clock',
       row(key('Until I stop','right')+key('Set timer','clock','on'))+
       adjust('Hours','00')+adjust('Minutes','01')+row(key('Use timer','','filled'))),
-    () => options(false),
+    options,
     () => example('Capturing','rec',
       row(key('Arm all sensors','rec','filled'))+number('Time left','00:00:24')+
       value('Findings','2','folder')),
@@ -279,7 +279,7 @@
       value('19:31:30','69 dB','clock')),
     examples[1],
     examples[3],
-    () => options(true),
+    examples[4],
     () => example('Capture','rec',
       value('Card','Card ready','card')+row(key('Arm all sensors','rec','filled'))+number('Time left','00:01:00')),
     examples[6],

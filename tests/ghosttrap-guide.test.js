@@ -51,8 +51,24 @@ test('The tripod uses a screw. The magnetic sensor is optional.', () => {
   assert.match(ghostLore[8], /Keep it away from magnets\./);
 });
 
+test('Both Options lessons show the initial settings and explain how to save changes.', () => {
+  const guide = createGuide();
+  for (let step = 1; step < 6; step++) guide.move('next');
+  const example = guideExample(4);
+  assert.ok(guide.render().includes(example));
+  const labels = example.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(labels, /Save motion frames ON Save photos ON Save sound clips ON/);
+  for (const lesson of [firstHunt[5], guidePages[4]]) {
+    assert.match(lesson, /Ask everyone before you record/);
+    assert.match(lesson, /All three options start ON/);
+    assert.match(lesson, /Tap Apply to save your choices/);
+    assert.match(lesson, /Your choices stay until you change them/);
+    assert.doesNotMatch(lesson, /one hunt|restart/i);
+  }
+});
+
 test('The guide explains the motion clip length and older grid replays.', () => {
-  for (const lesson of [firstHunt[5], guidePages[10]]) {
+  for (const lesson of [firstHunt[9], guidePages[10]]) {
     const text = lesson.replace(/\s+/g, ' ');
     assert.match(text, /up to 2 seconds before motion/);
     assert.match(text, /about 2 seconds without motion or when Capture ends/);

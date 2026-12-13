@@ -9,7 +9,7 @@ const vm = require('node:vm');
 function review(reduced = false) {
   const played = [];
   const scope = vm.createContext({
-    localStorage: { length: 0, setItem() {}, removeItem() {} },
+    localStorage: { length: 0, getItem: () => null, setItem() {}, removeItem() {} },
     matchMedia: () => ({ matches: reduced }),
     GhostSound: { stop() {}, playEvent(event) { played.push(event.at); } },
     atob, btoa,
@@ -55,6 +55,8 @@ test('A reading without a clip explains the Capture option. A motion grid alone 
   const { state, played, press, screen } = review();
   press('setup');
   assert.match(screen(), /Save sound clips/);
+  press('audio');
+  press('frames');
   press('demo');
   assert.match(screen(), /Sound level only/);
   assert.match(screen(), /Save sound clips/);
@@ -70,7 +72,7 @@ test('A reading without a clip explains the Capture option. A motion grid alone 
 test('The image, motion replay, and readings use the selected finding.', () => {
   const { state, press, screen } = review();
   press('setup');
-  press('frames');
+  press('audio');
   press('demo');
   press('event', '3');
   assert.match(screen(), /View image/);

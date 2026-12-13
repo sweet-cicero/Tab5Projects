@@ -7,6 +7,7 @@
   const elapsed = r => ((r.part || 1)-1)*partSize + r.elapsed;
   const limit = r => r.duration ? Math.min(partSize, r.duration - ((r.part || 1)-1)*partSize) : partSize;
   const prefix = 'ghosttrap-capture-v1:';
+  const optionPrefix = 'ghosttrap-capture-option-v1:';
   const types = [...channels.map(c => c.id), 'port'];
   const span = time => [Math.floor(time / 3600), Math.floor(time / 60) % 60, time % 60].map(two).join(':');
 
@@ -178,11 +179,15 @@
     let tickMs = 0, quietMs = 0, camera = null;
     Object.assign(s, {
       records, unsaved: new Set(), liveReading: null, cameraThreshold: 10, saveMotion: true, replayView: 'grid', run: null, captureView: '',
-      duration: 0, timer: 28800, draft: 28800, timerFrom: '', saveAudio: false, saveFrames: false, dim: true,
+      duration: 0, timer: 28800, draft: 28800, timerFrom: '', saveAudio: true, saveFrames: true, dim: true,
       replay: true, frameIndex: 7, asleep: false, channel: 'all', cursor: 0, storage: true, listen: false, audioTime: 0, testPending: false,
     });
 
     try {
+      // Keep switches separate from logs. Never restore an active camera or timer.
+      for (const name of ['saveAudio', 'saveFrames', 'saveMotion', 'dim']) {
+        if (localStorage.getItem(optionPrefix + name) === 'false') s[name] = false;
+      }
       for (let i=0; i<localStorage.length; i++) {
         const key = localStorage.key(i);
         if (!key.startsWith(prefix)) continue;
@@ -196,6 +201,15 @@
       records.sort((a,b) => b.id - a.id);
     } catch { s.storage = false; }
     s.run = records[0] || null;
+
+    function toggle(name) {
+      s[name] = !s[name];
+      try {
+        localStorage.setItem(optionPrefix + name, String(s[name]));
+      } catch {
+        message('The browser could not save the option. The change lasts until you reload this tab.');
+      }
+    }
 
     function save() {
       try {
@@ -247,7 +261,6 @@
       if (s.testPending && r.elapsed < limit(r)) addRow(r,sample(r.elapsed,1,true,r.port),true);
       r.status = status;
       s.testPending = false;
-      s.saveAudio = s.saveFrames = false;
       save();
       review(r);
     }
@@ -385,10 +398,10 @@
           message(count===r.events.length ? 'Wait eight seconds between findings.' : 'Marked the current time.');
           break;
         }
-        case 'audio': s.saveAudio = !s.saveAudio; break;
-        case 'frames': s.saveFrames = !s.saveFrames; break;
-        case 'motionFrames': if (s.webcam && s.captureView === 'setup') s.saveMotion = !s.saveMotion; break;
-        case 'dim': s.dim = !s.dim; break;
+        case 'audio': toggle('saveAudio'); break;
+        case 'frames': toggle('saveFrames'); break;
+        case 'motionFrames': if (s.webcam && s.captureView === 'setup') toggle('saveMotion'); break;
+        case 'dim': toggle('dim'); break;
         case 'start': if (!s.webcam || s.captureView === 'setup') start(false); break;
         case 'demo': start(true); break;
         case 'sleep': s.asleep = true; break;

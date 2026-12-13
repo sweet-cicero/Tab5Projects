@@ -109,7 +109,7 @@
           ${check('microSD','Ready','card')}
           ${check('Port A',s.source === 'off' ? 'No sensor' : portName(s),'port')}
           <div class="space-check"><strong>${estimate} MB</strong><span>${s.duration?'Estimate for':'8 h with'} 100 findings</span></div>
-          <p>${s.storage ? 'This browser stores simulated readings, sounds, and images. Ask before you record anyone on the tablet.' : 'Browser storage is unavailable. Export before you close the page.'}</p>
+          <p>${s.storage ? 'This browser saves your switch settings and simulated sessions. Ask before you record anyone on the tablet.' : 'Browser storage is unavailable. Export before you close the page.'}</p>
         </aside>
       </div>
       <footer class="capture-buttons">${action('demo','Night demo · 8 h','sweep')+action('start','Start capture','rec','primary')}</footer>`;

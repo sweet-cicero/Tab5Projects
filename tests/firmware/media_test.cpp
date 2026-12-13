@@ -529,6 +529,8 @@ int main() {
     saved.end();
     init();
     waitWorker();
+    // The legacy grid fixtures need a hunt without optional media.
+    assert(setOptions({false, false, false}));
     checkThresholds();
     checkGrids();
     checkMedia();

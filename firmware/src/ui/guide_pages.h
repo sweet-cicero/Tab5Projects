@@ -47,12 +47,12 @@ constexpr const char* firstHunt[] = {
 
     "Choose what to save\n"
     "Ask everyone before you record.\n"
-    "Tap Options on Home.\n"
-    "Save motion frames starts ON.\n"
-    "Clips start up to 2 seconds before motion.\n"
-    "They end after about 2 seconds without\n"
-    "motion or when Capture ends.\n"
-    "Turn on Save sound clips. Tap Apply.",
+    "If anyone says no, do not record.\n"
+    "On Home, tap Options.\n"
+    "All three options start ON.\n"
+    "Tap a switch to turn it ON or OFF.\n"
+    "Tap Apply to save your choices.\n"
+    "Your choices stay until you change them.",
 
     "Start watching\n"
     "Back on Home, find Card ready.\n"
@@ -83,12 +83,12 @@ constexpr const char* firstHunt[] = {
 
     "Follow the wave\n"
     "Tap Motion replay on the Motion row.\n"
-    "Trails shows where the picture changed.\n"
     "Tap Before, At trigger, then After.\n"
     "At trigger means the moment of the clue.\n"
-    "Tap Camera to hide the trails.\n"
-    "A moving shadow can leave a trail too.\n"
-    "Our wave changed 24% of the picture.",
+    "Clips start up to 2 seconds before motion.\n"
+    "They end after about 2 seconds without\n"
+    "motion or when Capture ends.\n"
+    "The trails show where our hand moved.",
 
     "Solve the knock\n"
     "Tap Findings. Tap 2+ sensors.\n"
@@ -126,10 +126,10 @@ constexpr const char* firstHunt[] = {
     "Keep the light and tablet in place.\n"
     "Now you know what a quiet room does.",
 
-    "Hunt while you're away\n"
+    "Hunt while you are away\n"
     "Ask a grown-up to check the power.\n"
+    "Ask everyone before you record.\n"
     "Choose Until I stop for a longer hunt.\n"
-    "Check Options again for this hunt.\n"
     "Tap Arm all sensors. Leave the room.\n"
     "The trap keeps watching as it dims.\n"
     "Tap to wake it. Tap Stop and save.\n"
@@ -297,13 +297,13 @@ constexpr const char* guidePages[] = {
     "00 h 01 min gives you one minute.",
 
     "Choose what to save\n"
-    "On Home, tap Options. Ask before saving.\n"
-    "Save motion frames starts ON.\n"
-    "Turn it OFF to keep just the grid.\n"
-    "Photos and sound clips last one hunt.\n"
-    "Tap Apply to keep your choices.\n"
-    "A restart turns motion frames back ON.\n"
-    "With all OFF, you still get readings.",
+    "Ask everyone before you record.\n"
+    "On Home, tap Options.\n"
+    "All three options start ON.\n"
+    "For readings without pictures or sound,\n"
+    "turn all three switches OFF.\n"
+    "Tap Apply to save your choices.\n"
+    "Your choices stay until you change them.",
 
     "Start a hunt\n"
     "Look for Card ready on Home.\n"

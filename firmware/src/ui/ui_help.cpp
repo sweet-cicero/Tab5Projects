@@ -29,12 +29,12 @@ constexpr const char* home[] = {
 
     "Options\n"
     "Ask everyone before you record.\n"
-    "Save motion frames starts ON.\n"
-    "It saves images while motion continues.\n"
-    "Turn it off to keep just the motion grid.\n"
-    "The choice lasts until the next restart.\n"
-    "Photos and clips apply to one hunt.\n"
-    "Tap Apply to keep your choices.",
+    "All three options start ON.\n"
+    "Tap a switch to turn it ON or OFF.\n"
+    "For readings without pictures or sound,\n"
+    "turn all three switches OFF.\n"
+    "Tap Apply to save your choices.\n"
+    "Your choices stay until you change them.",
 
     "Alert limits\n"
     "For fewer alerts from a sensor, tap +.\n"

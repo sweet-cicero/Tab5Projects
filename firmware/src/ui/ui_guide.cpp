@@ -26,7 +26,7 @@ constexpr Lesson reference(int n) {
 
 constexpr Lesson huntSteps[] = {
     {Icon::Home, "One minute"},    {Icon::Pke, "Home"},      {Icon::Mic, "Sound"},
-    reference(2),                 reference(4),            {Icon::Grid, "Options"},
+    reference(2),                 reference(4),            reference(5),
     reference(6),                 reference(7),            {Icon::Folder, "Review"},
     reference(11),                reference(12),           {Icon::Mic, "Review"},
     {Icon::Pke, "Two tests"},     {Icon::Folder, "Review"}, reference(8),
@@ -75,7 +75,7 @@ struct Example {
         icon(Icon::Camera, 306, 332);
     }
 
-    void options(bool clips) const {
+    void options() const {
         const Icon icons[] = {Icon::Camera, Icon::Camera, Icon::Mic};
         const char* labels[] = {"Save motion frames", "Save photos", "Save sound clips"};
         for (int i = 0; i < 3; ++i) {
@@ -83,8 +83,7 @@ struct Example {
             ui_draw_inset(box(0, top, width, 86));
             icon(icons[i], 34, top + 43);
             text(70, top + 43, labels[i]);
-            const bool enabled = i == 0 || (i == 2 && clips);
-            button(394, top + 10, 132, enabled ? "ON" : "OFF", enabled);
+            button(394, top + 10, 132, "ON", true);
         }
         button(0, 299, 268, "Cancel");
         button(282, 299, 268, "Apply", true);
@@ -447,9 +446,6 @@ void Example::drawHunt(int step) const {
         text(60, 338, "Finding");
         text(543, 338, "19:31:30", gold, BM_FONT_40, BM_ALIGN_MID_RIGHT);
         break;
-    case 6:
-        options(true);
-        break;
     case 9:
         button(0, 0, 268, "Findings", true);
         button(282, 0, 268, "All readings");
@@ -547,7 +543,7 @@ void Example::draw(int lesson) const {
         button(282, 299, 268, "Use timer", true);
         break;
     case 5:
-        options(false);
+        options();
         break;
     case 6:
         row(30, "CAPTURE", "Card ready", green);

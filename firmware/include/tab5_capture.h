@@ -21,6 +21,14 @@ constexpr int MaxFindings = 8 * 3600 / MinThresholds.interval;
 Thresholds thresholds();
 bool setThresholds(const Thresholds &limits);
 
+struct Options {
+    bool motionFrames = true;
+    bool photos = true;
+    bool soundClips = true;
+};
+Options options();
+bool setOptions(const Options &value);
+
 enum class Phase : uint8_t { Idle, Starting, Running, Stopping, Done, Error };
 enum Source : uint16_t {
     Sound = 1, Vibration = 2, Motion = 4, Wifi = 8, Ble = 16,
@@ -82,7 +90,11 @@ struct Media {
 void init();
 void update();
 // Zero selects continuous capture. A true return value means the card task accepted the request.
-bool start(uint32_t seconds, bool photos = false, bool audio = false, bool motionFrames = false);
+bool start(uint32_t seconds, bool photos, bool audio = false, bool motionFrames = false);
+inline bool start(uint32_t seconds) {
+    const auto selected = options();
+    return start(seconds, selected.photos, selected.soundClips, selected.motionFrames);
+}
 // A one-minute sensor test uses memory only. Review shows the results once.
 bool testSensors();
 void stop();

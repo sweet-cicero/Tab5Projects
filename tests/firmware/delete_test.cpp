@@ -237,7 +237,7 @@ static void checkSingle() {
 }
 
 static void checkWhole() {
-    assert(start(8));
+    assert(start(8, false, false, false));
     run();
     assert(status().selected == 2 && fs::exists("GT/00000002/LOG.CSV"));
     reopen();

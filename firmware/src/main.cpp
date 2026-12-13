@@ -128,6 +128,9 @@ void setup() {
     Serial.setTxTimeoutMs(0);
 
     capture::init();
+    const auto options = capture::options();
+    Serial.printf("[TRACE] Capture options motion=%u photos=%u sound=%u\n",
+                  unsigned(options.motionFrames), unsigned(options.photos), unsigned(options.soundClips));
     ui_boot_run(ui_prepare_home);
     tab5_hal_update();
     capture::update();

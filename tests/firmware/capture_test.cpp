@@ -82,6 +82,7 @@ int main() {
     refresh();
     waitWorker();
     assert(!sessionCount() && !state.temporary);
+    assert(options().photos && options().soundClips && options().motionFrames);
     assert(start(10, true, true));
     waitWorker();
     assert(state.phase == Phase::Done);
@@ -115,6 +116,7 @@ int main() {
         assert(x != 255);
     assert(!reading(10, f));
     rtc.available = false;
+    assert(setOptions({false, false, false}));
     assert(start(9));
     waitWorker();
     assert(finding(0, f) && !f.audio && !f.photo && f.trail);

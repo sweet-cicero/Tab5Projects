@@ -17,6 +17,7 @@ static char timer[32] = "", screen[32] = "";
 static tab5_touch_state_t touch;
 static capture::Status state{};
 static capture::Thresholds savedLimits;
+static capture::Options savedChoices;
 static bool failSave, saveError, photos, clips, frames;
 static uint32_t duration;
 struct Label {
@@ -117,6 +118,12 @@ bool start(uint32_t seconds, bool savePhotos, bool saveClips, bool saveFrames) {
     return true;
 }
 Thresholds thresholds() { return savedLimits; }
+Options options() { return savedChoices; }
+bool setOptions(const Options &value) {
+    if (failSave) return false;
+    savedChoices = value;
+    return true;
+}
 bool setThresholds(const Thresholds &limits) {
     if (failSave) return false;
     savedLimits = limits;
@@ -404,8 +411,8 @@ static void checkLimits(bool portrait) {
     tap(portrait ? 198 : 950, optionsY);
     assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("Save motion frames"));
-    tap(x, y + 10);
-    tap(x, y + 96);
+    assert(labels.count("All three switches start ON."));
+    assert(savedChoices.photos && savedChoices.soundClips && savedChoices.motionFrames);
     tap(x + 156, y + 247);
 
     tap(limitsX, optionsY);
@@ -446,7 +453,7 @@ static void checkLimits(bool portrait) {
     assert(savedLimits.sound == 15 && savedLimits.vibration == 45 && savedLimits.motion == 10);
     assert(savedLimits.radio == 6 && savedLimits.interval == 8);
 
-    // The guide and alert limits must preserve the timer and consent for one capture.
+    // The guide and alert limits must preserve the timer and recording options.
     checkGuide();
     checkToolHelp();
     checkPortHelp();
@@ -454,16 +461,29 @@ static void checkLimits(bool portrait) {
     tap(armX, optionsY + 90);
     assert(duration == 3600 && photos && clips && frames);
     tap(armX, optionsY + 90);
-    assert(!photos && !clips && frames);
+    assert(photos && clips && frames);
 
     // Cancel must not change the next hunt. Apply keeps the choice across hunts.
     const int optionsX = portrait ? 198 : 950;
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
     tap(x - 156, y + 247);
-    assert(labels.count("Motion frames ON"));
+    assert(labels.count("Motion frames ON + photos + sound"));
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
+    failSave = true;
+    tap(x + 156, y + 247);
+    assert(ui_trace_panel() == TracePanel::Options);
+    assert(labels.count("The tablet could not save these choices."));
+    assert(savedChoices.motionFrames);
+    failSave = false;
+    tap(x + 156, y + 247);
+    assert(labels.count("Motion frames OFF + photos + sound"));
+    tap(armX, optionsY + 90);
+    assert(photos && clips && !frames);
+    tap(optionsX, optionsY);
+    tapLabel("Save photos");
+    tap(x, y + 96);
     tap(x + 156, y + 247);
     assert(labels.count("Motion frames OFF"));
     for (int i = 0; i < 2; ++i) {
@@ -472,8 +492,10 @@ static void checkLimits(bool portrait) {
     }
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
+    tap(x, y + 10);
+    tap(x, y + 96);
     tap(x + 156, y + 247);
-    assert(labels.count("Motion frames ON"));
+    assert(labels.count("Motion frames ON + photos + sound"));
 }
 
 int main() {

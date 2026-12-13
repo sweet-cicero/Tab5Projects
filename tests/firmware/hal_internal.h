@@ -11,7 +11,22 @@ struct Preferences {
     static inline uint8_t stored[32];
     static inline size_t length;
     static inline bool writable = true;
-    bool begin(const char *, bool readOnly) { return readOnly ? length != 0 : writable; }
+    static inline uint8_t media;
+    static inline bool hasMedia, failMediaWrite;
+    static inline unsigned mediaWrites;
+    bool begin(const char *, bool readOnly) { return readOnly ? length != 0 || hasMedia : writable; }
+    uint8_t getUChar(const char *key, uint8_t fallback) {
+        assert(!strcmp(key, "media1"));
+        return hasMedia ? media : fallback;
+    }
+    size_t putUChar(const char *key, uint8_t value) {
+        assert(!strcmp(key, "media1"));
+        if (!writable || failMediaWrite) return 0;
+        ++mediaWrites;
+        media = value;
+        hasMedia = true;
+        return sizeof(media);
+    }
     size_t getBytes(const char *, void *dest, size_t n) {
         if (n < length) return 0;
         memcpy(dest, stored, length);

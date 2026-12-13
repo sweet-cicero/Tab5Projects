@@ -152,6 +152,13 @@ Session sessions[MaxSessions];
 int sessionTotal;
 Review *cache;
 Thresholds limits;
+Options savedOptions;
+// One key keeps the three switches together if power fails during a write.
+constexpr char OptionsKey[] = "media1";
+constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4;
+constexpr uint8_t optionBits(const Options &v) {
+    return (v.motionFrames ? MotionBit : 0) | (v.photos ? PhotoBit : 0) | (v.soundClips ? SoundBit : 0);
+}
 std::atomic<uint32_t> legacyId;
 int loadedIndex = -1, loadingIndex = -1;
 unsigned loadedSlot;
@@ -271,6 +278,26 @@ void clearSensors() {
 } // namespace
 
 bool active() { return busy.load(); }
+
+Options options() {
+    Guard lock;
+    return savedOptions;
+}
+
+bool setOptions(const Options &value) {
+    if (active()) return false;
+    const uint8_t bits = optionBits(value);
+    if (bits == optionBits(options())) return true;
+    Preferences prefs;
+    if (!prefs.begin("ghosttrap", false)) return false;
+    const bool ok = prefs.putUChar(OptionsKey, bits) == sizeof(bits);
+    prefs.end();
+    if (ok) {
+        Guard lock;
+        savedOptions = value;
+    }
+    return ok;
+}
 
 Thresholds thresholds() {
     Guard lock;
@@ -2087,6 +2114,11 @@ void init() {
     if (requests) return;
     Preferences prefs;
     if (prefs.begin("ghosttrap", true)) {
+        const uint8_t bits = prefs.getUChar(OptionsKey, optionBits({}));
+        if (!(bits & ~(MotionBit | PhotoBit | SoundBit))) {
+            Guard lock;
+            savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit)};
+        }
         Thresholds saved;
         if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {
             Guard lock;

@@ -13,8 +13,9 @@ using capture::Session;
 enum class View { Scan, Open, Library, Findings, Readings, Motion, Photo, Trends };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends
+    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends, Mode, Seek
 };
+enum class Mode { Trails, Camera, Grid };
 enum class Playback { Idle, LoadSound, LoadPhoto, Playing };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
@@ -66,7 +67,9 @@ static bool latest, redraw, playing;
 static char error[96];
 static Target targets[28];
 static int targetCount;
-static UiRect grid;
+static UiRect grid, seekBar;
+static Mode mode;
+static bool seeking;
 static capture::Replay replay;
 static ReplayState replayState;
 static capture::Media media;
@@ -171,7 +174,12 @@ void pollMedia() {
         const ReplayState state = capture::pollMedia(media);
         if (state == ReplayState::Loading) return;
         if (playback == Playback::LoadPhoto) {
-            if (state != ReplayState::Ready || !media.pixels) mediaError = "Cannot read the photo. Check the card.";
+            if (state != ReplayState::Ready || !media.pixels) {
+                media = {};
+                mediaError = "Cannot read the photo. Check the card.";
+            } else if (view == View::Motion) {
+                mode = Mode::Trails;
+            }
         } else if (state != ReplayState::Ready || !media.samples) {
             mediaError = "Cannot read the sound clip. Check the card.";
         } else if (!tab5_audio_play_clip(media.samples.get(), media.count)) {
@@ -186,6 +194,29 @@ void pollMedia() {
     }
     playback = Playback::Idle;
     redraw = true;
+}
+
+void pollMotion() {
+    if (view != View::Motion || replayState != ReplayState::Loading) return;
+    replayState = capture::replay(matches[cursor].index, replay);
+    if (replayState == ReplayState::Loading) return;
+    redraw = true;
+    if (replayState != ReplayState::Ready) return;
+    // The card reader owns the recording. Reserve space for only the displayed frame.
+    if (replay.motionFrames) {
+        constexpr size_t bytes = capture::MotionWidth * capture::MotionHeight * sizeof(uint16_t);
+        media.pixels.reset((uint16_t*)heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (media.pixels) {
+            mode = Mode::Trails;
+            return;
+        }
+        replay.motionFrames = false;
+        mediaError = "Not enough memory for camera frames.";
+    }
+    if (selected.photo) {
+        mediaError = nullptr;
+        requestMedia(selected.at, false);
+    }
 }
 
 void span(char* out, unsigned t) {
@@ -777,53 +808,71 @@ void drawMotionControls(bool full) {
     ui_mark_rect_dirty(bar);
 }
 
+constexpr uint16_t TrailPast = BM_RGB565(0, 222, 255);
+constexpr uint16_t TrailNow = BM_RGB565(255, 162, 20);
+
+int motionValueY(int row) {
+    return ui_is_portrait() ? 915 + row * 55 : 351 + row * 58;
+}
+
 void drawMotion() {
-    bool port = ui_is_portrait();
+    const bool port = ui_is_portrait();
     detailTitle("MOTION REPLAY", selected.at);
-    if (replayState != ReplayState::Ready) {
-        if (replayState == ReplayState::Loading) center(g_fb_h / 2, "Loading the replay...", g_pal.primary);
-        else {
+    if (replayState != ReplayState::Ready || playback == Playback::LoadPhoto) {
+        if (replayState == ReplayState::Missing) {
             center(g_fb_h / 2, "Cannot read the replay. Check the card.", g_pal.alert);
             button(footer(), "Try again", Action::Motion, 0, Primary);
+        } else {
+            center(g_fb_h / 2, "Loading the replay...", g_pal.primary);
         }
         return;
     }
-    grid = port ? box(24, 276, 672, 392) : box(33, 158, 768, 448);
-    int x = port ? 24 : 841;
-    int y = port ? 730 : 199;
-    label(x, y, "IMAGE CHANGES", g_pal.primary, BM_FONT_24);
-    const char* fields[] = {"Time from trigger", "Motion", "Brightness"};
-    for (const char* field : fields) {
-        y += port ? 76 : 65;
-        label(x, y, field, g_pal.text_muted, BM_FONT_24);
-        bm_hline(x, y + 30, g_fb_w - footer().x - x, g_pal.line);
+    grid = port ? box(24, 276, 672, 392) : box(33, 158, 672, 392);
+    seekBar = box(grid.x, grid.y + grid.h + 4, grid.w, 54);
+    target(seekBar, Action::Seek);
+    const int x = port ? 24 : 737;
+    const int y = port ? 757 : 179;
+    const int width = g_fb_w - footer().x - x;
+    const bool still = media.pixels && !replay.motionFrames;
+    label(x, y, !media.pixels ? "GRID ONLY" : still ? "STILL PHOTO" : "CAMERA FRAMES", g_pal.primary, BM_FONT_24);
+    const char* info = !media.pixels ? (mediaError ? mediaError : "No camera image for this finding.") :
+                       still ? "The photo stays fixed as the trails move." : "Drag the time bar to inspect a frame.";
+    label(x, y + 34, info, g_pal.text_muted);
+    const UiRect modes = box(x, y + 62, width, 68);
+    const char* names[] = {"Trails", still ? "Photo" : "Camera", "Grid"};
+    for (int i = 0; i < 3; ++i) {
+        button(column(modes, i, 3), names[i], Action::Mode, i,
+               i == int(mode) ? Active : media.pixels ? Plain : Disabled);
     }
-    y += port ? 85 : 78;
-    label(x, y, "Bright cells show changes in the image.", g_pal.text_muted);
-    label(x, y + 32, "The grid cannot identify the cause.", g_pal.text_muted);
+    const char* fields[] = {"Time from trigger", "Motion", "Brightness"};
+    for (int i = 0; i < 3; ++i) {
+        label(x, motionValueY(i), fields[i], g_pal.text_muted, BM_FONT_24);
+        bm_hline(x, motionValueY(i) + 26, width, g_pal.line);
+    }
+    if (mode == Mode::Trails) {
+        const int legend = motionValueY(2) + 57;
+        bm_fill_circle(x + 7, legend, 7, ui_is_night_red() ? g_pal.primary : TrailNow);
+        label(x + 24, legend, "Current changes", g_pal.text_primary);
+        bm_fill_circle(x + 232, legend, 7, ui_is_night_red() ? g_pal.amber : TrailPast);
+        label(x + 249, legend, "Earlier changes", g_pal.text_primary);
+    }
     char rate[48];
     snprintf(rate, sizeof(rate), "Replay rate    %d frames per second", replay.fps);
-    label(x, y + 64, rate, g_pal.text_muted);
+    label(x, motionValueY(2) + 123, rate, g_pal.text_muted);
     drawMotionControls(true);
 }
 
 void drawMotionValue(int row, const char* text) {
-    const bool port = ui_is_portrait();
-    const int y = (port ? 730 : 199) + (row + 1) * (port ? 76 : 65);
+    const int y = motionValueY(row);
     const UiRect value = box(g_fb_w - footer().x - 148, y - 20, 148, 40);
     fill(value, g_pal.bg_ink);
     label(value.x + value.w - 2, y, text, g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
     ui_mark_rect_dirty(value);
 }
 
-void drawFrame(bool full) {
-    static capture::Frame previous;
-    static bool hadFrame;
-    capture::Frame frame;
-    const bool valid = capture::frame(matches[cursor].index, step, frame);
+void drawGrid(const capture::Frame& frame, const capture::Frame& previous, bool valid, bool reset) {
     const int unit = grid.w / 24;
     const uint16_t bg = ui_is_night_red() ? g_pal.bg_inset : BM_RGB565(7, 17, 20);
-    bool reset = full || hadFrame != valid;
     if (reset) {
         fill(grid, bg);
         if (!valid) {
@@ -856,21 +905,182 @@ void drawFrame(bool full) {
             if (!reset) ui_mark_rect_dirty(cell);
         }
     }
-    if (view == View::Motion) {
-        char text[20];
-        snprintf(text, sizeof(text), "%+.2f s", double(step - replay.trigger) / replay.fps);
-        drawMotionValue(0, text);
-        if (reset || (valid && frame.level != previous.level)) {
-            if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.level);
-            drawMotionValue(1, valid ? text : "-");
-        }
-        if (reset || (valid && frame.light != previous.light)) {
-            if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.light);
-            drawMotionValue(2, valid ? text : "-");
+}
+
+struct Trails {
+    // Keep the current and earlier intensities in separate 16-bit fields for interpolation.
+    uint32_t cells[24 * 14];
+
+    void collect(const capture::Frame& current) {
+        for (int i = 0; i < 336; ++i) cells[i] = current.cells[i];
+        // Read from the recording so a jump or a loop cannot leave trails from another time.
+        const int duration = (replay.fps * 3 + 3) / 4;
+        for (int age = 1; age <= duration && age <= step; ++age) {
+            capture::Frame earlier;
+            if (!capture::frame(matches[cursor].index, step - age, earlier)) continue;
+            const unsigned fade = (duration + 1 - age) * 256 / (duration + 1);
+            for (int i = 0; i < 336; ++i) {
+                const unsigned level = (earlier.cells[i] * fade) >> 8;
+                if (level > cells[i] >> 16) cells[i] = (cells[i] & 255) | (level << 16);
+            }
         }
     }
+
+    static uint32_t mix(uint32_t a, uint32_t b, unsigned part) {
+        return ((a * (256 - part) + b * part) >> 8) & 0x00ff00ff;
+    }
+
+    template<int Width, int Height>
+    void tint(uint16_t* out, const uint16_t* src, int y) const {
+        // Each sample describes the center of a cell. Extend the edge samples to the image border.
+        const int sy = ui_clampi((2 * y + 1) * 14 * 128 / Height - 128, 0, 13 * 256 - 1);
+        const auto* top = cells + (sy >> 8) * 24;
+        uint32_t row[24];
+        for (int i = 0; i < 24; ++i) row[i] = mix(top[i], top[i + 24], sy & 255);
+        const auto now = ui_is_night_red() ? g_pal.primary : TrailNow;
+        const auto past = ui_is_night_red() ? g_pal.amber : TrailPast;
+        for (int x = 0; x < Width; ++x) {
+            const int sx = ui_clampi((2 * x + 1) * 24 * 128 / Width - 128, 0, 23 * 256 - 1);
+            const int i = sx >> 8;
+            const uint32_t level = mix(row[i], row[i + 1], sx & 255);
+            const unsigned current = level & 255;
+            uint16_t pixel = src[x];
+            if (level >> 16) pixel = bm_blend565(past, pixel, (level >> 16) * (255 - current) / 320);
+            if (current) pixel = bm_blend565(now, pixel, current * 2 / 3);
+            out[x] = pixel;
+        }
+    }
+};
+
+// Clear the low bit of each RGB565 channel before the shift to prevent color bleed.
+inline uint16_t midpoint(uint16_t a, uint16_t b) {
+    return (a & b) + (((a ^ b) & 0xf7de) >> 1);
+}
+
+void drawCamera(const capture::Frame& frame, bool valid) {
+    constexpr int w = capture::MotionWidth, h = capture::MotionHeight;
+    constexpr int width = TAB5_CAM_PREVIEW_W, height = TAB5_CAM_PREVIEW_H;
+    static_assert(w * 4 == width && h * 4 == height);
+    const UiRect image = box(grid.x + 16, grid.y + 16, width, height);
+    uint16_t* out = bm_gfx_fb() + image.y * g_fb_w + image.x;
+    const auto* source = media.pixels.get();
+    const bool overlay = valid && mode == Mode::Trails;
+    static Trails trails;
+    if (overlay) trails.collect(frame);
+    if (!replay.motionFrames) {
+        if (!overlay) {
+            bm_blit_rgb565(image.x, image.y, width, height, source);
+        } else {
+            for (int y = 0; y < height; ++y) {
+                trails.tint<width, height>(out + y * g_fb_w, source + y * width, y);
+            }
+        }
+    } else {
+        // Tint the camera frame before enlargement. Two scan lines suffice for bilinear interpolation.
+        static uint16_t lines[2][width];
+        for (int y = 0; y <= h; ++y) {
+            auto* current = lines[y & 1];
+            auto* prior = lines[1 - (y & 1)];
+            if (y < h) {
+                uint16_t pixels[w];
+                const uint16_t* row = source + y * w;
+                if (overlay) {
+                    trails.tint<w, h>(pixels, row, y);
+                    row = pixels;
+                }
+                for (int i = 0; i < w; ++i) {
+                    const uint16_t a = row[i], b = row[i + 1 < w ? i + 1 : i];
+                    const uint16_t mid = midpoint(a, b);
+                    current[i * 4] = a;
+                    current[i * 4 + 1] = midpoint(a, mid);
+                    current[i * 4 + 2] = mid;
+                    current[i * 4 + 3] = midpoint(mid, b);
+                }
+            } else {
+                current = prior;
+            }
+            if (!y) continue;
+            for (int x = 0; x < width; ++x) {
+                const uint16_t a = prior[x], b = current[x], mid = midpoint(a, b);
+                out[x] = a;
+                out[g_fb_w + x] = midpoint(a, mid);
+                out[2 * g_fb_w + x] = mid;
+                out[3 * g_fb_w + x] = midpoint(mid, b);
+            }
+            out += 4 * g_fb_w;
+        }
+    }
+    ui_mark_rect_dirty(image);
+}
+
+void drawSeekBar() {
+    const int y = seekBar.y + seekBar.h / 2;
+    const int x = seekBar.x + 12;
+    const int width = seekBar.w - 24;
+    const int pos = step * width / (replay.steps - 1);
+    fill(seekBar, g_pal.bg_ink);
+    bm_fill_rect(x, y - 3, width, 6, g_pal.line);
+    bm_fill_rect(x, y - 3, pos, 6, g_pal.primary);
+    bm_fill_rect(x + replay.trigger * width / (replay.steps - 1) - 2, y - 13, 4, 26, g_pal.amber);
+    bm_fill_circle(x + pos, y, 10, g_pal.text_primary);
+    ui_mark_rect_dirty(seekBar);
+}
+
+void drawFrame(bool full) {
+    static capture::Frame previous;
+    static bool hadFrame, hadImage;
+    capture::Frame frame{};
+    const int index = matches[cursor].index;
+    const bool valid = capture::frame(index, step, frame);
+    const bool image = mode != Mode::Grid && media.pixels &&
+                       (!replay.motionFrames || capture::motionFrame(index, step, media.pixels.get()));
+    const bool reset = full || hadFrame != valid || hadImage != image;
+    if (image) {
+        if (reset) fill(grid, g_pal.bg_panel);
+        drawCamera(frame, valid);
+        if (reset) ui_mark_rect_dirty(grid);
+    } else {
+        drawGrid(frame, previous, valid, reset);
+    }
+    if (reset) {
+        const int x = ui_is_portrait() ? 24 : 737;
+        const int y = motionValueY(2) + 90;
+        const auto area = box(x, y - 14, g_fb_w - x - footer().x, 28);
+        fill(area, g_pal.bg_ink);
+        const char* text = !valid ? "No reading" :
+                           !image && mode != Mode::Grid ? "No camera frame. Grid for this step." :
+                           mode == Mode::Grid ? "Bright cells show changes in the image." :
+                           mode == Mode::Camera ? "Tap Trails to see the changes." :
+                           "The colors cannot identify the cause.";
+        label(x, y, text, g_pal.text_muted);
+        ui_mark_rect_dirty(area);
+    }
+    char text[20];
+    snprintf(text, sizeof(text), "%+.2f s", double(step - replay.trigger) / replay.fps);
+    drawMotionValue(0, text);
+    if (reset || (valid && frame.level != previous.level)) {
+        if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.level);
+        drawMotionValue(1, valid ? text : "-");
+    }
+    if (reset || (valid && frame.light != previous.light)) {
+        if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.light);
+        drawMotionValue(2, valid ? text : "-");
+    }
+    drawSeekBar();
     if (valid) previous = frame;
     hadFrame = valid;
+    hadImage = image;
+}
+
+void seek(int x) {
+    const int width = seekBar.w - 24;
+    const int pos = ui_clampi(x - seekBar.x - 12, 0, width);
+    const int next = (pos * (replay.steps - 1) + width / 2) / width;
+    if (!playing && next == step) return;
+    step = next;
+    playing = false;
+    drawFrame(false);
+    drawMotionControls(false);
 }
 
 void timelineTap(UiRect area, int x) {
@@ -900,7 +1110,9 @@ bool activate(const Target& item, int x) {
     redraw = true;
     int value = item.value;
     const bool stop = playback == Playback::Playing || playback == Playback::LoadSound;
-    if (item.action != Action::Star || filter == Starred) stopMedia();
+    const bool replayControl = item.action == Action::Mode || item.action == Action::Seek ||
+                               item.action == Action::Position || item.action == Action::Pause;
+    if (!replayControl && (item.action != Action::Star || filter == Starred)) stopMedia();
     switch (item.action) {
         case Action::Play:
             if (!stop) requestMedia(value, true);
@@ -937,8 +1149,17 @@ bool activate(const Target& item, int x) {
         case Action::Motion:
             view = View::Motion;
             replayState = ReplayState::Loading;
+            mode = Mode::Grid;
             playing = true;
             step = 0;
+            break;
+        case Action::Mode:
+            mode = Mode(value);
+            break;
+        case Action::Seek:
+            seeking = true;
+            seek(x);
+            redraw = false;
             break;
         case Action::Position:
         case Action::Pause:
@@ -962,6 +1183,7 @@ bool activate(const Target& item, int x) {
 void ui_review_close() {
     stopMedia();
     playing = false;
+    seeking = false;
 }
 
 void ui_review_open(bool openLatest) {
@@ -979,8 +1201,11 @@ void ui_review_open(bool openLatest) {
 }
 
 bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
+    if (!touch || !touch->primary_down || touch->primary_just_pressed || full) seeking = false;
     if (view == View::Scan || view == View::Open) {
         pollCard();
+    } else if (seeking) {
+        seek(touch->primary_x);
     } else if (!redraw && !full && touch && touch->primary_just_pressed) {
         for (int i = 0; i < targetCount; ++i) {
             const auto& item = targets[i];
@@ -991,11 +1216,8 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         }
     }
 
+    pollMotion();
     pollMedia();
-    if (view == View::Motion && replayState == ReplayState::Loading) {
-        replayState = capture::replay(matches[cursor].index, replay);
-        if (replayState != ReplayState::Loading) redraw = true;
-    }
 
     const bool bodyChanged = redraw || full;
     if (bodyChanged) {
@@ -1095,9 +1317,15 @@ const char* ui_review_help(int page) {
                    "For a saved clip, tap Play sound.\n"
                    "Select Findings to return to the list.";
         case View::Motion:
+            if (page == 1) return "Tap Trails to see current and earlier changes.\n"
+                                  "Tap Camera to see the frames without trails.\n"
+                                  "Tap Photo to see one still image.\n"
+                                  "Tap Grid to see changes in brightness.\n"
+                                  "A missing camera frame can have a grid.\n"
+                                  "No reading means the step has no grid.";
             if (page) return nullptr;
             return "Zero seconds marks the trigger.\n"
-                   "No reading means the step has no grid.\n"
+                   "Drag the time bar to inspect any step.\n"
                    "Select Before, At trigger, or After to stop.\n"
                    "Select Pause to keep the current grid.\n"
                    "Select Replay to continue.\n"

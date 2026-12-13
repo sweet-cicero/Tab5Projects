@@ -30,7 +30,7 @@ struct Status {
     // Timers count seconds across all eight-hour files. Only a successful card flush advances saved.
     uint32_t id, elapsed, duration, saved, findings;
     uint16_t available;
-    bool loading, mediaFull, temporary;
+    bool loading, mediaFull, temporary, motionFrames;
     uint32_t selected;
     char error[64];
 };
@@ -58,8 +58,10 @@ struct Frame {
 };
 
 enum class ReplayState { Loading, Ready, Missing };
+constexpr int MotionWidth = 160, MotionHeight = 90;
 struct Replay {
     int steps, fps, trigger;
+    bool motionFrames = false;
 };
 
 struct Media {
@@ -76,7 +78,7 @@ struct Media {
 void init();
 void update();
 // Zero selects continuous capture. A true return value means the card task accepted the request.
-bool start(uint32_t seconds, bool photos = false, bool audio = false);
+bool start(uint32_t seconds, bool photos = false, bool audio = false, bool motionFrames = false);
 // A one-minute sensor test uses memory only. Review shows the results once.
 bool testSensors();
 void stop();
@@ -96,6 +98,8 @@ bool timeline(uint8_t out[320]);  // Each bin contains the peak score or 255 for
 // Request a replay by finding index. Poll until the card worker finishes.
 ReplayState replay(int index, Replay &out);
 bool frame(int index, int step, Frame &out);
+// Supply space for MotionWidth * MotionHeight RGB565 pixels. A missing step leaves the buffer unchanged.
+bool motionFrame(int index, int step, uint16_t *out);
 void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]);
 // A new request replaces the previous request. Use elapsed seconds in the selected session.
 bool requestMedia(uint32_t at, bool audio);
@@ -107,7 +111,10 @@ void cancelMedia();
 void microphone(const int16_t *stereo, uint32_t frames);
 void acceleration(float x, float y, float z);
 bool needsPhoto();
-void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0);
+// If Capture needs only a small color frame, supply the grid levels and the frame together.
+bool needsMotionFrame();
+void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0,
+            const uint16_t *motionFrame = nullptr);
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
 // For Thermal, supply the lowest and highest temperatures in the same grid.
 void port(Source source, float value, float high = 0);

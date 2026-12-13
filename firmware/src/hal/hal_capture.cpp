@@ -32,8 +32,9 @@ constexpr int TestFindings = (60 + MinThresholds.interval - 1) / MinThresholds.i
 constexpr Replay CurrentReplay{60, 15, 30}, OldReplay{15, 4, 7};
 constexpr uint32_t GridRate = CurrentReplay.fps;
 constexpr uint64_t LogReserve = 8u << 20;
-// One complete set needs less than 1 MiB, including FAT32 cluster rounding.
+// The grid, photo, and audio need less than 1 MiB. A color replay needs another 2 MiB.
 constexpr uint64_t MediaReserve = LogReserve + (1u << 20);
+constexpr uint64_t MotionReserve = MediaReserve + (2u << 20);
 constexpr uint32_t Depth = 16, Rate = 16000;
 // A 256-frame block can span two seconds. Allow for a late microphone callback.
 constexpr uint32_t AudioSlot = Rate + 1024, ClipSamples = 5 * Rate;
@@ -69,6 +70,30 @@ struct Grid {
     uint32_t tick;
     Frame frame;
 };
+struct MotionImage {
+    uint16_t pixels[MotionWidth * MotionHeight];
+};
+struct MotionHeader {
+    char format[4];
+    uint32_t id, at, gridCrc;
+    uint16_t width, height, fps, steps;
+    uint64_t valid;
+};
+static_assert(sizeof(MotionHeader) == 32);
+static_assert(Width == 4 * MotionWidth && Height == 4 * MotionHeight);
+constexpr unsigned MotionSlots = 2 * CurrentReplay.steps;
+struct MotionSlot {
+    uint32_t tick;
+    bool pinned;
+};
+// Capture uses the two replay buffers as an eight-second ring.
+MotionImage *motionImages[2];
+uint64_t motionValid[2];
+MotionSlot motionSlots[MotionSlots];
+
+MotionImage &motionImage(unsigned pos) {
+    return motionImages[pos / CurrentReplay.steps][pos % CurrentReplay.steps];
+}
 enum class Command { Start, List, Open, Replay, Media };
 struct Request {
     Command command;
@@ -375,13 +400,18 @@ void port(Source source, float value, float high) {
     } else if (fresh || value < row.distanceMm) row.distanceMm = value;
 }
 
-// Compare small areas of fresh, unfiltered frames. Keep only change levels in the replay.
+// The camera can skip full color conversion when only the grid is necessary.
 bool needsPhoto() {
     Guard lock;
     return state.phase == Phase::Running && wantPhotos && !state.mediaFull;
 }
 
-void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) {
+bool needsMotionFrame() {
+    Guard lock;
+    return state.phase == Phase::Running && state.motionFrames && !wantPhotos && !state.mediaFull;
+}
+
+void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, const uint16_t *motionFrame) {
     static uint8_t background[24 * 14];
     static uint8_t lastOrientation;
     static uint32_t lastMs, lastGeneration, exposureMs;
@@ -427,7 +457,8 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
         background[i] = reset ? luma[i] :
             (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
     }
-    uint32_t second;
+    uint32_t second, tick;
+    unsigned pos = MotionSlots;
     bool copy;
     {
         Guard lock;
@@ -445,9 +476,20 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
         Interval *slot = interval(second);
         if (!slot) return;
         Finding &row = slot->row;
-        const uint32_t tick = ms * GridRate / 1000;
+        tick = ms * GridRate / 1000;
         Grid &grid = grids[tick % (Depth * GridRate)];
-        if (grid.tick != tick || grid.frame.level <= frame.level) grid = {tick, frame};
+        // Keep the same sample for the grid and image. Skip duplicate levels within one step.
+        if (grid.tick != tick || grid.frame.level < frame.level) {
+            grid = {tick, frame};
+            MotionSlot &image = motionSlots[tick % MotionSlots];
+            if (state.motionFrames && !image.pinned) {
+                image.tick = UINT32_MAX;
+                if (rgb565 || motionFrame) {
+                    image.pinned = true;
+                    pos = tick % MotionSlots;
+                }
+            }
+        }
         copy = rgb565 && wantPhotos && !state.mediaFull && (!(row.available & Motion) || row.motion < frame.level);
         if (!(row.available & Motion) || row.motion <= frame.level) {
             row.motion = frame.level;
@@ -455,6 +497,21 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation) 
         }
         row.available |= Motion;
         if (frame.level >= limits.motion) row.sources |= Motion;
+    }
+    if (pos < MotionSlots) {
+        uint16_t *dest = motionImage(pos).pixels;
+        if (motionFrame) {
+            memcpy(dest, motionFrame, sizeof(MotionImage));
+        } else {
+            // Match the small camera image when the user also wants a full photo.
+            for (int y = 0; y < MotionHeight; ++y) {
+                const uint16_t *src = rgb565 + (4 * y + 2) * Width + 2;
+                for (int x = 0; x < MotionWidth; ++x) *dest++ = src[4 * x];
+            }
+        }
+        Guard lock;
+        if (epoch == generation) motionSlots[pos].tick = tick;
+        motionSlots[pos].pinned = false;
     }
     if (copy && xSemaphoreTake(photoLock, 0) == pdTRUE) {
         Photo &p = photos[second % 3];
@@ -483,8 +540,8 @@ void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]) {
 }
 
 namespace {
-uint32_t crc(const void *data, size_t length) {
-    return esp_rom_crc32_le(0, static_cast<const uint8_t *>(data), length);
+uint32_t crc(const void *data, size_t length, uint32_t previous = 0) {
+    return esp_rom_crc32_le(previous, static_cast<const uint8_t *>(data), length);
 }
 
 bool writeBytes(FILE *file, const void *data, size_t length) {
@@ -617,6 +674,43 @@ bool loadGrid(uint32_t id, uint32_t at, Trail &trail) {
     return true;
 }
 
+MotionHeader motionHeader(uint32_t id, uint32_t at, uint32_t gridCrc, uint64_t valid) {
+    return {{'R', 'G', 'B', '1'}, id, at, gridCrc, MotionWidth, MotionHeight,
+            CurrentReplay.fps, CurrentReplay.steps, valid};
+}
+
+// Only the card worker writes an inactive replay buffer. An earlier display copy can still use it.
+uint64_t loadMotion(uint32_t id, uint32_t at, unsigned slot) {
+    if (legacyId.load() == id) return 0;
+    {
+        Guard lock;
+        for (int i = 0; i < CurrentReplay.steps; ++i)
+            if (motionSlots[slot * CurrentReplay.steps + i].pinned) return 0;
+    }
+    char path[48];
+    filePath(id, at, "RGB", path);
+    FILE *file = fopen(path, "rb");
+    if (!file) return 0;
+    const Trail &trail = cache->trails[slot];
+    MotionHeader header{};
+    bool ok = fread(&header, 1, sizeof(header), file) == sizeof(header) &&
+              header.valid && !(header.valid & ~trail.valid);
+    const MotionHeader expected = motionHeader(id, at, crc(&trail, sizeof(trail)), header.valid);
+    ok = ok && !memcmp(&header, &expected, sizeof(header)) &&
+         reserve(motionImages[slot], CurrentReplay.steps);
+    uint32_t sum = crc(&header, sizeof(header));
+    for (int i = 0; ok && i < CurrentReplay.steps; ++i) {
+        if (!(header.valid & (uint64_t(1) << i))) continue;
+        MotionImage &image = motionImages[slot][i];
+        ok = fread(&image, 1, sizeof(image), file) == sizeof(image);
+        if (ok) sum = crc(&image, sizeof(image), sum);
+    }
+    uint32_t check;
+    ok = ok && fread(&check, 1, sizeof(check), file) == sizeof(check) &&
+         sum == check && fgetc(file) == EOF && !ferror(file);
+    return fclose(file) == 0 && ok ? header.valid : 0;
+}
+
 uint32_t mediaSize(uint32_t id, uint32_t at, bool audio) {
     char path[48];
     mediaPath(id, at, audio, path);
@@ -703,7 +797,10 @@ bool readLog(Session &s, bool full) {
                 if (row.audio) row.audio = mediaSize(s.id, row.at, true) != 0;
                 if (row.trail && loadedIndex < 0) {
                     row.trail = loadGrid(s.id, row.at, cache->trails[0]);
-                    if (row.trail) loadedIndex = cache->count;
+                    if (row.trail) {
+                        motionValid[0] = loadMotion(s.id, row.at, 0);
+                        loadedIndex = cache->count;
+                    }
                 }
                 cache->indices[cache->count++] = row.at;
             }
@@ -800,6 +897,46 @@ FILE *newFile(Session &s) {
     return file;
 }
 
+bool saveMotion(uint32_t id, uint32_t at, uint32_t end, uint32_t gridCrc, uint64_t steps) {
+    if (freeSpace() < MotionReserve) return false;
+    uint64_t valid = 0;
+    // Pin only complete samples. A slow card must never make the camera wait.
+    {
+        Guard lock;
+        for (int i = 0; i < CurrentReplay.steps; ++i) {
+            const uint64_t bit = uint64_t(1) << i;
+            if (!(steps & bit)) continue;
+            const uint32_t tick = end + i - CurrentReplay.steps;
+            MotionSlot &slot = motionSlots[tick % MotionSlots];
+            if (slot.pinned || slot.tick != tick) continue;
+            slot.pinned = true;
+            valid |= bit;
+        }
+    }
+    if (!valid) return true;
+    char path[48];
+    filePath(id, at, "RGB", path);
+    FILE *file = fopen(path, "wb");
+    const MotionHeader header = motionHeader(id, at, gridCrc, valid);
+    uint32_t sum = crc(&header, sizeof(header));
+    bool ok = file && writeBytes(file, &header, sizeof(header));
+    for (int i = 0; i < CurrentReplay.steps; ++i) {
+        if (!(valid & (uint64_t(1) << i))) continue;
+        const unsigned pos = (end + i - CurrentReplay.steps) % MotionSlots;
+        if (ok) {
+            const MotionImage &image = motionImage(pos);
+            sum = crc(&image, sizeof(image), sum);
+            ok = writeBytes(file, &image, sizeof(image));
+        }
+        Guard lock;
+        motionSlots[pos].pinned = false;
+    }
+    if (!file) return false;
+    if (finish(file, ok && writeBytes(file, &sum, sizeof(sum)))) return true;
+    unlink(path);
+    return false;
+}
+
 bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
     const bool temporary = id == UINT32_MAX;
     Trail &trail = cache->trails[temporary ? cache->count : 0];
@@ -845,6 +982,11 @@ bool saveGrid(uint32_t id, uint32_t at, uint32_t second, Finding &row) {
     if (!file) return false;
     const uint32_t sum = crc(&trail, sizeof(trail));
     row.trail = finish(file, writeBytes(file, &trail, sizeof(trail)) && writeBytes(file, &sum, sizeof(sum)));
+    // Keep the grid and the log even if the optional color file cannot fit.
+    if (row.trail && status().motionFrames && !saveMotion(id, at, end, sum, trail.valid)) {
+        Guard lock;
+        state.motionFrames = false;
+    }
     return row.trail;
 }
 
@@ -952,6 +1094,7 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder)
     if (freeSpace() < MediaReserve) {
         Guard lock;
         state.mediaFull = true;
+        state.motionFrames = false;
         return true;
     }
     const int folder = row.at / 600;
@@ -984,6 +1127,11 @@ const char *record(uint32_t highest) {
         memset(cache->bins, 255, sizeof(cache->bins));
     }
     if (!temporary && mkdir(Root, 0775) && errno != EEXIST) return "Check the microSD card.";
+    if (status().motionFrames && (freeSpace() < MotionReserve ||
+        !reserve(motionImages[0], CurrentReplay.steps) || !reserve(motionImages[1], CurrentReplay.steps))) {
+        Guard lock;
+        state.motionFrames = false;
+    }
     memset(grids, 0xFF, sizeof(Grid) * Depth * GridRate);
     if (wantPhotos) {
         xSemaphoreTake(photoLock, portMAX_DELAY);
@@ -1015,6 +1163,7 @@ const char *record(uint32_t highest) {
                 firstPending = 0;
                 overflow = false;
                 memset(pending, 0, sizeof(pending));
+                for (auto &slot : motionSlots) slot.tick = UINT32_MAX;
                 clearSensors();
                 ++generation;
                 startUs = esp_timer_get_time();
@@ -1127,10 +1276,12 @@ void readReplay(int index) {
         slot = loadedSlot ^ 1;
     }
     const bool ok = loadGrid(id, at, cache->trails[slot]);
+    const uint64_t valid = ok ? loadMotion(id, at, slot) : 0;
     Guard lock;
     loadingIndex = -1;
     if (state.selected != id || busy.load() || state.loading) return;
     if (ok) {
+        motionValid[slot] = valid;
         loadedSlot = slot;
         loadedIndex = index;
     } else {
@@ -1296,7 +1447,7 @@ void init() {
     refresh();
 }
 
-static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool temporary) {
+static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames, bool temporary) {
     {
         Guard lock;
         if (state.loading || busy.load()) return false;
@@ -1305,6 +1456,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
         state.phase = Phase::Starting;
         state.duration = seconds;
         state.temporary = temporary;
+        state.motionFrames = motionFrames;
         wantPhotos = photosEnabled;
         wantAudio = audioEnabled;
         stopAt = 0;
@@ -1313,12 +1465,12 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
     return send({Command::Start, 0});
 }
 
-bool start(uint32_t seconds, bool photosEnabled, bool audioEnabled) {
-    return begin(seconds, photosEnabled, audioEnabled, false);
+bool start(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames) {
+    return begin(seconds, photosEnabled, audioEnabled, motionFrames, false);
 }
 
 bool testSensors() {
-    return begin(60, false, false, true);
+    return begin(60, false, false, false, true);
 }
 
 void stop() {
@@ -1445,7 +1597,10 @@ ReplayState replay(int index, Replay &out) {
             !cache->rows[cache->indices[index]].trail) return ReplayState::Missing;
         out = legacyId.load() == state.selected ? OldReplay : CurrentReplay;
         if (loadingIndex >= 0) return ReplayState::Loading;
-        if (state.temporary || loadedIndex == index) return ReplayState::Ready;
+        if (state.temporary || loadedIndex == index) {
+            out.motionFrames = !state.temporary && motionValid[loadedSlot];
+            return ReplayState::Ready;
+        }
         loadingIndex = index;
     }
     const Request request{Command::Replay, uint32_t(index)};
@@ -1463,6 +1618,23 @@ bool frame(int index, int step, Frame &out) {
     const Trail &trail = cache->trails[state.temporary ? index : loadedSlot];
     if (!(trail.valid & (uint64_t(1) << step))) return false;
     out = trail.steps[step];
+    return true;
+}
+
+bool motionFrame(int index, int step, uint16_t *out) {
+    if (!out || index < 0 || step < 0 || step >= CurrentReplay.steps) return false;
+    unsigned pos;
+    {
+        Guard lock;
+        if (!reviewReady() || state.temporary || loadedIndex != index ||
+            !(motionValid[loadedSlot] & (uint64_t(1) << step))) return false;
+        pos = loadedSlot * CurrentReplay.steps + step;
+        if (motionSlots[pos].pinned) return false;
+        motionSlots[pos].pinned = true;
+    }
+    memcpy(out, motionImage(pos).pixels, sizeof(MotionImage));
+    Guard lock;
+    motionSlots[pos].pinned = false;
     return true;
 }
 } // namespace capture

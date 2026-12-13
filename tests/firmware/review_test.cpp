@@ -1,14 +1,16 @@
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
 constexpr int MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2;
-static void *heap_caps_malloc(size_t size, int) { return malloc(size); }
+static bool failAllocation;
+static void *heap_caps_malloc(size_t size, int) { return failAllocation ? nullptr : malloc(size); }
 #include "ui_review.cpp"
 
 static uint32_t nowMs;
-static bool holdReplay, legacyLog;
+static bool holdReplay, legacyLog, cameraFrames;
 static int requestedStep, currentIndex, frameDraws;
 static std::vector<std::string> labels;
 static bool contains(const char *text) {
@@ -18,6 +20,10 @@ static bool contains(const char *text) {
 }
 
 int16_t g_fb_w = 1280, g_fb_h = 720;
+constexpr int ScreenPixels = TAB5_SCREEN_W * TAB5_SCREEN_H;
+constexpr uint16_t Guard = 0xf81f;
+static uint16_t screen[ScreenPixels + 2];
+uint16_t *bm_gfx_fb() { return screen + 1; }
 UiGhostPalette g_pal{};
 bool ui_is_night_red() { return false; }
 void ui_trace_icon(TraceIcon, int, int, uint16_t, uint16_t) {}
@@ -26,7 +32,12 @@ void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
     assert(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= g_fb_w && y + h <= g_fb_h);
 }
 void tab5_fb_mark_all_dirty() {}
-void bm_fill_rect(int16_t, int16_t, int16_t, int16_t, uint16_t) {}
+void bm_fill_rect(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t color) {
+    if (view != View::Motion) return;
+    assert(x >= 0 && y >= 0 && w >= 0 && h >= 0 && x + w <= g_fb_w && y + h <= g_fb_h);
+    for (int row = y; row < y + h; ++row)
+        std::fill_n(bm_gfx_fb() + row * g_fb_w + x, w, color);
+}
 void bm_draw_rect(int16_t, int16_t, int16_t, int16_t, uint16_t) {}
 void bm_fill_circle(int16_t, int16_t, int16_t, uint16_t) {}
 void bm_fill_triangle(int16_t, int16_t, int16_t, int16_t, int16_t, int16_t, uint16_t) {}
@@ -108,22 +119,36 @@ ReplayState replay(int index, Replay &out) {
     if (holdReplay) return ReplayState::Loading;
     if (index == 4) return ReplayState::Missing;
     currentIndex = index;
-    out = legacyLog ? Replay{15, 4, 7} : Replay{60, 15, 30};
+    out = legacyLog ? Replay{15, 4, 7, false} : Replay{60, 15, 30, cameraFrames};
     return ReplayState::Ready;
 }
 bool frame(int index, int frameStep, Frame &out) {
     assert(index == currentIndex && frameStep >= 0 && frameStep < (legacyLog ? 15 : 60));
-    ++frameDraws;
-    requestedStep = frameStep;
+    // Ignore the earlier frames that supply the trails.
+    if (frameStep == step) {
+        ++frameDraws;
+        requestedStep = frameStep;
+    }
     out = {};
     out.light = frameStep;
     out.level = frameStep / 4;
     out.cells[frameStep] = frameStep * 4;
+    if (frameStep == 30) out.cells[7 * 24 + 12] = 255;
     return frameStep != 1;
+}
+bool motionFrame(int index, int frameStep, uint16_t *out) {
+    assert(cameraFrames && !legacyLog && index == currentIndex);
+    assert(out && frameStep >= 0 && frameStep < 60);
+    if (frameStep == 1 || frameStep == 2) return false;
+    // The first and last rows distinguish a reversed image from a change in time.
+    constexpr int half = MotionWidth * MotionHeight / 2;
+    std::fill_n(out, half, 0x1200 + frameStep);
+    std::fill_n(out + half, half, 0x3400 + frameStep);
+    return true;
 }
 } // namespace capture
 
-static bool requestPending, requestAudio, rejectRequest, rejectClip, speakerActive, speakerFailed;
+static bool requestPending, requestAudio, rejectRequest, emptyPhoto, rejectClip, speakerActive, speakerFailed;
 static ReplayState cardResult;
 static int clipRequests, photoDraws;
 constexpr uint32_t SampleCount = 16000;
@@ -132,6 +157,7 @@ void bm_blit_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *
     assert(w == TAB5_CAM_PREVIEW_W && h == TAB5_CAM_PREVIEW_H);
     assert(x >= 0 && y >= UI_TOPBAR_H && x + w <= g_fb_w && y + h <= g_fb_h);
     assert(src[0] == PhotoColor && src[w * h - 1] == PhotoColor);
+    if (view == View::Motion) bm_fill_rect(x, y, w, h, PhotoColor);
     ++photoDraws;
 }
 
@@ -154,7 +180,7 @@ ReplayState pollMedia(Media &out) {
         out.samples.reset(static_cast<int16_t *>(calloc(out.count, sizeof(int16_t))));
         out.samples[0] = -130;
         out.samples[out.count - 1] = 72;
-    } else {
+    } else if (!emptyPhoto) {
         constexpr int pixels = TAB5_CAM_PREVIEW_W * TAB5_CAM_PREVIEW_H;
         out.pixels.reset(static_cast<uint16_t *>(malloc(pixels * sizeof(uint16_t))));
         for (int i = 0; i < pixels; ++i) out.pixels[i] = PhotoColor;
@@ -173,14 +199,16 @@ bool tab5_audio_clip_playing() { return speakerActive; }
 bool tab5_audio_clip_failed() { return speakerFailed; }
 void tab5_audio_stop_clip() { speakerActive = false; }
 
-static void tick(uint32_t ms = 10, int x = -1, int y = -1) {
+static void tick(uint32_t ms = 10, int x = -1, int y = -1, bool drag = false, bool full = false) {
     labels.clear();
     nowMs += ms;
     tab5_touch_state_t touch{};
-    touch.primary_just_pressed = touch.primary_down = x >= 0;
+    touch.primary_down = x >= 0;
+    touch.primary_just_pressed = touch.primary_down && !drag;
     touch.primary_x = x;
     touch.primary_y = y;
-    assert(!ui_review_frame(&touch, false));
+    assert(!ui_review_frame(&touch, full));
+    assert(screen[0] == Guard && screen[ScreenPixels + 1] == Guard);
     for (int i = 0; i < targetCount; ++i) {
         const auto &r = targets[i].area;
         assert(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0);
@@ -205,10 +233,31 @@ static void tap(Action action, int value = INT32_MIN) {
 
 static void openLatest(bool legacy) {
     legacyLog = legacy;
+    cameraFrames = !legacy;
     ui_review_open(true);
     tick();
     tick();
     assert(view == View::Findings && count == capture::findingCount());
+}
+
+static void checkImage(uint16_t top, uint16_t bottom) {
+    const auto image = box(grid.x + 16, grid.y + 16, TAB5_CAM_PREVIEW_W, TAB5_CAM_PREVIEW_H);
+    assert(image.x > 0 && image.y >= UI_TOPBAR_H);
+    assert(image.x + image.w < g_fb_w && image.y + image.h < g_fb_h);
+    // Check both edges of each row. A wrong stride can damage the next row.
+    const auto *row = bm_gfx_fb() + image.y * g_fb_w + image.x;
+    for (int y = 0; y < image.h; ++y, row += g_fb_w) {
+        const uint16_t expected = y < image.h / 2 ? top : bottom;
+        // The three scan lines before the color boundary contain a blend.
+        if (y <= image.h / 2 - 4 || y >= image.h / 2)
+            assert(row[0] == expected && row[image.w - 1] == expected);
+        assert(row[-1] != expected && row[image.w] != expected);
+    }
+}
+
+static uint16_t triggerPixel() {
+    // Cell (12, 7) changes only at the trigger.
+    return bm_gfx_fb()[(grid.y + 16 + 192) * g_fb_w + grid.x + 16 + 333];
 }
 
 static void checkMotion() {
@@ -224,19 +273,58 @@ static void checkMotion() {
     nowMs = UINT32_MAX - 100;
     tick();
     assert(contains(legacyLog ? "4 frames per second" : "15 frames per second"));
+    assert(mode == (legacyLog ? Mode::Grid : Mode::Trails) && !requestPending);
+    if (legacyLog) assert(!findTarget(Action::Mode, int(Mode::Camera)).w);
     assert(requestedStep == 0 && playing);
     // The clock wraps as the replay continues. A missing frame must leave a gap.
-    int gaps = 0;
+    int gaps = 0, missingImages = 0;
     for (int ms = 1; ms <= 1000 * steps / fps; ++ms) {
         tick(1);
         assert(requestedStep == ms * fps / 1000 % steps);
         if (contains("No reading")) ++gaps;
+        if (contains("No camera frame. Grid for this step.")) {
+            ++missingImages;
+            assert(step == 2);
+            assert(std::count(bm_gfx_fb(), bm_gfx_fb() + ScreenPixels, 0x1200) == 0);
+        }
     }
     assert(gaps == 1 && frameDraws == before + steps + 1);
+    assert(missingImages == (legacyLog ? 0 : 1));
+    const auto seek = findTarget(Action::Seek);
+    assert(seek.w > 0);
+    tick(1, seek.x + seek.w - 1, seek.y + seek.h / 2);
+    assert(step == steps - 1 && !playing);
+    tick(1, seek.x, seek.y + seek.h / 2, true);
+    assert(step == 0 && !playing);
+    tick();
+    tick(1, seek.x + seek.w - 1, seek.y + seek.h / 2, true);
+    assert(step == 0);
     tap(Action::Position, trigger);
     assert(!playing && requestedStep == trigger && contains("+0.00 s"));
     tick(1001);
     assert(requestedStep == trigger);
+    if (!legacyLog) {
+        assert(triggerPixel() != 0x3400 + trigger);
+        tap(Action::Mode, int(Mode::Camera));
+        assert(mode == Mode::Camera && !playing && step == trigger);
+        checkImage(0x1200 + trigger, 0x3400 + trigger);
+        assert(triggerPixel() == 0x3400 + trigger);
+        // A rotation must preserve the paused frame and use the new display stride.
+        for (int i = 0; i < 2; ++i) {
+            std::swap(g_fb_w, g_fb_h);
+            tick(50, -1, -1, false, true);
+            assert(mode == Mode::Camera && !playing && step == trigger);
+            checkImage(0x1200 + trigger, 0x3400 + trigger);
+        }
+        tap(Action::Position, trigger - steps / 3);
+        assert(step == 10 && !playing);
+        checkImage(0x1200 + 10, 0x3400 + 10);
+        tap(Action::Mode, int(Mode::Grid));
+        assert(mode == Mode::Grid && !playing && step == 10);
+        tap(Action::Mode, int(Mode::Trails));
+        assert(mode == Mode::Trails && !playing && step == 10);
+        tap(Action::Position, trigger);
+    }
     tap(Action::Pause);
     tick(1000);
     assert(playing && requestedStep == trigger + fps);
@@ -280,6 +368,54 @@ static void finishRequest(Action action, ReplayState result) {
     cardResult = result;
     tick();
     assert(!requestPending);
+}
+
+static void checkStillReplay() {
+    // If the camera frame does not fit, try the saved photo. Cancel before the read completes.
+    failAllocation = true;
+    cardResult = ReplayState::Loading;
+    tap(Action::Motion);
+    tick();
+    failAllocation = false;
+    assert(requestPending && !requestAudio);
+    tap(Action::Findings);
+    assert(!requestPending && !media.pixels);
+
+    cameraFrames = false;
+    rejectRequest = true;
+    tap(Action::Motion);
+    assert(!requestPending && mode == Mode::Grid);
+    tap(Action::Findings);
+    rejectRequest = false;
+    for (auto result : {ReplayState::Missing, ReplayState::Ready}) {
+        emptyPhoto = result == ReplayState::Ready;
+        finishRequest(Action::Motion, result);
+        assert(view == View::Motion && mode == Mode::Grid && !media.pixels);
+        assert(!findTarget(Action::Mode, int(Mode::Camera)).w);
+        tap(Action::Position, 30);
+        assert(step == 30 && !playing);
+        tap(Action::Findings);
+    }
+    emptyPhoto = false;
+    finishRequest(Action::Motion, ReplayState::Ready);
+    assert(mode == Mode::Trails && media.pixels);
+    tap(Action::Position, 30);
+    assert(!playing && step == 30 && triggerPixel() != PhotoColor);
+    tap(Action::Mode, int(Mode::Camera));
+    checkImage(PhotoColor, PhotoColor);
+    assert(triggerPixel() == PhotoColor);
+    tap(Action::Mode, int(Mode::Grid));
+    assert(mode == Mode::Grid && !playing);
+    tap(Action::Mode, int(Mode::Trails));
+    assert(mode == Mode::Trails && media.pixels && step == 30);
+    // A jump must remove the trail if the previous change is outside the history.
+    tap(Action::Pause);
+    tick(67);
+    assert(step == 31 && triggerPixel() != PhotoColor);
+    tap(Action::Position, 50);
+    assert(step == 50 && triggerPixel() == PhotoColor);
+    tap(Action::Findings);
+    assert(!media.pixels);
 }
 
 static void checkSound() {
@@ -367,7 +503,9 @@ int main() {
     for (bool portrait : {false, true}) {
         g_fb_w = portrait ? 720 : 1280;
         g_fb_h = portrait ? 1280 : 720;
+        std::fill_n(screen, ScreenPixels + 2, Guard);
         checkReadings();
+        checkStillReplay();
         checkSound();
         checkPhoto();
     }

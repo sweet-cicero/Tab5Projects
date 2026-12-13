@@ -7,6 +7,15 @@
 
 // Run a UI action or remove the card during a media read.
 static void (*duringRead)();
+static bool failMotionWrite, failMotionMemory, lowSpace;
+static size_t checkedWrite(const void *data, size_t size, size_t count, FILE *file) {
+    if (failMotionWrite && size * count == 28800) return 0;
+    return fwrite(data, size, count, file);
+}
+static void *checkedAlloc(size_t size, int caps) {
+    if (failMotionMemory && size == 1728000) return nullptr;
+    return heap_caps_malloc(size, caps);
+}
 static size_t checkedRead(void *data, size_t size, size_t count, FILE *file) {
     size_t n = fread(data, size, count, file);
     if (duringRead && size * count > 1000) {
@@ -17,7 +26,11 @@ static size_t checkedRead(void *data, size_t size, size_t count, FILE *file) {
     return n;
 }
 #define fread checkedRead
+#define fwrite checkedWrite
+#define heap_caps_malloc checkedAlloc
 #include "capture.cpp"
+#undef heap_caps_malloc
+#undef fwrite
 #undef fread
 
 using namespace capture;
@@ -38,7 +51,23 @@ void vTaskDelay(int ms) {
     uint8_t levels[24 * 14];
     memset(levels, 125, sizeof(levels));
     memset(levels, 255, rows * 24);
-    camera(needsPhoto() ? image : nullptr, levels);
+    if (lowSpace && second >= 4) SD_MMC.free = 10 << 20;
+    if (state.motionFrames) {
+        assert(needsPhoto() != needsMotionFrame());
+        const int tick = elapsedMs() * 15 / 1000;
+        static uint16_t small[MotionWidth * MotionHeight];
+        image[2 * Width + 2] = small[0] = tick;
+        image[(Height - 2) * Width + Width - 2] = small[MotionWidth * MotionHeight - 1] = 0xf800 | (tick & 31);
+        // Step 17 of the second replay has no color. Step 18 has no camera sample.
+        if (tick == 167) camera(nullptr, levels);
+        else if (tick != 168) {
+            if (needsMotionFrame()) camera(nullptr, levels, 0, small);
+            else camera(image, levels);
+        }
+    } else {
+        assert(!needsMotionFrame());
+        camera(needsPhoto() ? image : nullptr, levels);
+    }
     acceleration(0, 0, pulse ? 1.125f : 1.f);
     radio(false, true, 1, pulse ? -35 : -55);
     radio(true, true, 1, pulse ? -75 : -55);
@@ -129,7 +158,7 @@ static void checkGrids() {
 
     Replay clip;
     Frame g;
-    assert(replay(0, clip) == ReplayState::Ready);
+    assert(replay(0, clip) == ReplayState::Ready && !clip.motionFrames);
     assert(frame(0, clip.trigger, g) && g.level == 14);
     assert(replay(count, clip) == ReplayState::Missing);
     const int last = count - 1;
@@ -197,7 +226,7 @@ static void checkLegacyGrid() {
     Replay clip;
     Frame g;
     assert(findingCount() == 1 && replay(0, clip) == ReplayState::Ready);
-    assert(clip.steps == 15 && clip.fps == 4 && clip.trigger == 7);
+    assert(clip.steps == 15 && clip.fps == 4 && clip.trigger == 7 && !clip.motionFrames);
     assert(frame(0, 7, g) && g.level == 25 && g.light == 52);
     assert(!frame(0, 6, g) && !frame(0, 15, g));
 }
@@ -207,6 +236,9 @@ static void checkMedia() {
     assert(start(8, true, true));
     waitWorker();
     const uint32_t id = status().id;
+    char rgb[48];
+    filePath(id, 4, "RGB", rgb);
+    assert(!fs::exists(rgb));
     Media photo, clip;
     assert(!requestMedia(0, true) && !requestMedia(8, false));
     assert(requestMedia(4, false) && pollMedia(photo) == ReplayState::Loading);
@@ -294,6 +326,101 @@ static void checkMedia() {
     assert(clip.samples[clip.count - 1] == 12000);
 }
 
+static void checkMotionFrames() {
+    static uint16_t pixels[MotionWidth * MotionHeight];
+    Replay clip;
+    Frame grid;
+    char path[48];
+    auto gridOnly = [&] {
+        assert(replay(0, clip) == ReplayState::Ready && !clip.motionFrames);
+        assert(frame(0, 30, grid) && grid.level == 14);
+        assert(!motionFrame(0, 30, pixels));
+    };
+    auto fallback = [&] {
+        assert(start(8, false, false, true));
+        waitWorker();
+        assert(status().saved == 8 && !status().motionFrames && !status().mediaFull);
+        filePath(status().id, 4, "RGB", path);
+        assert(!fs::exists(path));
+        gridOnly();
+    };
+    failMotionMemory = true;
+    fallback();
+    failMotionMemory = false;
+    SD_MMC.free = (11 << 20) - 1;
+    fallback();
+    SD_MMC.free = 11 << 20;
+    lowSpace = true;
+    fallback();
+    lowSpace = false;
+    SD_MMC.free = 11 << 20;
+    failMotionWrite = true;
+    fallback();
+    failMotionWrite = false;
+
+    assert(start(16, false, false, true));
+    waitWorker();
+    const uint32_t id = status().id;
+    assert(status().motionFrames && findingCount() == 2);
+    Finding row;
+    assert(finding(0, row) && row.at == 4 && row.trail && !row.photo && !row.audio);
+    assert(!requestMedia(4, false) && !requestMedia(4, true));
+    filePath(id, 4, "RGB", path);
+    assert(fs::file_size(path) == 1728036);
+    assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
+    assert(!motionFrame(0, -1, pixels) && !motionFrame(0, 60, pixels) && !motionFrame(0, 0, nullptr));
+    for (int i = 0; i < clip.steps; ++i) {
+        assert(frame(0, i, grid) && motionFrame(0, i, pixels));
+        assert(pixels[0] == 30 + i);
+        assert(pixels[MotionWidth * MotionHeight - 1] == (0xf800 | ((30 + i) & 31)));
+    }
+    assert(replay(1, clip) == ReplayState::Loading);
+    assert(motionFrame(0, 30, pixels) && pixels[0] == 60);
+    waitWorker();
+    assert(replay(1, clip) == ReplayState::Ready && clip.motionFrames);
+    assert(!motionFrame(0, 30, pixels) && motionFrame(1, 30, pixels) && pixels[0] == 180);
+    assert(frame(1, 17, grid) && !motionFrame(1, 17, pixels) && pixels[0] == 180);
+    assert(!frame(1, 18, grid) && !motionFrame(1, 18, pixels));
+    assert(motionFrame(1, 19, pixels) && pixels[0] == 169);
+    char other[48];
+    filePath(id, 12, "RGB", other);
+    assert(fs::file_size(other) == 36 + 58 * 28800);
+
+    auto reopen = [&] {
+        assert(capture::open(id));
+        waitWorker();
+        gridOnly();
+    };
+    // A changed pixel, a different finding, a short file, or a missing file must preserve the grid.
+    {
+        std::fstream file(path, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekg(42);
+        const int old = file.get();
+        file.seekp(42);
+        file.put(char(old ^ 1));
+    }
+    reopen();
+    fs::copy_file(other, path, fs::copy_options::overwrite_existing);
+    reopen();
+    fs::resize_file(path, 12);
+    reopen();
+    fs::remove(path);
+    reopen();
+
+    SD_MMC.free = 100 << 20;
+    assert(start(8, true, false, true));
+    waitWorker();
+    assert(finding(0, row) && row.trail && row.photo && !row.audio);
+    assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
+    assert(motionFrame(0, 30, pixels) && pixels[0] == 60);
+    assert(pixels[MotionWidth * MotionHeight - 1] == (0xf800 | (60 & 31)));
+    assert(start(8));
+    waitWorker();
+    filePath(status().id, 4, "RGB", path);
+    assert(!fs::exists(path));
+    gridOnly();
+}
+
 int main() {
     Preferences saved;
     assert(saved.begin("ghosttrap", false));
@@ -304,6 +431,7 @@ int main() {
     checkThresholds();
     checkGrids();
     checkMedia();
+    checkMotionFrames();
     checkLegacyGrid();
     puts("Threshold, replay, and media checks passed");
 }

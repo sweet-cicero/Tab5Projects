@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <memory>
 
+struct CameraSource;
+
 namespace capture {
 
 struct Thresholds {
@@ -62,6 +64,8 @@ constexpr int MotionWidth = 160, MotionHeight = 90;
 struct Replay {
     int steps, fps, trigger;
     bool motionFrames = false;
+    bool streamed = false;
+    int first = 0, last = -1;
 };
 
 struct Media {
@@ -100,6 +104,8 @@ ReplayState replay(int index, Replay &out);
 bool frame(int index, int step, Frame &out);
 // Supply space for MotionWidth * MotionHeight RGB565 pixels. A missing step leaves the buffer unchanged.
 bool motionFrame(int index, int step, uint16_t *out);
+// Loading and Missing both leave the previous camera picture intact.
+ReplayState fetchMotionFrame(int index, int step, uint16_t *out);
 void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]);
 // A new request replaces the previous request. Use elapsed seconds in the selected session.
 bool requestMedia(uint32_t at, bool audio);
@@ -121,10 +127,10 @@ void cancelDelete();
 void microphone(const int16_t *stereo, uint32_t frames);
 void acceleration(float x, float y, float z);
 bool needsPhoto();
-// If Capture needs only a small color frame, supply the grid levels and the frame together.
+// Supply the grid and the small color frame together, even when photos are enabled.
 bool needsMotionFrame();
 void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0,
-            const uint16_t *motionFrame = nullptr);
+            const uint16_t *motionFrame = nullptr, const CameraSource *source = nullptr);
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
 // For Thermal, supply the lowest and highest temperatures in the same grid.
 void port(Source source, float value, float high = 0);

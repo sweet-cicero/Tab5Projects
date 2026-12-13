@@ -3,15 +3,6 @@
 #include "camera_view.h"
 #include "tab5_capture.h"
 
-struct CameraColors {
-    uint16_t red[256], green[256], blue[256];
-    uint8_t linear[256], corrected[256];
-
-    uint16_t pixel(uint8_t b, uint8_t g, uint8_t r) const {
-        return blue[b] | green[g] | red[r];
-    }
-};
-
 struct CameraStats {
     uint32_t red = 0, green = 0, blue = 0;
     uint32_t samples = 0, total = 0;
@@ -34,27 +25,15 @@ struct CameraStats {
     }
 };
 
-class CameraSamples {
-    static constexpr int Stride = 2 * TAB5_CAM_PREVIEW_W;
+class CameraSamples : public CameraSource {
+    static_assert(Stride == 2 * TAB5_CAM_PREVIEW_W);
     static constexpr int Width = capture::MotionWidth;
     static constexpr int Height = capture::MotionHeight;
     static_assert(Width * 4 == TAB5_CAM_PREVIEW_W && Height * 4 == TAB5_CAM_PREVIEW_H);
 
-    const uint8_t* raw;
-    const CameraView view;
-    const CameraColors& colors;
-
-    const uint8_t* block(int x, int y) const {
-        const int sx = view.portrait ? view.portraitX(y) : view.landscapeX(x);
-        const int sy = view.portrait ? view.portraitY(x) : view.landscapeY(y);
-        return raw + 2 * (sy * Stride + sx);
-    }
-
-    static uint8_t green(const uint8_t* p) { return (p[1] + p[Stride] + 1) / 2; }
-
 public:
     CameraSamples(const uint8_t* data, tab5_orientation_t angle, const CameraColors& table)
-        : raw(data), view(angle), colors(table) {}
+        : CameraSource{data, CameraView(angle), table} {}
 
     static int gridX(int col) { return (col * 2 + 1) * TAB5_CAM_PREVIEW_W / (24 * 8); }
     static int gridY(int row) { return (row * 2 + 1) * TAB5_CAM_PREVIEW_H / (14 * 8); }
@@ -87,8 +66,7 @@ public:
                 const int y = view.portrait ? j : i;
                 const uint8_t* first = block(x * 4, y * 4);
                 stats.meter(colors, first[0], green(first), first[Stride + 1]);
-                const uint8_t* center = block(x * 4 + 2, y * 4 + 2);
-                frame[y * Width + x] = colors.pixel(center[0], green(center), center[Stride + 1]);
+                if (frame) frame[y * Width + x] = pixel(x * 4 + 2, y * 4 + 2);
             }
         }
     }

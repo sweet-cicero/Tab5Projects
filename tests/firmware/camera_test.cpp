@@ -80,6 +80,14 @@ static void checkSamples(tab5_orientation_t angle) {
 
     CameraStats actual;
     const CameraSamples samples(raw, angle, colors);
+    // The card task must reproduce the full preview from the selected sensor frame.
+    for (int y = 0; y < 360; ++y) {
+        for (int x = 0; x < 640; ++x) assert(samples.pixel(x, y) == full[y * 640 + x]);
+    }
+    CameraStats photo;
+    samples.motionFrame(nullptr, photo);
+    assert(photo.total == expected.total && photo.samples == expected.samples);
+    assert(photo.red == expected.red && photo.green == expected.green && photo.blue == expected.blue);
     samples.motionFrame(small, actual);
     assert(actual.total == expected.total && actual.samples == expected.samples);
     assert(actual.low == expected.low && actual.high == expected.high);

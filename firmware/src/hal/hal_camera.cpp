@@ -821,34 +821,38 @@ static bool process_latest_csi_frame(bool run_ae) {
     }
 
     const auto angle = tab5_display_get_orientation();
-    const bool logging = capture::active();
-    if (logging && !capture::needsPhoto()) {
+    if (capture::active()) {
+        const bool photo = capture::needsPhoto();
+        const bool motion = capture::needsMotionFrame();
+        if (photo || motion) build_color_tables();
         uint8_t levels[24 * 14];
         const CameraSamples samples(s_csi_raw[idx], angle, s_colors);
         uint8_t mean = samples.measure(levels);
         uint16_t* motion_frame = nullptr;
-        if (capture::needsMotionFrame()) {
-            // Capture owns the camera. Reuse the color buffer for its smaller image.
-            s_cam.raw_rgb565 = nullptr;
-            motion_frame = s_raw_buf;
+        if (photo || motion) {
+            if (motion) {
+                // Capture owns the camera. Reuse the color buffer for its smaller image.
+                s_cam.raw_rgb565 = nullptr;
+                motion_frame = s_raw_buf;
+            }
             CameraStats stats;
-            build_color_tables();
             samples.motionFrame(motion_frame, stats);
             mean = update_meter(stats);
         }
+        // Keep the sensor buffer until Capture copies any selected photo.
+        capture::camera(nullptr, levels, angle, motion_frame, photo ? &samples : nullptr);
         portENTER_CRITICAL(&s_csi_mux);
         s_proc_idx = -1;
         portEXIT_CRITICAL(&s_csi_mux);
-        capture::camera(nullptr, levels, angle, motion_frame);
         if (run_ae) update_auto_exposure(mean);
         return true;
     }
     tab5_cam_filter_t cur_filter = s_cam.active_filter;
     const tab5_grove_ghost_state_t* grv = tab5_grove_ghost_get_state();
-    const bool direct = !logging && !(grv && grv->overlay_on_camera);
+    const bool direct = !(grv && grv->overlay_on_camera);
     const bool normal = direct && cur_filter == TAB5_CAM_FILTER_NORMAL;
     const bool glow = direct && cur_filter == TAB5_CAM_FILTER_NIGHT_MOTION;
-    const bool count_cols = !logging && ((s_cam.frame_count & 31u) == 0u);
+    const bool count_cols = (s_cam.frame_count & 31u) == 0u;
     const uint8_t mean_lin_g = demosaic_bggr_1280x720_to_640x360(s_csi_raw[idx], normal, glow, count_cols, angle);
 
     portENTER_CRITICAL(&s_csi_mux);
@@ -856,10 +860,8 @@ static bool process_latest_csi_frame(bool run_ae) {
     portEXIT_CRITICAL(&s_csi_mux);
 
     s_filter_dirty = false;
-    if (!logging) {
-        if (!normal && !glow) apply_camera_filter(cur_filter);
-        publish_preview();
-    }
+    if (!normal && !glow) apply_camera_filter(cur_filter);
+    publish_preview();
     s_cam.raw_rgb565     = glow ? nullptr : (normal ? s_filtered_buf : s_raw_buf);
     s_cam.available      = true;
     s_cam.streaming_live = true;
@@ -1062,12 +1064,20 @@ static void csi_worker_task(void* arg) {
     uint32_t last_isr_seen     = s_csi_isr_frames;
     uint32_t last_isr_adv_ms   = millis();
     uint32_t last_ae_ms        = 0;
+    bool recording             = false;
 
     while (true) {
+        // Give the camera priority over the card worker during Capture.
+        // Share priority 2 with audio. The touch task keeps priority 3.
+        const bool active = capture::active();
+        if (active != recording) {
+            recording = active;
+            vTaskPrioritySet(nullptr, recording ? 2 : 1);
+        }
         /* Keep index 3 == TAB5_SCREEN_CAMERA so CSI gating stays rock-solid */
         bool on_cam_screen = ((int)ui_get_active_screen() == 3);
         bool oneshot_req   = s_pending_oneshot;
-        bool want_active   = on_cam_screen || oneshot_req || capture::active();
+        bool want_active   = on_cam_screen || oneshot_req || recording;
 
         if (!want_active) {
             /* Put SC2356 into frame-synchronized LP-11 standby (0x0100=0x00) outside Camera screen:

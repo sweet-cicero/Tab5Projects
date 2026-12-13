@@ -1,4 +1,6 @@
 #include "tab5_capture.h"
+#include "camera_source.h"
+#include "motion_clip.h"
 #include "grove_tof.h"
 #include "hal_internal.h"
 
@@ -34,7 +36,7 @@ constexpr Replay CurrentReplay{60, 15, 30}, OldReplay{15, 4, 7};
 constexpr uint32_t GridRate = CurrentReplay.fps;
 constexpr uint32_t GridTolerance = 200;  // Thousandths of a replay step.
 constexpr uint64_t LogReserve = 8u << 20;
-// The grid, photo, and audio need less than 1 MiB. A color replay needs another 2 MiB.
+// Keep space for the next grid, photo, and audio. Check space every second of color recording.
 constexpr uint64_t MediaReserve = LogReserve + (1u << 20);
 constexpr uint64_t MotionReserve = MediaReserve + (2u << 20);
 constexpr uint32_t Depth = 16, Rate = 16000;
@@ -54,7 +56,8 @@ struct Review {
     Finding rows[Part];
     uint16_t indices[MaxFindings];
     // Keep the original file markers even if playback cannot open a file.
-    uint8_t recorded[MaxFindings], remove[MaxFindings];
+    uint8_t recorded[MaxFindings];
+    uint16_t remove[MaxFindings];
     uint32_t logCrc;
     bool complete;
     // A memory test keeps all its grids. Card sessions use two slots for asynchronous playback.
@@ -70,8 +73,16 @@ struct Interval {
 };
 struct Photo {
     uint32_t at;
-    uint16_t pixels[Width * Height];
+    CameraCrop view;
+    CameraColors colors;
+    bool raw;
+    union {
+        uint8_t bayer[4 * Width * Height];
+        uint16_t pixels[Width * Height];
+    };
 };
+// The card worker takes the selected slot and returns a spare without copying the image.
+unsigned photoSlots[] = {0, 1, 2, 3};
 struct Grid {
     uint32_t tick;
     Frame frame;
@@ -96,11 +107,28 @@ struct MotionSlot {
 MotionImage *motionImages[2];
 uint64_t motionValid[2];
 MotionSlot motionSlots[MotionSlots];
+ClipStep *recordingStep;
+
+// Keep one second on each side of the current second for trails and read-ahead.
+constexpr uint32_t PageSteps = GridRate;
+static_assert(ClipPartSteps % PageSteps == 0);
+struct ClipInfo {
+    uint32_t generation, id, at, steps, trigger;
+};
+struct ClipPage {
+    uint32_t generation, first;
+    ClipStep *data;
+    bool pinned;
+};
+ClipInfo clips[2];
+ClipPage pages[3];
+uint32_t clipGeneration;
+bool pageQueued;
 
 MotionImage &motionImage(unsigned pos) {
     return motionImages[pos / CurrentReplay.steps][pos % CurrentReplay.steps];
 }
-enum class Command { Start, List, Open, Replay, Media, Preview, Delete };
+enum class Command { Start, List, Open, Replay, Page, Media, Preview, Delete };
 struct Request {
     Command command;
     uint32_t id;
@@ -148,7 +176,7 @@ Interval pending[Depth];
 Grid *grids;
 Photo *photos;
 int16_t *pcm;
-uint32_t firstPending, stopAt, generation;
+uint32_t firstPending, stopAt, stopTick, generation;
 int64_t startUs;
 bool wantPhotos, wantAudio, overflow;
 Finding latest;
@@ -418,10 +446,11 @@ bool needsPhoto() {
 
 bool needsMotionFrame() {
     Guard lock;
-    return state.phase == Phase::Running && state.motionFrames && !wantPhotos && !state.mediaFull;
+    return state.phase == Phase::Running && state.motionFrames && !state.mediaFull;
 }
 
-void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, const uint16_t *motionFrame) {
+void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
+            const uint16_t *motionFrame, const CameraSource *source) {
     static uint8_t background[24 * 14];
     static uint8_t lastOrientation;
     static uint32_t lastMs, lastGeneration, exposureMs, lastTick = UINT32_MAX;
@@ -463,7 +492,22 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         frame.cells[i] = std::clamp((abs(diff) - 15) * 4, 0, 255);
     }
     frame.light = (sum * 100 + 42840) / (336 * 255);
-    reset |= now - exposureMs < 2000 || frame.light < 8 || std::max(brighter, darker) > 252;
+    reset |= now - exposureMs < 2000 || frame.light < 8;
+    if (!reset && std::max(brighter, darker) > 252) {
+        // Remove a common exposure change. Keep local movement visible during the adjustment.
+        static uint16_t shifts[511];
+        memset(shifts, 0, sizeof(shifts));
+        for (int i = 0; i < 336; ++i) ++shifts[luma[i] - background[i] + 255];
+        int shift = -255, middle = 168;
+        while (middle > shifts[shift + 255]) middle -= shifts[shift++ + 255];
+        changed = 0;
+        for (int i = 0; i < 336; ++i) {
+            background[i] = std::clamp(background[i] + shift, 0, 255);
+            const int diff = abs(luma[i] - background[i]);
+            changed += diff >= 24;
+            frame.cells[i] = std::clamp((diff - 15) * 4, 0, 255);
+        }
+    }
     for (int i = 0; i < 336; ++i) {
         background[i] = reset ? luma[i] :
             (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
@@ -475,14 +519,17 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         Guard lock;
         if (epoch != generation) return;
         if (reset) {
-            lastTick = UINT32_MAX;
             latest.available &= ~Motion;
-            return;
+            if (state.phase != Phase::Running || !state.motionFrames) {
+                lastTick = UINT32_MAX;
+                return;
+            }
+        } else {
+            frame.level = (changed * 100 + 168) / 336;
+            latest.motion = frame.level;
+            latest.light = frame.light;
+            publish(Motion, 2);
         }
-        frame.level = (changed * 100 + 168) / 336;
-        latest.motion = frame.level;
-        latest.light = frame.light;
-        publish(Motion, 2);
         uint64_t ms = elapsedMs();
         second = ms / 1000;
         Interval *slot = interval(second);
@@ -502,8 +549,9 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         lastTick = tick;
         Grid &grid = grids[tick % (Depth * GridRate)];
         // Keep the same sample for the grid and image. Skip duplicate levels within one step.
-        if (grid.tick != tick || grid.frame.level < frame.level) {
-            grid = {tick, frame};
+        if (grid.tick != tick || (!reset && grid.frame.level < frame.level)) {
+            // An exposure reset invalidates the detector, but the camera still has a real image.
+            if (!reset) grid = {tick, frame};
             MotionSlot &image = motionSlots[tick % MotionSlots];
             if (state.motionFrames && !image.pinned) {
                 image.tick = UINT32_MAX;
@@ -513,13 +561,16 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
                 }
             }
         }
-        copy = rgb565 && wantPhotos && !state.mediaFull && (!(row.available & Motion) || row.motion < frame.level);
-        if (!(row.available & Motion) || row.motion <= frame.level) {
-            row.motion = frame.level;
-            row.light = frame.light;
+        copy = !reset && (rgb565 || source) && wantPhotos && !state.mediaFull &&
+               (!(row.available & Motion) || row.motion < frame.level);
+        if (!reset) {
+            if (!(row.available & Motion) || row.motion <= frame.level) {
+                row.motion = frame.level;
+                row.light = frame.light;
+            }
+            row.available |= Motion;
+            if (frame.level >= limits.motion) row.sources |= Motion;
         }
-        row.available |= Motion;
-        if (frame.level >= limits.motion) row.sources |= Motion;
     }
     if (pos < MotionSlots) {
         uint16_t *dest = motionImage(pos).pixels;
@@ -537,8 +588,17 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation, 
         motionSlots[pos].pinned = false;
     }
     if (copy && xSemaphoreTake(photoLock, 0) == pdTRUE) {
-        Photo &p = photos[second % 3];
-        memcpy(p.pixels, rgb565, sizeof(p.pixels));
+        Photo &p = photos[photoSlots[second % 3]];
+        p.raw = source != nullptr;
+        if (source) {
+            // Save the exposure and crop with the frame. The camera can change both before the card write.
+            p.view = source->view;
+            p.colors = source->colors;
+            memcpy(p.bayer, source->raw, sizeof(p.bayer));
+        } else {
+            p.view = {};
+            memcpy(p.pixels, rgb565, sizeof(p.pixels));
+        }
         p.at = second;
         xSemaphoreGive(photoLock);
     }
@@ -565,6 +625,25 @@ void mediaPath(uint32_t id, uint32_t at, bool audio, char out[48]) {
 namespace {
 uint32_t crc(const void *data, size_t length, uint32_t previous = 0) {
     return esp_rom_crc32_le(previous, static_cast<const uint8_t *>(data), length);
+}
+
+const char *clipExtension(unsigned part) {
+    static constexpr const char *names[ClipParts] = {"RGB", "RG1", "RG2", "RG3", "RG4",
+                                                     "RG5", "RG6", "RG7", "RG8"};
+    return part < ClipParts ? names[part] : nullptr;
+}
+
+ClipHeader clipHeader(uint32_t id, uint32_t at, uint32_t gridCrc, uint16_t trigger, uint32_t first = 0) {
+    ClipHeader h{{'G','T','C','2'}, id, at, gridCrc, MotionWidth, MotionHeight,
+                 CurrentReplay.fps, trigger, first, {}, 0};
+    h.checksum = crc(&h, offsetof(ClipHeader, checksum));
+    return h;
+}
+
+bool validClipHeader(const ClipHeader &header, uint32_t id, uint32_t at, uint32_t first) {
+    if (header.trigger > CurrentReplay.trigger) return false;
+    const auto expected = clipHeader(id, at, header.gridCrc, header.trigger, first);
+    return memcmp(&header, &expected, sizeof(header)) == 0;
 }
 
 bool writeBytes(FILE *file, const void *data, size_t length) {
@@ -709,8 +788,34 @@ MotionHeader motionHeader(uint32_t id, uint32_t at, uint32_t gridCrc, uint64_t v
             CurrentReplay.fps, CurrentReplay.steps, valid};
 }
 
+// Inspect only the part headers. Ignore an incomplete last step after a power loss.
+ClipInfo inspectClip(uint32_t id, uint32_t at, uint32_t gridCrc) {
+    ClipInfo clip{};
+    for (unsigned part = 0; part < ClipParts; ++part) {
+        char path[48];
+        filePath(id, at, clipExtension(part), path);
+        struct stat info;
+        if (stat(path, &info) || !S_ISREG(info.st_mode) || info.st_size < int(sizeof(ClipHeader))) break;
+        const uint64_t bytes = info.st_size - sizeof(ClipHeader);
+        if (!bytes || bytes > ClipPartSteps * sizeof(ClipStep)) break;
+        FILE *file = fopen(path, "rb");
+        if (!file) break;
+        ClipHeader header;
+        const bool read = fread(&header, 1, sizeof(header), file) == sizeof(header);
+        if (fclose(file) || !read || !validClipHeader(header, id, at, clip.steps) ||
+            header.gridCrc != gridCrc || (part && header.trigger != clip.trigger)) break;
+        clip.trigger = header.trigger;
+        clip.steps += bytes / sizeof(ClipStep);
+        if (bytes < ClipPartSteps * sizeof(ClipStep)) break;
+    }
+    if (clip.steps <= clip.trigger || clip.steps > Part * GridRate + clip.trigger) return {};
+    if (++clipGeneration == 0) ++clipGeneration;
+    return {clipGeneration, id, at, clip.steps, clip.trigger};
+}
+
 // Only the card worker writes an inactive replay buffer. An earlier display copy can still use it.
 uint64_t loadMotion(uint32_t id, uint32_t at, unsigned slot) {
+    clips[slot] = {};
     if (legacyId.load() == id) return 0;
     {
         Guard lock;
@@ -725,6 +830,11 @@ uint64_t loadMotion(uint32_t id, uint32_t at, unsigned slot) {
     MotionHeader header{};
     bool ok = fread(&header, 1, sizeof(header), file) == sizeof(header) &&
               header.valid && !(header.valid & ~trail.valid);
+    if (!memcmp(header.format, "GTC2", 4)) {
+        fclose(file);
+        clips[slot] = inspectClip(id, at, crc(&trail, sizeof(trail)));
+        return 0;
+    }
     const MotionHeader expected = motionHeader(id, at, crc(&trail, sizeof(trail)), header.valid);
     ok = ok && !memcmp(&header, &expected, sizeof(header)) &&
          reserve(motionImages[slot], CurrentReplay.steps);
@@ -942,73 +1052,160 @@ FILE *newFile(Session &s) {
     return file;
 }
 
-bool saveMotion(uint32_t id, const Finding &row, uint32_t end, uint32_t gridCrc, uint64_t valid) {
+// Only the card worker owns the output file. The camera never waits for a card write.
+struct MotionRecording {
+    FILE *file = nullptr;
+    uint32_t id, at, gridCrc, firstTick, triggerTick, nextTick, quietEnd;
     char path[48];
-    filePath(id, row.at, "RGB", path);
-    // Release all pinned frames even if the grid write failed or the card is full.
-    FILE *file = row.trail && freeSpace() >= MotionReserve ? fopen(path, "wb") : nullptr;
-    const MotionHeader header = motionHeader(id, row.at, gridCrc, valid);
-    uint32_t sum = crc(&header, sizeof(header));
-    bool ok = file && writeBytes(file, &header, sizeof(header));
-    for (int i = 0; i < CurrentReplay.steps; ++i) {
-        if (!(valid & (uint64_t(1) << i))) continue;
-        const unsigned pos = (end + i - CurrentReplay.steps) % MotionSlots;
-        if (ok) {
-            const MotionImage &image = motionImage(pos);
-            sum = crc(&image, sizeof(image), sum);
-            ok = writeBytes(file, &image, sizeof(image));
+
+    void disable() {
+        if (file) {
+            fclose(file);
+            file = nullptr;
+            // Keep complete steps after a short write. Review ignores an incomplete final step.
+            if (nextTick <= triggerTick || (nextTick - firstTick) % ClipPartSteps == 0) unlink(path);
         }
         Guard lock;
-        motionSlots[pos].pinned = false;
+        state.motionFrames = false;
     }
-    if (!file) return false;
-    if (finish(file, ok && writeBytes(file, &sum, sizeof(sum)))) return true;
-    unlink(path);
-    return false;
-}
 
-bool saveGrid(uint32_t id, uint32_t second, Finding &row) {
+    void close() {
+        if (!file) return;
+        const bool ok = finish(file, true);
+        file = nullptr;
+        if (!ok) disable();
+    }
+
+    void openPart() {
+        close();
+        const uint32_t step = nextTick - firstTick;
+        const char *extension = clipExtension(step / ClipPartSteps);
+        if (!extension || !status().motionFrames || freeSpace() < MotionReserve) {
+            disable();
+            return;
+        }
+        filePath(id, at, extension, path);
+        file = fopen(path, "wb");
+        const auto header = clipHeader(id, at, gridCrc, triggerTick - firstTick, step);
+        if (!file || !writeBytes(file, &header, sizeof(header))) disable();
+    }
+
+    void begin(uint32_t session, uint32_t second, uint32_t sum, uint32_t trigger) {
+        id = session;
+        at = second;
+        gridCrc = sum;
+        triggerTick = trigger;
+        nextTick = firstTick = trigger - std::min<uint32_t>(trigger, CurrentReplay.trigger);
+        quietEnd = trigger + 2 * GridRate + 1;
+        openPart();
+    }
+
+    void drain(uint32_t end, uint64_t *pinned = nullptr) {
+        while (file && nextTick < end) {
+            const uint32_t step = nextTick - firstTick;
+            if (step && step % ClipPartSteps == 0) {
+                openPart();
+                if (!file) return;
+            } else if (step && step % GridRate == 0) {
+                if (!status().motionFrames || freeSpace() < MotionReserve) {
+                    if (nextTick > triggerTick) close();
+                    disable();
+                    return;
+                }
+                if (step % (5 * GridRate) == 0 && !flush(file)) {
+                    disable();
+                    return;
+                }
+            }
+            const unsigned pos = nextTick % MotionSlots;
+            const bool held = pinned && step < 64 && (*pinned & (uint64_t(1) << step));
+            ClipStep &sample = *recordingStep;
+            memset(&sample, 0, offsetof(ClipStep, pixels));
+            sample.step = step;
+            {
+                Guard lock;
+                const Grid &grid = grids[nextTick % (Depth * GridRate)];
+                if (grid.tick == nextTick) {
+                    sample.grid = grid.frame;
+                    sample.flags |= 2;
+                }
+                MotionSlot &slot = motionSlots[pos];
+                if (held || (!slot.pinned && slot.tick == nextTick)) {
+                    slot.pinned = true;
+                    sample.flags |= 1;
+                }
+            }
+            if (sample.flags & 1) {
+                memcpy(sample.pixels, motionImage(pos).pixels, sizeof(sample.pixels));
+                if (held) *pinned &= ~(uint64_t(1) << step);
+                Guard lock;
+                motionSlots[pos].pinned = false;
+            } else {
+                // Keep the time of a missed frame without copying an earlier image.
+                memset(sample.pixels, 0, sizeof(sample.pixels));
+            }
+            sample.checksum = crc(&sample, offsetof(ClipStep, checksum));
+            if (!writeBytes(file, &sample, sizeof(sample))) {
+                disable();
+                return;
+            }
+            if (sample.grid.level >= (limits.motion + 1) / 2)
+                quietEnd = nextTick + 2 * GridRate + 1;
+            if (++nextTick >= quietEnd) close();
+        }
+    }
+};
+
+bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recording = nullptr) {
     const bool temporary = id == UINT32_MAX;
+    const bool color = recording && status().motionFrames;
     Trail &trail = cache->trails[temporary ? cache->count : 0];
     memset(&trail, 0, sizeof(trail));
-    // Put the strongest change in the middle of a four-second replay.
+    // Color recording starts before the first crossing. A grid-only replay centers the largest change.
     uint32_t trigger = second * GridRate;
+    const int threshold = color ? std::min(limits.motion, int(row.motion)) : int(row.motion);
     for (uint32_t i = 0; i < GridRate; ++i) {
         Guard lock;
         uint32_t tick = second * GridRate + i;
         const Grid &grid = grids[tick % (Depth * GridRate)];
-        if (grid.tick == tick && grid.frame.level == row.motion) {
+        if (grid.tick == tick && grid.frame.level >= threshold) {
             trigger = tick;
             break;
         }
     }
     const uint32_t end = trigger + CurrentReplay.steps - CurrentReplay.trigger;
+    uint32_t available = std::min(end, (second - row.at + Part) * GridRate);
     while (true) {
         {
             Guard lock;
-            uint64_t ms = elapsedMs();
-            // Allow the last camera sample to arrive within the same tolerance.
-            if (state.phase != Phase::Running || ms * GridRate >= uint64_t(end) * 1000 + GridTolerance ||
+            if (state.duration) available = std::min(available, state.duration * GridRate);
+            if (state.phase != Phase::Running) {
+                available = std::min(available, stopTick);
+                break;
+            }
+            const uint64_t ms = elapsedMs();
+            if (ms * GridRate >= uint64_t(available) * 1000 + GridTolerance ||
                 (state.duration && ms / 1000 >= state.duration)) break;
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
-    const bool color = !temporary && status().motionFrames;
-    uint64_t valid = 0;
+    uint64_t pinned = 0;
     for (int i = 0; i < CurrentReplay.steps; ++i) {
         if (end + i < CurrentReplay.steps) continue;
-        uint32_t tick = end + i - CurrentReplay.steps;
+        const uint32_t tick = end + i - CurrentReplay.steps;
+        if (tick >= available) break;
         Guard lock;
-        const Grid &grid = grids[tick % (Depth * GridRate)];
-        if (grid.tick != tick) continue;
-        trail.steps[i] = grid.frame;
         const uint64_t bit = uint64_t(1) << i;
-        trail.valid |= bit;
-        // Pin the matching image before a slow grid write can let the ring wrap.
+        const Grid &grid = grids[tick % (Depth * GridRate)];
+        if (grid.tick == tick) {
+            trail.steps[i] = grid.frame;
+            trail.valid |= bit;
+        }
+        // Pin the initial images before the grid write. Exposure resets can leave a real image without a grid.
         MotionSlot &slot = motionSlots[tick % MotionSlots];
         if (color && !slot.pinned && slot.tick == tick) {
             slot.pinned = true;
-            valid |= bit;
+            pinned |= bit;
         }
     }
     if (temporary) {
@@ -1020,10 +1217,16 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row) {
     FILE *file = trail.valid ? fopen(path, "wb") : nullptr;
     const uint32_t sum = crc(&trail, sizeof(trail));
     row.trail = file && finish(file, writeBytes(file, &trail, sizeof(trail)) && writeBytes(file, &sum, sizeof(sum)));
-    // Keep the grid and the log even if the optional color file cannot fit.
-    if (color && (!valid || !saveMotion(id, row, end, sum, valid))) {
+    if (color) {
+        if (row.trail && pinned) {
+            recording->begin(id, row.at, sum, trigger);
+            recording->drain(available, &pinned);
+        } else {
+            recording->disable();
+        }
         Guard lock;
-        state.motionFrames = false;
+        for (int i = 0; i < CurrentReplay.steps; ++i)
+            if (pinned & (uint64_t(1) << i)) motionSlots[(end + i - CurrentReplay.steps) % MotionSlots].pinned = false;
     }
     return !trail.valid || row.trail;
 }
@@ -1063,9 +1266,9 @@ void audioHeader(uint8_t (&header)[44], uint32_t samples) {
 
 bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
     if (xSemaphoreTake(photoLock, pdMS_TO_TICKS(100)) != pdTRUE) return true;
-    Photo &p = photos[second % 3];
+    Photo &p = photos[photoSlots[second % 3]];
     const bool ready = p.at == second;
-    if (ready) memcpy(photos[3].pixels, p.pixels, sizeof(p.pixels));
+    if (ready) std::swap(photoSlots[second % 3], photoSlots[3]);
     xSemaphoreGive(photoLock);
     if (!ready) return true;
     char path[48];
@@ -1075,13 +1278,14 @@ bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
     uint8_t header[54];
     photoHeader(header);
     bool ok = writeBytes(file, header, sizeof(header));
+    const CameraSource source{p.raw ? p.bayer : nullptr, p.view, p.colors};
     uint8_t line[Width * 3];
     for (int y = Height - 1; y >= 0 && ok; --y) {
-        const uint16_t *src = photos[3].pixels + y * Width;
         for (int x = 0; x < Width; ++x) {
-            line[x * 3] = (src[x] & 31) * 255 / 31;
-            line[x * 3 + 1] = ((src[x] >> 5) & 63) * 255 / 63;
-            line[x * 3 + 2] = (src[x] >> 11) * 255 / 31;
+            const uint16_t pixel = p.raw ? source.pixel(x, y) : p.pixels[y * Width + x];
+            line[x * 3] = (pixel & 31) * 255 / 31;
+            line[x * 3 + 1] = ((pixel >> 5) & 63) * 255 / 63;
+            line[x * 3 + 2] = (pixel >> 11) * 255 / 31;
         }
         ok = writeBytes(file, line, sizeof(line));
     }
@@ -1124,7 +1328,7 @@ bool saveAudio(uint32_t id, uint32_t second, Finding &row) {
     return row.audio;
 }
 
-bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder) {
+bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder, MotionRecording &recording) {
     const bool grid = row.sources & Motion;
     const bool clip = wantAudio && (row.available & Sound);
     const bool photo = wantPhotos && (row.available & Motion);
@@ -1145,11 +1349,13 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder)
     // Copy the photo before the replay waits for the two seconds after the trigger.
     if (photo && !savePhoto(s.id, second, row)) return false;
     if (clip && !saveAudio(s.id, second, row)) return false;
-    if (grid && !saveGrid(s.id, second, row)) return false;
+    if (grid && !saveGrid(s.id, second, row, &recording)) return false;
     return true;
 }
 
 void endSampling(uint32_t target) {
+    if (state.phase != Phase::Stopping)
+        stopTick = std::min<uint64_t>(uint64_t(target) * GridRate, (elapsedMs() * GridRate + 999) / 1000);
     state.phase = Phase::Stopping;
     state.elapsed = stopAt = target;
 }
@@ -1166,18 +1372,21 @@ const char *record(uint32_t highest) {
     }
     if (!temporary && mkdir(Root, 0775) && errno != EEXIST) return "Check the microSD card.";
     if (status().motionFrames && (freeSpace() < MotionReserve ||
-        !reserve(motionImages[0], CurrentReplay.steps) || !reserve(motionImages[1], CurrentReplay.steps))) {
+        !reserve(motionImages[0], CurrentReplay.steps) || !reserve(motionImages[1], CurrentReplay.steps) ||
+        !reserve(recordingStep))) {
         Guard lock;
         state.motionFrames = false;
     }
     memset(grids, 0xFF, sizeof(Grid) * Depth * GridRate);
     if (wantPhotos) {
         xSemaphoreTake(photoLock, portMAX_DELAY);
-        for (int i = 0; i < 3; ++i) photos[i].at = UINT32_MAX;
+        for (int i = 0; i < 4; ++i) photos[i].at = UINT32_MAX;
         xSemaphoreGive(photoLock);
     }
     uint32_t second = 0;
     uint32_t nextEvent = 0;
+    bool continuing = false;
+    MotionRecording recording{};
     PortLevels levels{};
     const uint32_t duration = status().duration;
     for (;;) {
@@ -1215,12 +1424,17 @@ const char *record(uint32_t highest) {
         while (part.elapsed < Part) {
             Finding row{};
             float spotHighC = 0;
-            uint32_t target;
+            uint32_t target, completeTicks;
             {
                 Guard lock;
-                target = elapsedMs() / 1000;
+                const uint64_t ms = elapsedMs();
+                target = ms / 1000;
+                completeTicks = ms * GridRate > GridTolerance ? (ms * GridRate - GridTolerance) / 1000 : 0;
                 if (duration && target >= duration && state.phase == Phase::Running) endSampling(duration);
-                if (state.phase == Phase::Stopping) target = stopAt;
+                if (state.phase == Phase::Stopping) {
+                    target = stopAt;
+                    completeTicks = stopTick;
+                }
                 done = state.phase == Phase::Stopping && second >= target;
                 if (overflow || target - second > Depth) error = "The microSD card is too slow.";
                 if (second < target && !error) {
@@ -1233,6 +1447,8 @@ const char *record(uint32_t highest) {
                 }
             }
             if (done || error) break;
+            // Drain only complete samples. Leave the current camera step open for a stronger change.
+            if (recording.file) recording.drain(std::min(completeTicks, (second + 1) * GridRate));
             if (second == target) {
                 vTaskDelay(pdMS_TO_TICKS(50));
                 continue;
@@ -1240,14 +1456,17 @@ const char *record(uint32_t highest) {
             row.at = part.elapsed;
             levels.check(row, spotHighC);
             row.peak = score(row);
+            if (recording.file) row.sources &= ~Motion;
             if (second < nextEvent || second < 3) row.sources = 0;
+            if (continuing && row.motion >= (limits.motion + 1) / 2) row.sources |= Motion;
+            if (row.sources || part.elapsed >= 1) continuing = false;
             if (row.sources) {
                 nextEvent = second + limits.interval;
                 if (temporary) {
                     // The trigger interval limits a 60-second test to eight findings.
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
-                } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder)) {
+                } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder, recording)) {
                     error = "The media write failed.";
                 }
                 ++part.findings;
@@ -1268,6 +1487,11 @@ const char *record(uint32_t highest) {
                 if (file) state.saved = second;
                 if (row.sources) ++state.findings;
             }
+        }
+        if (recording.file) {
+            if (!error && part.elapsed == Part) recording.drain(second * GridRate);
+            continuing = recording.file != nullptr;
+            recording.close();
         }
         if (error) {
             if (file) fclose(file);
@@ -1330,6 +1554,68 @@ void readReplay(int index) {
 bool reviewReady() {
     return state.selected && !state.loading && !busy.load();
 }
+
+ClipPage &pageFor(uint32_t step) {
+    return pages[step / PageSteps % 3];
+}
+
+bool hasPage(const ClipInfo &clip, uint32_t step) {
+    const auto &page = pageFor(step);
+    return page.generation == clip.generation && page.first == step - step % PageSteps;
+}
+
+// Only the card worker owns this handle. Sequential reads avoid long FAT chain seeks.
+struct ClipReader {
+    FILE *file = nullptr;
+    uint32_t next = 0, generation = 0;
+
+    void close() {
+        if (file) fclose(file);
+        file = nullptr;
+    }
+
+    void read(const ClipInfo &clip, uint32_t first, ClipStep *data) {
+        const unsigned count = std::min(PageSteps, clip.steps - first);
+        if (file && (generation != clip.generation || next != first)) close();
+        if (!file) {
+            char path[48];
+            filePath(clip.id, clip.at, clipExtension(first / ClipPartSteps), path);
+            file = fopen(path, "rb");
+            const long offset = sizeof(ClipHeader) + (first % ClipPartSteps) * sizeof(ClipStep);
+            if (file && fseek(file, offset, SEEK_SET)) close();
+            generation = clip.generation;
+        }
+        const size_t got = file ? fread(data, sizeof(ClipStep), count, file) : 0;
+        next = first + count;
+        if (got != count || next == clip.steps || next % ClipPartSteps == 0) close();
+        for (unsigned i = 0; i < count; ++i) {
+            ClipStep &sample = data[i];
+            if (i >= got || sample.step != first + i || sample.flags > 3 ||
+                sample.grid.level > 100 || sample.grid.light > 100 ||
+                sample.checksum != crc(&sample, offsetof(ClipStep, checksum))) sample.flags = 0;
+        }
+    }
+
+    void load(const Request &job) {
+        ClipInfo clip;
+        auto &page = pageFor(job.at);
+        {
+            Guard lock;
+            clip = clips[loadedSlot];
+            if (!reviewReady() || state.temporary || loadedIndex != int(job.id) ||
+                clip.generation != job.token || job.at >= clip.steps || page.pinned) {
+                pageQueued = false;
+                return;
+            }
+            page.generation = 0;
+        }
+        if (reserve(page.data, PageSteps)) read(clip, job.at, page.data);
+        Guard lock;
+        page.first = job.at;
+        page.generation = clip.generation;
+        pageQueued = false;
+    }
+};
 
 bool mediaCurrent(const MediaRequest &job) {
     const auto *card = tab5_storage_get_state();
@@ -1418,6 +1704,18 @@ struct DeletePlan {
 };
 
 constexpr const char *Extensions[] = {"GRD", "RGB", "BMP", "WAV"};
+constexpr unsigned FileSlots = 3 + ClipParts;
+static_assert(FileSlots <= 16);
+
+const char *managedExtension(unsigned slot) {
+    return slot < 4 ? Extensions[slot] : clipExtension(slot - 3);
+}
+
+struct ClipFiles {
+    uint32_t gridCrc;
+    uint16_t trigger;
+    bool full;
+};
 
 bool mounted() {
     const auto *card = tab5_storage_get_state();
@@ -1469,8 +1767,9 @@ bool countEntries(const char *folder, uint32_t &count) {
     return closedir(dir) == 0 && !error;
 }
 
-bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned bit, size_t size,
-                bool hasGrid, uint32_t &sum) {
+bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned slot, size_t size,
+                bool hasGrid, ClipFiles &clip, uint32_t &sum) {
+    const unsigned bit = slot < 4 ? (1u << slot) : unsigned(ColorFile);
     if (bit == GridFile) {
         // Only a memory test uses the third trail for display.
         Trail &grid = cache->trails[2];
@@ -1484,8 +1783,19 @@ bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned bit, size_t
     bool ok = false;
     if (bit == ColorFile) {
         MotionHeader header{};
-        if (fread(&header, 1, sizeof(header), file) == sizeof(header) &&
-            header.valid && !(header.valid >> CurrentReplay.steps)) {
+        const bool read = fread(&header, 1, sizeof(header), file) == sizeof(header);
+        if (read && !memcmp(header.format, "GTC2", 4)) {
+            const unsigned part = slot < 4 ? 0 : slot - 3;
+            const Trail &grid = cache->trails[2];
+            ClipHeader h{};
+            ok = size >= sizeof(h) + sizeof(ClipStep) && size <= sizeof(h) + ClipPartSteps * sizeof(ClipStep) &&
+                 !fseek(file, 0, SEEK_SET) &&
+                 fread(&h, 1, sizeof(h), file) == sizeof(h) && validClipHeader(h, id, at, part * ClipPartSteps) &&
+                 (!hasGrid || h.gridCrc == crc(&grid, sizeof(grid))) &&
+                 (!part || (clip.full && clip.trigger == h.trigger && clip.gridCrc == h.gridCrc));
+            clip = {h.gridCrc, h.trigger, size == sizeof(h) + ClipPartSteps * sizeof(ClipStep)};
+            sum = crc(&h, sizeof(h), sum);
+        } else if (slot < 4 && read && header.valid && !(header.valid >> CurrentReplay.steps)) {
             const Trail &grid = cache->trails[2];
             const uint32_t gridCrc = hasGrid ? crc(&grid, sizeof(grid)) : header.gridCrc;
             const auto expected = motionHeader(id, at, gridCrc, header.valid);
@@ -1554,16 +1864,19 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
         ++plan.preview.findings;
         cache->remove[i] = 0;
         if (!old && !(plan.folders & (uint64_t(1) << (second / 600)))) continue;
-        for (unsigned k = 0; k < 4; ++k) {
+        ClipFiles clip{};
+        for (unsigned k = 0; k < FileSlots; ++k) {
+            if (k >= 4 && !clip.full) break;
             const unsigned bit = 1u << k;
-            if (!(bit & cache->recorded[i]) || (old && bit == ColorFile)) continue;
-            filePath(id, second, Extensions[k], path);
+            if (k < 4 && (!(bit & cache->recorded[i]) || (old && bit == ColorFile))) continue;
+            filePath(id, second, managedExtension(k), path);
             if (fileInfo(path, info)) {
+                if (errno == ENOENT && k >= 4) break;
                 if (errno == ENOENT) continue;
                 return false;
             }
             if (!S_ISREG(info.st_mode) || info.st_size < 0 ||
-                !knownMedia(path, id, second, bit, info.st_size, cache->remove[i] & GridFile,
+                !knownMedia(path, id, second, k, info.st_size, cache->remove[i] & GridFile, clip,
                             plan.checksum)) return false;
             cache->remove[i] |= bit;
             ++plan.preview.files;
@@ -1625,9 +1938,10 @@ bool removeMedia(const DeletePlan &plan) {
     for (int i = 0; i < cache->count; ++i) {
         const uint32_t at = cache->indices[i];
         if (!whole && at != preview.at) continue;
-        for (unsigned k = 0; k < 4; ++k) {
+        // Remove continuations first. A retry can still verify the remaining parts.
+        for (unsigned k = FileSlots; k-- > 0;) {
             if (!(cache->remove[i] & (1u << k))) continue;
-            filePath(preview.id, at, Extensions[k], path);
+            filePath(preview.id, at, managedExtension(k), path);
             if (!mounted() || unlink(path)) return false;
         }
         if ((i & 31) == 31) vTaskDelay(1);
@@ -1708,8 +2022,14 @@ void processDelete(const Request &request) {
 
 void worker(void *) {
     Request request;
+    static ClipReader reader;
     while (true) {
         if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE) continue;
+        if (request.command == Command::Page) {
+            reader.load(request);
+            continue;
+        }
+        reader.close();
         if (request.command == Command::Replay) {
             readReplay(request.id);
             continue;
@@ -1774,8 +2094,8 @@ void init() {
         }
         prefs.end();
     }
-    // Reserve one queue slot each for replay, media, and session commands.
-    requests = xQueueCreate(3, sizeof(Request));
+    // Reserve one slot each for replay, page, media, and session commands.
+    requests = xQueueCreate(4, sizeof(Request));
     photoLock = xSemaphoreCreateMutex();
     if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
         vQueueDelete(requests);
@@ -1796,7 +2116,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
         state.motionFrames = motionFrames;
         wantPhotos = photosEnabled;
         wantAudio = audioEnabled;
-        stopAt = 0;
+        stopAt = stopTick = 0;
     }
     cancelMedia();
     cancelDelete();
@@ -1981,7 +2301,15 @@ ReplayState replay(int index, Replay &out) {
         out = legacyId.load() == state.selected ? OldReplay : CurrentReplay;
         if (loadingIndex >= 0) return ReplayState::Loading;
         if (state.temporary || loadedIndex == index) {
-            out.motionFrames = !state.temporary && motionValid[loadedSlot];
+            const auto &clip = clips[loadedSlot];
+            const uint64_t mask = motionValid[loadedSlot];
+            if (!state.temporary && clip.steps) {
+                out = {int(clip.steps), CurrentReplay.fps, int(clip.trigger), true, true, 0, int(clip.steps - 1)};
+            } else if (!state.temporary && mask) {
+                out.motionFrames = true;
+                out.first = __builtin_ctzll(mask);
+                out.last = 63 - __builtin_clzll(mask);
+            }
             return ReplayState::Ready;
         }
         loadingIndex = index;
@@ -1996,28 +2324,76 @@ ReplayState replay(int index, Replay &out) {
 
 bool frame(int index, int step, Frame &out) {
     Guard lock;
-    if (!reviewReady() || index < 0 || index >= cache->count || step < 0 || step >= CurrentReplay.steps ||
+    if (!reviewReady() || index < 0 || index >= cache->count || step < 0 ||
         !cache->rows[cache->indices[index]].trail || (!state.temporary && loadedIndex != index)) return false;
+    const auto &clip = clips[loadedSlot];
+    if (!state.temporary && clip.steps) {
+        if (uint32_t(step) >= clip.steps || !hasPage(clip, step)) return false;
+        const auto *data = pageFor(step).data;
+        if (!data || !(data[step % PageSteps].flags & 2)) return false;
+        out = data[step % PageSteps].grid;
+        return true;
+    }
+    if (step >= CurrentReplay.steps) return false;
     const Trail &trail = cache->trails[state.temporary ? index : loadedSlot];
     if (!(trail.valid & (uint64_t(1) << step))) return false;
     out = trail.steps[step];
     return true;
 }
 
-bool motionFrame(int index, int step, uint16_t *out) {
-    if (!out || index < 0 || step < 0 || step >= CurrentReplay.steps) return false;
-    unsigned pos;
+ReplayState fetchMotionFrame(int index, int step, uint16_t *out) {
+    if (!out || index < 0 || step < 0) return ReplayState::Missing;
+    const uint16_t *pixels = nullptr;
+    bool *pin = nullptr;
+    Request request{Command::Page, uint32_t(index)};
+    ReplayState result = ReplayState::Missing;
     {
         Guard lock;
-        if (!reviewReady() || state.temporary || loadedIndex != index ||
-            !(motionValid[loadedSlot] & (uint64_t(1) << step))) return false;
-        pos = loadedSlot * CurrentReplay.steps + step;
-        if (motionSlots[pos].pinned) return false;
-        motionSlots[pos].pinned = true;
+        if (!reviewReady() || state.temporary || loadedIndex != index) return ReplayState::Missing;
+        const auto &clip = clips[loadedSlot];
+        if (!clip.steps) {
+            if (step >= CurrentReplay.steps || !(motionValid[loadedSlot] & (uint64_t(1) << step)))
+                return ReplayState::Missing;
+            const unsigned pos = loadedSlot * CurrentReplay.steps + step;
+            pin = &motionSlots[pos].pinned;
+            pixels = motionImage(pos).pixels;
+        } else {
+            if (uint32_t(step) >= clip.steps) return ReplayState::Missing;
+            uint32_t first = step - step % PageSteps;
+            if (hasPage(clip, step)) {
+                auto &page = pageFor(step);
+                if (page.data && (page.data[step % PageSteps].flags & 1)) {
+                    pin = &page.pinned;
+                    pixels = page.data[step % PageSteps].pixels;
+                }
+                first += PageSteps;
+            } else result = ReplayState::Loading;
+            if (!pageQueued && first < clip.steps && !hasPage(clip, first)) {
+                pageQueued = true;
+                request.at = first;
+                request.token = clip.generation;
+            }
+        }
+        if (pin && !*pin) *pin = true;
+        else if (pin) {
+            pin = nullptr;
+            result = ReplayState::Loading;
+        }
     }
-    memcpy(out, motionImage(pos).pixels, sizeof(MotionImage));
-    Guard lock;
-    motionSlots[pos].pinned = false;
-    return true;
+    if (request.token && xQueueSend(requests, &request, 0) != pdTRUE) {
+        Guard lock;
+        pageQueued = false;
+    }
+    if (pin) {
+        memcpy(out, pixels, sizeof(MotionImage));
+        Guard lock;
+        *pin = false;
+        result = ReplayState::Ready;
+    }
+    return result;
+}
+
+bool motionFrame(int index, int step, uint16_t *out) {
+    return fetchMotionFrame(index, step, out) == ReplayState::Ready;
 }
 } // namespace capture

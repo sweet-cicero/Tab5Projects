@@ -18,6 +18,8 @@ static struct {
 
 static uint32_t nowMs;
 static bool holdReplay, legacyLog, cameraFrames;
+static capture::Replay recording;
+static int loadingStep = -1, fetchedStep = -1, firstImage;
 static int requestedStep, currentIndex, frameDraws;
 static std::vector<std::string> labels;
 static bool contains(const char *text) {
@@ -155,11 +157,13 @@ ReplayState replay(int index, Replay &out) {
     if (holdReplay) return ReplayState::Loading;
     if (index == 4) return ReplayState::Missing;
     currentIndex = index;
-    out = legacyLog ? Replay{15, 4, 7, false} : Replay{60, 15, 30, cameraFrames};
+    out = recording.steps ? recording : legacyLog ? Replay{15, 4, 7, false} : Replay{60, 15, 30, cameraFrames};
+    fetchedStep = -1;
     return ReplayState::Ready;
 }
 bool frame(int index, int frameStep, Frame &out) {
-    assert(index == currentIndex && frameStep >= 0 && frameStep < (legacyLog ? 15 : 60));
+    assert(index == currentIndex && frameStep >= 0 && frameStep < ::replay.steps);
+    if (::replay.streamed) assert(fetchedStep == step && frameStep <= fetchedStep);
     // Ignore the earlier frames that supply the trails.
     if (frameStep == step) {
         ++frameDraws;
@@ -168,19 +172,24 @@ bool frame(int index, int frameStep, Frame &out) {
     out = {};
     out.light = frameStep;
     out.level = frameStep / 4;
-    out.cells[frameStep] = frameStep * 4;
+    out.cells[frameStep % 336] = frameStep * 4;
     if (frameStep == 30) out.cells[7 * 24 + 12] = 255;
     return frameStep != 1;
 }
 bool motionFrame(int index, int frameStep, uint16_t *out) {
     assert(cameraFrames && !legacyLog && index == currentIndex);
-    assert(out && frameStep >= 0 && frameStep < 60);
-    if (frameStep == 1 || frameStep == 2) return false;
+    assert(out && frameStep >= 0 && frameStep < ::replay.steps);
+    if (frameStep < firstImage || frameStep == 1 || frameStep == 2) return false;
     // The first and last rows distinguish a reversed image from a change in time.
     constexpr int half = MotionWidth * MotionHeight / 2;
-    std::fill_n(out, half, 0x1200 + frameStep);
-    std::fill_n(out + half, half, 0x3400 + frameStep);
+    std::fill_n(out, half, 0x1200 + (frameStep & 255));
+    std::fill_n(out + half, half, 0x3400 + (frameStep & 255));
     return true;
+}
+ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
+    if (frameStep == loadingStep) return ReplayState::Loading;
+    fetchedStep = frameStep;
+    return motionFrame(index, frameStep, out) ? ReplayState::Ready : ReplayState::Missing;
 }
 } // namespace capture
 
@@ -312,20 +321,23 @@ static void checkMotion() {
     assert(mode == (legacyLog ? Mode::Grid : Mode::Trails) && !requestPending);
     if (legacyLog) assert(!findTarget(Action::Mode, int(Mode::Camera)).w);
     assert(requestedStep == 0 && playing);
-    // The clock wraps as the replay continues. A missing frame must leave a gap.
+    // The clock wraps during replay. The camera must hold its last picture during a gap.
     int gaps = 0, missingImages = 0;
     for (int ms = 1; ms <= 1000 * steps / fps; ++ms) {
         tick(1);
-        assert(requestedStep == ms * fps / 1000 % steps);
+        // Steps 1 and 2 have no camera frame. Keep the first image on the screen.
+        if (!legacyLog && (step == 1 || step == 2)) checkImage(0x1200, 0x3400);
+        assert(requestedStep == std::min(ms * fps / 1000, steps - 1));
         if (contains("No reading")) ++gaps;
-        if (contains("No camera frame. Grid for this step.")) {
-            ++missingImages;
-            assert(step == 2);
-            assert(std::count(bm_gfx_fb(), bm_gfx_fb() + ScreenPixels, 0x1200) == 0);
-        }
+        if (contains("Gap. Showing the frame")) ++missingImages;
     }
-    assert(gaps == 1 && frameDraws == before + steps + 1);
-    assert(missingImages == (legacyLog ? 0 : 1));
+    assert(gaps == (legacyLog ? 1 : 0) && frameDraws == before + steps);
+    assert(missingImages == (legacyLog ? 0 : 2));
+    assert(step == steps - 1 && !playing);
+    tick(1000);
+    assert(step == steps - 1 && !playing);
+    tap(Action::Pause);
+    assert(step == 0 && playing);
     const auto seek = findTarget(Action::Seek);
     assert(seek.w > 0);
     tick(1, seek.x + seek.w - 1, seek.y + seek.h / 2);
@@ -403,6 +415,127 @@ static void checkReadings() {
     tap(Action::Findings);
     tap(Action::Select, 3);
     checkMotion();
+}
+
+static void checkReplayRange() {
+    // The first and last usable images can be inside a fixed-length recording.
+    recording = {60, 15, 30, true, false, 5, 39};
+    tap(Action::Motion);
+    assert(step == 5 && playing);
+    tap(Action::Mode, int(Mode::Camera));
+    checkImage(0x1205, 0x3405);
+    tick(5000);
+    assert(step == 39 && !playing && contains("Replay"));
+    checkImage(0x1227, 0x3427);
+    tap(Action::Pause);
+    assert(step == 5 && playing);
+    tap(Action::Findings);
+
+    recording = {1, 15, 0, true, true, 0, 0};
+    tap(Action::Motion);
+    assert(step == 0 && !playing && contains("Replay"));
+    assert(!findTarget(Action::Position, -1).w);
+    tap(Action::Seek);
+    assert(step == 0);
+    tap(Action::Findings);
+
+    recording = {4, 15, 0, true, true, 0, 3};
+    tap(Action::Motion);
+    tick(67);
+    assert(step == 1 && contains("Gap. Showing the frame"));
+    tap(Action::Pause);
+    assert(!playing && contains("Resume"));
+    tap(Action::Mode, int(Mode::Camera));
+    for (int i = 0; i < 2; ++i) {
+        std::swap(g_fb_w, g_fb_h);
+        tick(10, -1, -1, false, true);
+        assert(step == 1 && !playing);
+        checkImage(0x1200, 0x3400);
+    }
+    tap(Action::Position, 3);
+    checkImage(0x1203, 0x3403);
+    tap(Action::Findings);
+
+    // New recordings can start with a gap before the camera sends its first image.
+    recording = {12, 15, 6, true, true, 0, 11};
+    firstImage = 9;
+    loadingStep = 9;
+    tap(Action::Motion);
+    tick(1000);
+    assert(imageStep < 0 && !findTarget(Action::Seek).w);
+    loadingStep = -1;
+    tick(1000);
+    assert(step == firstImage && imageStep == step && playing);
+    tap(Action::Mode, int(Mode::Camera));
+    checkImage(0x1209, 0x3409);
+    tick(200);
+    assert(!playing && step == 11);
+    tap(Action::Pause);
+    assert(step == firstImage && playing);
+    tap(Action::Findings);
+
+    recording = {4, 15, 0, true, true, 0, 3};
+    tap(Action::Motion);
+    assert(contains("Cannot read the replay") && !findTarget(Action::Pause).w);
+    firstImage = 0;
+    tap(Action::Motion);
+    assert(step == 0 && imageStep == 0);
+    tap(Action::Findings);
+    recording = {};
+}
+
+static void checkStream() {
+    recording = {432030, 15, 20, true, true, 0, 432029};
+    loadingStep = 0;
+    tap(Action::Motion);
+    tick(2000);
+    assert(step == 0 && playing && imageStep == -1);
+    loadingStep = -1;
+    tick(3000);
+    assert(step == 0 && imageStep == 0);
+    tap(Action::Mode, int(Mode::Camera));
+    tick(200);
+    assert(step == 3);
+    checkImage(0x1203, 0x3403);
+    loadingStep = 4;
+    tick(67);
+    assert(step == 4 && contains("Loading the next frame"));
+    tick(1500);
+    assert(step == 4 && playing && imageStep == 3);
+    checkImage(0x1203, 0x3403);
+    for (int i = 0; i < 2; ++i) {
+        std::swap(g_fb_w, g_fb_h);
+        tick(10, -1, -1, false, true);
+        checkImage(0x1203, 0x3403);
+    }
+    loadingStep = -1;
+    tick(4000);
+    assert(step == 4 && playing && imageStep == 4);
+    checkImage(0x1204, 0x3404);
+    // The midpoint exceeds a signed 16-bit frame number. The seek must stay paused after the read.
+    loadingStep = 216015;
+    tap(Action::Seek);
+    tick(800);
+    assert(!playing && step == loadingStep && imageStep == 4);
+    checkImage(0x1204, 0x3404);
+    loadingStep = -1;
+    tick(600);
+    assert(!playing && step == 216015 && imageStep == step);
+    checkImage(0x1200 + (step & 255), 0x3400 + (step & 255));
+    tap(Action::Mode, int(Mode::Grid));
+    assert(mode == Mode::Grid && fetchedStep == step);
+    tap(Action::Mode, int(Mode::Trails));
+    tap(Action::Pause);
+    tick(3600000);
+    assert(step == 270015 && playing);
+    tick(28800000);
+    assert(step == 432029 && !playing && contains("Replay"));
+    tap(Action::Pause);
+    assert(step == 0 && playing);
+    tap(Action::Position, 20);
+    assert(!playing && contains("+0.00 s"));
+    tap(Action::Findings);
+    recording = {};
 }
 
 static void finishRequest(Action action, ReplayState result) {
@@ -660,6 +793,8 @@ int main() {
         g_fb_h = portrait ? 1280 : 720;
         std::fill_n(screen, ScreenPixels + 2, Guard);
         checkReadings();
+        checkReplayRange();
+        checkStream();
         checkStillReplay();
         checkSound();
         checkPhoto();

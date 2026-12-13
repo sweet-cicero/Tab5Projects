@@ -106,7 +106,7 @@ void settings(const tab5_touch_state_t* t, bool full) {
             bool& enabled;
         };
         const Option settings[] = {
-            {"Save motion frames", "4 s of camera images with trails.", TraceIcon::Camera, draftFrames},
+            {"Save motion frames", "Records until motion stays low for 2 s.", TraceIcon::Camera, draftFrames},
             {"Save photos", "One still picture per finding.", TraceIcon::Camera, draftPhotos},
             {"Save sound clips", "Listen with Play sound in Review.", TraceIcon::Mic, draftClips},
         };

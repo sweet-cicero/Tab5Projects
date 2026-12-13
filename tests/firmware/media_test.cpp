@@ -1,5 +1,6 @@
 #include "hal_internal.h"
 #include "tab5_capture.h"
+#include "motion_clip.h"
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -9,13 +10,19 @@
 static void (*duringRead)();
 static void (*duringGridWrite)();
 static bool failMotionWrite, failMotionMemory, lowSpace, missingFrames, jitter;
+static bool shortClipWrite;
 static size_t checkedWrite(const void *data, size_t size, size_t count, FILE *file) {
     if (duringGridWrite && size * count > 10000) {
         auto action = duringGridWrite;
         duringGridWrite = nullptr;
         action();
     }
-    if (failMotionWrite && size * count == 28800) return 0;
+    if (failMotionWrite && size * count == sizeof(capture::ClipStep)) return 0;
+    if (shortClipWrite && size * count == sizeof(capture::ClipStep) &&
+        static_cast<const capture::ClipStep *>(data)->step == 57) {
+        shortClipWrite = false;
+        return fwrite(data, size, count / 2, file);
+    }
     return fwrite(data, size, count, file);
 }
 static void *checkedAlloc(size_t size, int caps) {
@@ -59,7 +66,7 @@ void vTaskDelay(int ms) {
     memset(levels, 255, rows * 24);
     if (lowSpace && second >= 4) SD_MMC.free = 10 << 20;
     if (state.motionFrames) {
-        assert(needsPhoto() != needsMotionFrame());
+        assert(needsMotionFrame());
         const int tick = elapsedMs() * 15 / 1000;
         static uint16_t small[MotionWidth * MotionHeight];
         if (jitter && elapsedMs() == 4000) {
@@ -79,10 +86,7 @@ void vTaskDelay(int ms) {
         image[(Height - 2) * Width + Width - 2] = small[MotionWidth * MotionHeight - 1] = 0xf800 | (tick & 31);
         // Step 17 of the second replay has no color. Step 18 has no camera sample.
         if (missingFrames || tick == 167) camera(nullptr, levels);
-        else if (tick != 168) {
-            if (needsMotionFrame()) camera(nullptr, levels, 0, small);
-            else camera(image, levels);
-        }
+        else if (tick != 168) camera(needsPhoto() ? image : nullptr, levels, 0, small);
     } else {
         assert(!needsMotionFrame());
         camera(needsPhoto() ? image : nullptr, levels);
@@ -345,6 +349,37 @@ static void checkMedia() {
     assert(clip.samples[clip.count - 1] == 12000);
 }
 
+// Preserve RGB1 playback coverage after the writer changes to variable-length recordings.
+static void makeLegacyRecording(uint32_t at) {
+    const uint32_t id = status().id;
+    char path[48];
+    filePath(id, at, "RGB", path);
+    std::ifstream input(path, std::ios::binary);
+    ClipHeader h;
+    assert(input.read(reinterpret_cast<char *>(&h), sizeof(h)) && validClipHeader(h, id, at, 0));
+    assert(h.trigger == 30);
+    std::string pixels;
+    uint64_t valid = 0;
+    for (unsigned i = 0; i < 60; ++i) {
+        ClipStep sample;
+        assert(input.read(reinterpret_cast<char *>(&sample), sizeof(sample)));
+        assert(sample.step == i && sample.checksum == crc(&sample, offsetof(ClipStep, checksum)));
+        if (sample.flags != 3) continue;
+        valid |= uint64_t(1) << i;
+        pixels.append(reinterpret_cast<char *>(sample.pixels), sizeof(sample.pixels));
+    }
+    input.close();
+    const MotionHeader old = motionHeader(id, at, h.gridCrc, valid);
+    const uint32_t sum = crc(pixels.data(), pixels.size(), crc(&old, sizeof(old)));
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char *>(&old), sizeof(old));
+    output.write(pixels.data(), pixels.size());
+    output.write(reinterpret_cast<const char *>(&sum), sizeof(sum));
+    output.close();
+    assert(capture::open(id));
+    waitWorker();
+}
+
 static void checkMotionFrames() {
     static uint16_t pixels[MotionWidth * MotionHeight];
     Replay clip;
@@ -381,10 +416,23 @@ static void checkMotionFrames() {
     fallback();
     missingFrames = false;
 
+    shortClipWrite = true;
+    assert(start(8, false, false, true));
+    waitWorker();
+    assert(!shortClipWrite && !status().motionFrames && status().saved == 8);
+    filePath(status().id, 4, "RGB", path);
+    assert(fs::file_size(path) == sizeof(ClipHeader) + 57 * sizeof(ClipStep) + sizeof(ClipStep) / 2);
+    DeletePreview preview;
+    assert(previewDelete(status().id, 4));
+    waitWorker();
+    assert(deletePreview(preview) && preview.files == 2);
+    cancelDelete();
+
     jitter = true;
     assert(start(8, false, false, true));
     waitWorker();
     jitter = false;
+    makeLegacyRecording(4);
     Finding row;
     assert(finding(0, row) && row.at == 4 && row.motion == 14);
     assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
@@ -403,6 +451,7 @@ static void checkMotionFrames() {
     assert(start(12, false, false, true));
     waitWorker();
     assert(!duringGridWrite && status().motionFrames);
+    makeLegacyRecording(4);
     assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
     for (int i = 0; i < clip.steps; ++i)
         assert(motionFrame(0, i, pixels) && pixels[0] == 30 + i);
@@ -410,6 +459,8 @@ static void checkMotionFrames() {
 
     assert(start(16, false, false, true));
     waitWorker();
+    makeLegacyRecording(4);
+    makeLegacyRecording(12);
     const uint32_t id = status().id;
     assert(status().motionFrames && findingCount() == 2);
     assert(finding(0, row) && row.at == 4 && row.trail && !row.photo && !row.audio);
@@ -459,6 +510,7 @@ static void checkMotionFrames() {
     SD_MMC.free = 100 << 20;
     assert(start(8, true, false, true));
     waitWorker();
+    makeLegacyRecording(4);
     assert(finding(0, row) && row.trail && row.photo && !row.audio);
     assert(replay(0, clip) == ReplayState::Ready && clip.motionFrames);
     assert(motionFrame(0, 30, pixels) && pixels[0] == 60);

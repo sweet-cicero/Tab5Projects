@@ -176,10 +176,44 @@ static void checkSafety() {
     }
 }
 
+static void checkContinuation() {
+    char path[48];
+    filePath(1, 4, "RGB", path);
+    ClipHeader header;
+    std::ifstream input(path, std::ios::binary);
+    assert(input.read(reinterpret_cast<char *>(&header), sizeof(header)));
+    assert(validClipHeader(header, 1, 4, 0));
+    input.close();
+    // Use a sparse file to reach the hour boundary without writing an hour of camera images.
+    fs::resize_file(path, sizeof(header) + ClipPartSteps * sizeof(ClipStep));
+    MotionRecording recording{};
+    recording.file = fopen(path, "ab");
+    assert(recording.file);
+    recording.id = 1;
+    recording.at = 4;
+    recording.gridCrc = header.gridCrc;
+    recording.firstTick = 30;
+    recording.triggerTick = recording.firstTick + header.trigger;
+    recording.nextTick = recording.firstTick + ClipPartSteps;
+    recording.quietEnd = recording.nextTick + 1;
+    recording.drain(recording.quietEnd);
+    assert(!recording.file);
+    filePath(1, 4, "RG1", path);
+    std::ifstream next(path, std::ios::binary);
+    ClipHeader continuation;
+    assert(next.read(reinterpret_cast<char *>(&continuation), sizeof(continuation)));
+    assert(validClipHeader(continuation, 1, 4, ClipPartSteps));
+    assert(continuation.trigger == header.trigger && continuation.gridCrc == header.gridCrc);
+    static ClipStep sample;
+    assert(next.read(reinterpret_cast<char *>(&sample), sizeof(sample)));
+    assert(sample.step == ClipPartSteps && sample.checksum == crc(&sample, offsetof(ClipStep, checksum)));
+    assert(!clipExtension(ClipParts) && !strcmp(clipExtension(ClipParts - 1), "RG8"));
+}
+
 static void checkSingle() {
     Finding original, row;
     assert(finding(0, original) && original.at == 4 && original.audio && original.photo && original.trail);
-    assert(preview(4).files == 4 && confirmDelete(1, 4));
+    assert(preview(4).files == 5 && confirmDelete(1, 4));
     assert(!confirmDelete(1, 4) && status().loading);
     run();
     assert(status().selected == 1 && findingCount() == 1);
@@ -187,6 +221,7 @@ static void checkSingle() {
     assert(row.motion == original.motion && row.light == original.light && row.available == original.available);
     assert(row.spotC == -12.5f && row.db == original.db);
     assert(finding(0, row) && row.at == 12 && row.audio && row.photo && row.trail);
+    assert(!fs::exists("GT/00000001/M00/00004.RG1"));
     for (const auto *ext : Extensions) {
         char path[48];
         filePath(1, 4, ext, path);
@@ -275,6 +310,7 @@ int main() {
     assert(start(16, true, true, true));
     run();
     checkSafety();
+    checkContinuation();
     checkSingle();
     checkWhole();
     checkRecovery();

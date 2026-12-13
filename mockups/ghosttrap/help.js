@@ -94,7 +94,7 @@
       ...timer,
       ['.inputs','Active sensors','All listed sensors run together. Select a sensor on Port A before setup to add an optional input.'],
       ['.sensitivity','Motion trigger','Select the smallest change to save. At 5%, a small movement can start a replay. At 20%, more must change.'],
-      ['@motionFrames','Save motion frames','This tab keeps up to four seconds of color images for each of the last eight automatic replays. For grids only, turn this option off.'],
+      ['@motionFrames','Save motion frames','Keep color images from up to two seconds before motion through two quiet seconds after motion. For grids only, turn this option off.'],
       ['@audio','Save sound clips','Turn on Save sound clips before Capture. In Review, select Play sound to hear a test clip. With clips off, you still get sound levels.'],
       ['@frames','Save images','Turn on Save images before Capture. In Review, select View image to see a test image. Motion replay also works with images off.'],
       ['@dim','Auto dim','After 30 seconds, the display goes dark. Capture continues. Tap the screen to wake the display.'],
@@ -148,6 +148,7 @@
     ],
     frame: [
       ['.frame-grid','Motion replay','Bright areas show changes. Watch where they appear and fade. A change cannot identify what moved.'],
+      ['.replay-seek','Time bar','Drag the time bar to pause on a frame. If a frame is missing, the previous image and time stay on the screen.'],
       ['.replay-modes','Replay view','Select Trails to see changes over camera images. Select Camera for the images alone. Select Grid for the changes alone.'],
       ['.frame-info','Reading time','Zero marks the trigger. A minus sign means before the trigger. A plus sign means after the trigger.'],
       ['.frame-controls','Inspect the change','Select Before, At trigger, or After to freeze a frame. Pause holds the current frame. Replay starts the motion again.'],

@@ -423,6 +423,14 @@
     review.comments[concepts[s.design].id] = e.target.value;
     saveReview();
   });
+  tablet.addEventListener('input', e => {
+    if (!e.target.matches('[data-replay-seek]')) return;
+    // Keep the slider in the document until the user releases it.
+    const playing = s.replay;
+    session.capture.action('seek', e.target.value);
+    if (playing) tablet.querySelector('[data-act="freeze"]').innerHTML = icon('play')+'<span>Replay</span>';
+    drawPlots(tablet, s, motionTime);
+  });
   byId('compare-tool').addEventListener('change', e => {
     session.changeTool(e.target.value);
     session.tick(0);

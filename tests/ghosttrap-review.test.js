@@ -87,7 +87,7 @@ test('The image, motion replay, and readings use the selected finding.', () => {
   assert.equal(state.cursor, 3);
 });
 
-test('Color replay keeps sixteen frames in memory. Saved logs and manual marks keep grids only.', () => {
+test('Color replay includes two seconds on each side. Saved logs and manual marks keep grids only.', () => {
   const { api, state, press, tick, screen } = review(true);
   state.webcam = true;
   press('start');
@@ -107,9 +107,12 @@ test('Color replay keeps sixteen frames in memory. Saved logs and manual marks k
   press('finish');
   const [event, mark] = state.run.events;
   const frames = api.motionFrames(event);
-  assert.equal(frames.length, 16);
-  assert.equal(frames[7].pixels, 8);
-  assert(frames.every((image,i) => image.pixels === event.trail[i][2]));
+  assert.equal(event.trail.length, 16);
+  assert.equal(frames.length, 17);
+  assert.equal(frames[0].ms, -2000);
+  assert.equal(frames[8].image.pixels, 8);
+  assert.equal(frames.at(-1).ms, 2000);
+  assert(frames.every(f => f.image.pixels === f.reading.cells[0]));
   assert.equal(api.motionFrames(mark), undefined);
   assert.equal(api.validateRun(state.run), true);
   const log = JSON.stringify(state.run);
@@ -119,13 +122,15 @@ test('Color replay keeps sixteen frames in memory. Saved logs and manual marks k
   assert.equal(state.replayView, 'trails');
   assert.match(screen(), /replay-modes/);
   assert.equal(state.replay, false);
-  assert.equal(state.frameIndex, 7);
+  assert.equal(state.frameIndex, 8);
   press('freeze');
   tick(750);
   assert.equal(state.replayMs, 750);
   press('position','7');
   tick(250);
-  assert.equal(state.frameIndex, 7);
+  assert.equal(state.frameIndex, 8);
+  press('seek','16');
+  assert.equal(state.frameIndex, 16);
   assert.equal(state.replay, false);
   press('replayView','camera');
   assert.equal(state.replayView,'camera');
@@ -165,4 +170,72 @@ test('Grid-only capture never requests an image. The ninth color replay releases
   assert.equal(api.motionFrames(run.events[0]), undefined);
   assert.equal(run.events[0].trail[7][0], 36);
   assert(run.events.slice(1).every(e=>api.motionFrames(e)));
+});
+
+test('Motion keeps the replay open through quiet gaps. Missing frames hold the last image and its time.', () => {
+  const { api } = review();
+  const run = { threshold:10, elapsed:0, duration:60, rows:[], events:[] };
+  let ms = 0;
+  const log = api.cameraLog(run,60,() => (ms === 4300 || ms === 4400) ? null : { at:ms });
+  for (; ms <= 17000; ms += 100) {
+    const level = ms === 3100 || ms === 12200 ? 19 : ms > 3100 && ms <= 13100 ? 5 : 0;
+    log.advance(ms ? 100 : 0, { level, light:40, cells:Array(336).fill(level), kind:level?'motion':'still' });
+  }
+  log.stop();
+  assert.equal(run.events.length, 1);
+  const event = run.events[0];
+  assert.equal(event.at, 3);
+  assert.equal(event.trail[7][0], 19);
+  const frames = api.replayFrames(event);
+  assert.equal(frames[0].ms, -2000);
+  assert.equal(frames.at(-1).ms, 12000);
+  assert.equal(frames.at(-1).image.at, 15100);
+  assert(frames.every(f=>f.image && f.image.at === f.ms + 3100));
+  assert.equal(frames[api.replayIndex(frames, 1300)].ms, 1100);
+  assert.equal(frames[api.replayIndex(frames, 1400)].ms, 1400);
+
+  // A saved grid has no color images. Gaps must not cause a blank frame.
+  const saved = JSON.parse(JSON.stringify(event));
+  saved.trail[8] = null;
+  const grids = api.replayFrames(saved);
+  assert.equal(grids[api.replayIndex(grids, 250)].ms, 0);
+  assert.equal(grids[api.replayIndex(grids, 500)].ms, 500);
+  assert(grids.every(f=>!f.image));
+});
+
+test('A long movement stays within the image limit and preserves the start, trigger, and end.', () => {
+  const { api } = review();
+  const run = { threshold:10, elapsed:0, duration:240, rows:[], events:[] };
+  let ms = 0;
+  const log = api.cameraLog(run,240,() => ({ at:ms }));
+  for (; ms <= 186000; ms += 100) {
+    const level = ms >= 3100 && ms <= 183000 ? 24 : 0;
+    log.advance(ms ? 100 : 0, { level, light:63, cells:Array(336).fill(0), kind:level?'motion':'still' });
+  }
+  log.stop();
+  assert.equal(run.events.length, 1);
+  const frames = api.motionFrames(run.events[0]);
+  assert(frames.length <= 900 && frames.length > 440);
+  assert.equal(frames[0].image.at, 1100);
+  assert.equal(frames[api.replayIndex(frames,0)].image.at, 3100);
+  assert.equal(frames.at(-1).image.at, 185000);
+  assert(frames.every((f,i)=>!i || f.ms > frames[i-1].ms));
+});
+
+test('A capture can start or stop during motion. Its replay uses only available frames.', () => {
+  const { api } = review();
+  const run = { threshold:10, elapsed:0, duration:60, rows:[], events:[] };
+  const log = api.cameraLog(run,60,() => ({ pixels:true }));
+  const reading = { kind:'motion', level:35, light:50, cells:Array(336).fill(0) };
+  log.advance(0, reading);
+  log.advance(250, reading);
+  log.advance(250, {...reading});
+  log.stop();
+  const event = run.events[0];
+  const frames = api.motionFrames(event);
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0].ms, 0);
+  assert.equal(frames[1].ms, 500);
+  assert.equal(event.trail[8], null);
+  assert.equal(event.trail[9][0], 35);
 });

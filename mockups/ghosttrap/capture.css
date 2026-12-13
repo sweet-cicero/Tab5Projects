@@ -155,6 +155,8 @@
 .reading-grid small { font: 500 18px var(--mono); text-transform: none; }
 .frame-body { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 30px; align-items: center; }
 .frame-grid canvas { width: 100%; }
+.replay-seek { display: flex; align-items: center; gap: 15px; font: 500 17px var(--mono); color: var(--dim); text-transform: none; }
+.replay-seek input { flex: 1; min-width: 0; height: 43px; margin: 0; accent-color: var(--a); cursor: pointer; }
 .page-image .frame-grid { border: var(--edge); }
 .frame-info { gap: 18px; }
 .frame-info .section-title { color: var(--a); font: 500 30px var(--mono); }

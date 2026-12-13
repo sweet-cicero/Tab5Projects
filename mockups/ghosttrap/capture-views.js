@@ -73,7 +73,7 @@
           ${check('Microphone','Off','muted')}
           ${check('Saved log','Levels and grids','motion')}
           <p>${s.saveMotion
-            ? 'Keep up to 4 s of color images for each of the last 8 motion replays. Images use about 30 MB of memory. Reloading clears them.'
+            ? 'Keep images from 2 s before motion through 2 quiet seconds. This tab holds up to 8 replays (30 MB). Reloading clears the images.'
             : 'The camera shows live video. Capture keeps no camera images.'}</p>
           <p>${s.storage?'The first 100 findings include grids.':'Storage is unavailable. Export before you leave.'} Export excludes camera images.</p>
         </aside>
@@ -332,29 +332,35 @@
       </footer>`;
   }
 
+  const phase = ms => (ms > 0 ? '+' : '') + (ms / 1000).toFixed(2) + ' s';
   function frame(s) {
     const r = s.run, e = matching(s)[s.cursor];
     const color = Ghost.motionFrames(e);
-    const first = e.trail.findIndex(Boolean);
-    const last = e.trail.findLastIndex(Boolean);
+    const frames = Ghost.replayFrames(e);
+    const first = frames[0]?.ms || 0;
+    const last = frames.at(-1)?.ms || 0;
     const modes = [['trails','Trails'],['camera','Camera'],['grid','Grid']];
     return `${header('Motion replay','motion',stamp(r,e.at,'date')+' · '+stamp(r,e.at),back())}
       <div class="frame-body">
-        <div class="frame-grid">${plot('log-motion',768,432,'Motion replay at four frames per second')}</div>
+        <div class="frame-grid">${plot('log-motion',768,432,color?'Local camera motion replay':'Motion grid replay')}
+          ${frames.length > 1 ? `<div class="replay-seek"><span>${phase(first)}</span>
+            <input type="range" data-replay-seek aria-label="Replay frame" min="0" max="${frames.length-1}" value="${s.frameIndex}">
+            <span>${phase(last)}</span></div>` : ''}
+        </div>
         <aside class="frame-info">
           <div class="section-title">${stamp(r,e.at)}<span>${test(s,r)}</span></div>
           ${color ? `<div class="replay-modes">${modes.map(([key,label])=>action('replayView:'+key,label,'','',s.replayView===key)).join('')}</div>` : ''}
           ${check('Time','<span data-phase></span>','clock')}
           ${check('Motion','<span data-area></span>','motion')}
           ${check('Brightness','<span data-light></span>','sun')}
-          ${color ? '<p>Trails show changes over the camera image. Reloading clears the images. Export keeps only readings and grids.</p>' :
+          ${color ? '<p>Drag the time bar to check a frame. Reloading clears the images. Export keeps only readings and grids.</p>' :
             `<p>${info(r,e)}. Bright cells show changes. The grid cannot identify the cause.</p>
             <p>${r.camera?'Only the motion grid is available.':e.frame?'Export includes the simulated grid image.':'This simulation uses grids only.'}</p>`}
         </aside>
       </div>
       <footer class="capture-buttons frame-controls">
-        ${action('position:'+Math.max(first,2),'Before','','',null,first<0||first>=7)+action('position:7','At trigger')+
-          action('position:'+Math.min(last,12),'After','','',null,last<=7)+action('freeze',s.replay?'Pause':'Replay',s.replay?'pause':'play','primary')}
+        ${action('position:2','Before','','',null,first>=0)+action('position:7','At trigger','','',null,!frames.some(f=>!f.ms))+
+          action('position:12','After','','',null,last<=0)+action('freeze',s.replay?'Pause':'Replay',s.replay?'pause':'play','primary',null,frames.length<2)}
       </footer>`;
   }
 
@@ -388,21 +394,12 @@
     const rows=run.rows;
     const selected=matching(s)[s.cursor];
     if (type==='motion') {
-      const trail = selected?.trail;
-      if (!trail) return;
+      if (!selected?.trail) return;
+      const frames = Ghost.replayFrames(selected);
       const page = canvas.closest('.session-page');
-      const pause = matchMedia('(prefers-reduced-motion: reduce)').matches;
-      // A capture can start or stop within the replay interval. Preserve any gaps inside it.
-      const first = Math.max(0,trail.findIndex(Boolean));
-      const count = Math.max(1,trail.findLastIndex(Boolean)-first+1);
-      const replay = s.captureView==='frame';
-      const frame = replay && !s.replay ? s.frameIndex : !replay && pause ? 7 :
-        first + Math.floor(replay ? s.replayMs/250 : time*4) % count;
-      if (canvas.dataset.drawn===String(frame)) return;
-      canvas.dataset.drawn=String(frame);
-      if (replay) s.frameIndex=frame;
-      if (!trail[frame]) {
-        ctx.clearRect(0,0,w,h);
+      if (!frames.length) {
+        if (canvas.dataset.drawn) return;
+        canvas.dataset.drawn='empty';
         ctx.fillStyle=ink;
         ctx.font='500 '+(w>400 ? 28 : 18)+'px Plex, monospace';
         ctx.textAlign='center';
@@ -410,14 +407,28 @@
         for (const el of page.querySelectorAll('[data-area],[data-light],[data-phase]')) el.textContent='–';
         return;
       }
-      const [level,light,...cells] = trail[frame];
-      const mode = s.captureView==='frame' ? s.replayView : 'trails';
-      const image = mode==='grid' ? null : Ghost.motionFrames(selected)?.[frame];
-      Ghost.motion.draw(canvas,{level,light,cells},image && mode==='camera' ? 'raw' : s.night ? 'red' : 'trail',image);
-      if (s.captureView==='frame') {
-        page.querySelector('[data-area]').textContent = level+'%';
-        page.querySelector('[data-light]').textContent = light+'%';
-        page.querySelector('[data-phase]').textContent = (frame>7?'+':'')+((frame-7)/4).toFixed(2)+' s';
+      const replay = s.captureView==='frame';
+      const first = frames[0].ms;
+      const duration = frames.at(-1).ms - first + (frames[0].image ? 1000 / 15 : 250);
+      const play = replay ? s.replay : !matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const ms = play ? first + (replay ? s.replayMs : time * 1000) % duration : 0;
+      const index = replay && !play ? Math.min(s.frameIndex,frames.length-1) : Ghost.replayIndex(frames,ms);
+      if (canvas.dataset.drawn===String(index)) return;
+      canvas.dataset.drawn=String(index);
+      const frame = frames[index];
+      const mode = replay ? s.replayView : 'trails';
+      const image = mode==='grid' ? null : frame.image;
+      Ghost.motion.draw(canvas,frame.reading,image && mode==='camera' ? 'raw' : s.night ? 'red' : 'trail',image);
+      if (replay) {
+        s.frameIndex=index;
+        page.querySelector('[data-area]').textContent = frame.reading.level+'%';
+        page.querySelector('[data-light]').textContent = frame.reading.light+'%';
+        page.querySelector('[data-phase]').textContent = phase(frame.ms);
+        const slider = page.querySelector('[data-replay-seek]');
+        if (slider) {
+          slider.value=index;
+          slider.setAttribute('aria-valuetext',phase(frame.ms));
+        }
       }
       return;
     }

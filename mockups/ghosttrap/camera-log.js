@@ -7,51 +7,88 @@
   const forgetFrames = run => run.events.forEach(event => color.delete(event));
   globalThis.addEventListener?.('pagehide', () => color.clear());
 
-  // A null grid is a missing measurement. Each step covers one quarter second.
+  const grids = new WeakMap();
+  function replayFrames(event) {
+    if (color.has(event)) return color.get(event);
+    if (!grids.has(event)) {
+      const frames = [];
+      event.trail.forEach((grid, i) => {
+        if (!grid) return;
+        const [level, light, ...cells] = grid;
+        frames.push({ ms: (i - 7) * 250, reading: { level, light, cells } });
+      });
+      grids.set(event, frames);
+    }
+    return grids.get(event);
+  }
+
+  // Hold the last measured image across a gap. Keep its original time on the screen.
+  const replayIndex = (frames, ms) => Math.max(0, frames.findLastIndex(f => f.ms <= ms));
+
+  // 900 RGB565 images at 160 × 90 use 26 MB. Reserve room for grids and the two-second buffer.
+  const capacity = 900;
+  function append(clip, sample) {
+    const { frames, start } = clip;
+    const ms = sample.at - start;
+    const index = clip.count++;
+    // Keep the last image even if a long recording requires a lower frame rate.
+    const last = frames.at(-1);
+    if (last && last.ms !== 0 && last.index % clip.stride !== 0) frames.pop();
+    frames.push({ ms, index, image: sample.image, reading: sample.reading });
+    let count = 0;
+    for (const replay of color.values()) count += replay.length;
+    while (color.size > 8 || (count > capacity && color.size > 1)) {
+      const oldest = color.keys().next().value;
+      count -= color.get(oldest).length;
+      color.delete(oldest);
+    }
+    if (frames.length > capacity) {
+      // Keep the original times and the trigger. Never truncate a long movement.
+      clip.stride *= 2;
+      const keep = frames.filter(f => f.ms === 0 || f.index % clip.stride === 0 || f === frames.at(-1));
+      frames.splice(0, frames.length, ...keep);
+    }
+  }
+
   function cameraLog(run, limit = run.duration || 28800, snapshot = null) {
     const before = Array(7).fill(null);
-    const images = Array(7).fill(null);
+    const recent = [];
     let clock = 0, next = 0, lastTrigger = -Infinity;
-    let pending = null, toFill = 0, high = false;
-    let peak = null, reason = '', previous = null;
+    let pending = null, toFill = 0, high = false, clip = null;
+    let peak = null, previous = null, lastGrid = null;
 
-    function mark(frame, at, manual, image) {
+    function mark(frame, at, manual, image, reading) {
       if (!frame || at < lastTrigger + 8 || at >= limit) return;
       const event = {
         at, sources: ['motion'], peak: frame[0], saved: manual, test: false, clip: false, frame: false,
       };
       if (manual) event.note = 'mark';
-      // Limit the size of a browser log. Keep the times after the grid budget runs out.
+      // Keep the original quarter-second grids for exports and earlier versions of Review.
       if (run.events.length < 100) {
         const after = Array(image && !manual ? 8 : 7).fill(null);
         event.trail = [...before,frame,...after];
         if (image && !manual) {
-          // Eight sequences of sixteen 320 × 180 RGBA frames use about 30 MB.
-          if (color.size >= 8) color.delete(color.keys().next().value);
-          color.set(event, [...images,image,...after]);
+          clip = { start: clock, end: clock + 2000, frames: [], stride: 1, count: 0 };
+          color.set(event, clip.frames);
+          for (const sample of recent) append(clip, sample);
         }
-        pending = event;
+        pending = { trail: event.trail, trigger: reading };
         toFill = 8;
       }
       run.events.push(event);
       lastTrigger = at;
     }
 
-    function grid(frame, at, manual, image) {
-      if (pending) {
-        const sequence = color.get(pending);
-        if (sequence) sequence[toFill] = image;
+    function grid(frame, reading) {
+      // A trigger can fall between two grid samples. Do not save the same reading twice.
+      if (pending?.trigger && reading === pending.trigger) {
+        pending.trigger = null;
+      } else if (pending) {
         pending.trail[toFill++] = frame;
         if (toFill === pending.trail.length) pending = null;
       }
-      if (frame && (!peak || frame[0] > peak[0])) peak = frame;
-      const active = frame && frame[0] >= run.threshold;
-      if (manual || (active && !high)) mark(frame, at, manual, image);
-      high = !!active;
       before.shift();
       before.push(frame);
-      images.shift();
-      images.push(image);
     }
 
     function flush() {
@@ -64,32 +101,51 @@
     function advance(ms, reading, manual = false) {
       clock += ms;
       const at = Math.min(limit-1,Math.floor(clock/1000));
+      let due = false;
       while (next <= clock && next < limit*1000) {
         if (next && next % 1000 === 0) flush();
-        const fresh = reading && clock-next < 250 && reading !== previous;
-        const frame = fresh ? [reading.level,reading.light,...reading.cells] : null;
-        const image = fresh && snapshot ? snapshot(reading) : null;
-        grid(frame,Math.floor(next/1000), manual && fresh, image);
-        if (fresh) previous = reading;
+        if (clock-next >= 250) grid(null);
+        else due = true;
         next += 250;
       }
-      if (manual && reading && at >= lastTrigger + 8) {
-        const frame = [reading.level,reading.light,...reading.cells];
-        if (!peak || peak[0] < frame[0]) peak = frame;
-        mark(frame,at,true);
+      const fresh = reading && reading !== previous && clock < limit*1000;
+      const frame = reading && (fresh || manual || due) ? [reading.level,reading.light,...reading.cells] : null;
+      if (fresh || (manual && frame)) {
+        const image = fresh && snapshot ? snapshot(reading) : null;
+        if (!peak || frame[0] > peak[0]) peak = frame;
+        while (recent.length && clock - recent[0].at > 2000) recent.shift();
+        const active = frame[0] >= run.threshold;
+        if (clip && clock > clip.end) clip = null;
+        if (manual || (active && !high && !clip)) mark(frame,at,manual,image,reading);
+        high = active;
+        // Match the tablet. After the trigger, half the threshold keeps the recording open.
+        if (clip && frame[0] >= run.threshold / 2) clip.end = clock + 2000;
+        if (image) {
+          const sample = { at: clock, image, reading };
+          if (clip) append(clip, sample);
+          if (recent.length === 32) recent.shift();
+          recent.push(sample);
+        }
+        previous = reading;
+      }
+      if (due) {
+        grid(reading !== lastGrid ? frame : null, reading);
+        lastGrid = reading;
       }
       if (clock >= limit*1000 && run.elapsed < limit) flush();
-      if (!reading) reason = 'No signal';
-      else reason = ({light:'Light change', dark:'Low light', still:'Still', motion:'Motion'})[reading.kind];
-      return reason;
+      if (!reading) return 'No signal';
+      return ({light:'Light change', dark:'Low light', still:'Still', motion:'Motion'})[reading.kind];
     }
 
     function stop() {
       if (peak || run.events.at(-1)?.at === run.elapsed) flush();
+      recent.length = 0;
+      clip = null;
+      previous = lastGrid = null;
     }
 
     return { advance, stop };
   }
 
-  Object.assign(Ghost, { cameraLog, motionFrames, forgetFrames });
+  Object.assign(Ghost, { cameraLog, motionFrames, forgetFrames, replayFrames, replayIndex });
 })();

@@ -111,7 +111,7 @@ test('Only start requests the camera. A disconnect stops the camera and clears t
   assert.equal(b.options().audio, false);
   assert.ok(b.options().video);
   assert.equal(motion.active(), true);
-  assert.equal(b.timer().ms, 100);
+  assert.equal(b.timer().ms, 1000 / 15);
   assert.equal(motion.sample().level, 0);
   b.data.fill(200, 0, b.data.length / 2);
   b.timer().fn();
@@ -139,7 +139,9 @@ test('Only an active color capture can keep the current frame. A grid or stale r
   assert.equal(motion.snapshot(preview), null);
   b.timer().fn();
   const reading = motion.sample();
-  assert.equal(motion.snapshot(reading).data, b.data);
+  const pixels = motion.snapshot(reading);
+  assert.equal(pixels.byteLength, 160 * 90 * 2);
+  assert.equal(pixels[0], (12 << 11) | (25 << 5) | 12);
   assert(!JSON.stringify(reading).includes('data'));
   b.timer().fn();
   assert.equal(motion.snapshot(reading), null);

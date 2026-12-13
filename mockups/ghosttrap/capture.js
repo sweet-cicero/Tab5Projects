@@ -431,7 +431,7 @@
           s.replayView = r.camera && Ghost.motionFrames(event) ? 'trails' : 'grid';
           s.replay = !globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
           s.replayMs = 0;
-          s.frameIndex = 7;
+          s.frameIndex = Ghost.replayIndex(Ghost.replayFrames(event), 0);
           view('frame');
           break;
         case 'replayView':
@@ -439,7 +439,19 @@
               ['trails','camera','grid'].includes(value)) s.replayView = value;
           break;
         case 'freeze': s.replay = !s.replay; s.replayMs = 0; break;
-        case 'position': s.replay = false; s.frameIndex = Number(value); break;
+        case 'position':
+        case 'seek': {
+          if (s.captureView !== 'frame' || !event?.trail) break;
+          const frames = Ghost.replayFrames(event);
+          let index = Number(value);
+          if (name === 'position') {
+            const ms = (index - 7) * 250;
+            index = Ghost.replayIndex(frames, ms);
+            if (ms > 0 && frames[index]?.ms <= 0) index++;
+          }
+          if (frames[index]) { s.replay = false; s.frameIndex = index; }
+          break;
+        }
         case 'return': view('results'); break;
         case 'remove': view('remove'); break;
         case 'confirm':

@@ -36,13 +36,23 @@ The [motion analyzer](../mockups/ghosttrap/motion.js) compares image brightness 
 - **Thermal** uses a simulated Port A sensor.
 - **Live view** shows the current picture only during a local camera test.
 
-The local test checks brightness about ten times per second. A change in the same direction across more than 75% of the image can indicate an exposure change. The test excludes that frame from motion triggers. The test also flags low light.
+The local camera test checks brightness up to 15 times per second. A change in the same direction across more than 75% of the image can indicate an exposure change. The test excludes that frame from motion triggers. The test also flags low light.
 
-The [camera log](../mockups/ghosttrap/camera-log.js) checks motion every quarter second. Each replay holds 15 or 16 grids of 24 × 14 cells. Seven grids precede the trigger. Seven or eight follow the trigger. Each grid stores change strength, motion percentage, and brightness. A missing grid stays empty.
+### Color replay in the browser tab
 
-The first 100 findings in each log can include a replay. Later findings keep their times and readings. The tab must stay visible. Leaving the tab releases the camera. A local camera log contains no simulated Tab5 readings.
+With **Save motion frames** on, the [camera log](../mockups/ghosttrap/camera-log.js) keeps 160 × 90 RGB565 pictures for automatic motion findings. A replay starts up to two seconds before the trigger. Each motion reading at or above half the selected limit extends the recording for another two seconds. Stopping Capture ends the recording.
 
-With **Save motion frames** on, the tab keeps up to four seconds of color images for each of the last eight automatic replays. **Trails** shows changes over the pictures. **Camera** hides the marks. **Grid** shows changes alone. Manual marks use grids only. Reloading the tab clears the pictures. The browser excludes camera images from storage and exports.
+The tab keeps up to eight automatic color replays in about 30 MB of shared memory. The limit of 900 pictures allows about one minute in total at 15 frames per second. When space runs out, the tab removes the oldest color replay first. For a single long recording, the tab can keep fewer pictures per second. Each picture keeps its original time.
+
+**Trails** shows changes over the pictures. **Camera** hides the marks. **Grid** shows changes alone. During a gap, the last picture keeps its original time. Keep the tab visible during Capture. Leaving the tab stops the camera. Reloading clears the color pictures.
+
+### Short grids in saved browser logs
+
+The first 100 findings in each log can include a short grid replay. Later findings keep their times and readings. Each replay has 15 or 16 steps at quarter-second intervals. Seven steps precede the trigger. Seven or eight follow the trigger.
+
+Each grid has 24 × 14 cells, a motion percentage and a brightness value. A missing grid stays empty.
+
+Manual marks use grids only. The browser saves the short grids in checkpoints and exports. A local camera log contains no camera pictures, audio or simulated Tab5 readings. To view a Tab5 recording from a microSD card, use the [offline motion viewer](../tools/motion-viewer.html).
 
 ## Capture files
 
@@ -61,4 +71,4 @@ The simulated Tab5 row contains the PKE score, sound, vibration, motion, radio c
 
 The browser saves checkpoints during Capture. It starts a new log every eight hours. A duration of zero means **Until I stop**. The simulator does not manufacture readings while the browser pauses sampling. **Night demo** and **Skip to end** explicitly generate example readings.
 
-The browser uses local storage. If storage fails, export the session before you leave the page. The proposed tablet implementation needs separate microSD write checks and recovery tests.
+The browser uses local storage. If storage fails, export the session before you leave the page. The [Tab5 firmware](ghosttrap-hardware.md#gt3-card-files) saves separate logs and media on a microSD card.

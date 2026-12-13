@@ -71,6 +71,19 @@
     camera.record = enabled;
   }
 
+  // Use the tablet's RGB565 frame size. Keep the full resolution for motion detection.
+  function pack(rgba) {
+    const data = new Uint16Array(pixels / 4);
+    let i = 0;
+    for (let y = 0; y < height; y += 2) {
+      for (let x = 0; x < width; x += 2) {
+        const p = (y * width + x) * 4;
+        data[i++] = ((rgba[p] & 248) << 8) | ((rgba[p+1] & 252) << 3) | (rgba[p+2] >> 3);
+      }
+    }
+    return data;
+  }
+
   function clearPreviews(run, all = false) {
     for (const canvas of run.previews) {
       if (!all && canvas.isConnected) continue;
@@ -105,7 +118,7 @@
     }
     const reading = analyze(frame, background, run.reading?.cells);
     run.reading = reading;
-    run.image = run.record ? image : null;
+    run.image = run.record ? pack(rgba) : null;
     // Reset the background after an exposure change so the change cannot trigger a motion event.
     if (!background || reading.kind === 'light' || reading.kind === 'dark') run.background = frame;
     else for (let i = 0; i < pixels; i++) background[i] = (3 * background[i] + frame[i] + 2) >> 2;
@@ -144,7 +157,7 @@
       measure(run);
       run.timer = setInterval(() => {
         try { measure(run); } catch { end(); }
-      }, 100);
+      }, 1000 / 15);
       return true;
     } catch {
       if (camera === run) stop();
@@ -153,7 +166,7 @@
   }
   globalThis.addEventListener?.('pagehide', stop);
 
-  let overlay, scratch;
+  let overlay, scratch, unpacked;
   function surface(w,h) {
     const canvas = document.createElement('canvas');
     canvas.width = w;
@@ -186,10 +199,20 @@
     ctx.resetTransform();
     if (preview || image) {
       if (image) {
-        scratch ??= surface(width, height);
-        scratch.putImageData(image, 0, 0);
+        scratch ??= surface(width / 2, height / 2);
+        unpacked ??= scratch.createImageData(width / 2, height / 2);
+        const rgba = unpacked.data;
+        for (let i = 0, j = 0; i < image.length; i++) {
+          const pixel = image[i];
+          rgba[j++] = (pixel >> 11) * 255 / 31;
+          rgba[j++] = ((pixel >> 5) & 63) * 255 / 63;
+          rgba[j++] = (pixel & 31) * 255 / 31;
+          rgba[j++] = 255;
+        }
+        scratch.putImageData(unpacked, 0, 0);
+        rgba.fill(0);
         ctx.drawImage(scratch.canvas, 0, 0, w, h);
-        scratch.clearRect(0, 0, width, height);
+        scratch.clearRect(0, 0, width / 2, height / 2);
       } else {
         camera.previews.add(canvas);
         ctx.drawImage(camera.video, 0, 0, w, h);

@@ -384,6 +384,14 @@ static void checkReadings() {
     assert(contains("63.5 dB") && contains("41.5 mg") && contains("35.0 %"));
     assert(contains("U016") && contains("-12.3") && contains("124.7"));
     assert(contains("U028") && contains("29.4") && contains("3942 mm"));
+    assert(std::string(ui_review_help(0)).find("Bluetooth Low Energy (BLE)") != std::string::npos);
+    const std::string heat = ui_review_help(1);
+    assert(heat.find("If you have a U016 thermal camera") != std::string::npos);
+    assert(heat.find("If you have a U028 non-contact infrared") != std::string::npos);
+    const std::string door = ui_review_help(2);
+    assert(door.find("If you have a U172 doorway sensor") != std::string::npos);
+    assert(door.find("Time of flight (ToF)") != std::string::npos);
+    assert(!ui_review_help(3));
     tap(Action::Shift, 1);
     assert(!contains("-12.3") && !contains("29.4") && !contains("3942"));
     assert(!findTarget(Action::Play).w && !findTarget(Action::Photo).w);

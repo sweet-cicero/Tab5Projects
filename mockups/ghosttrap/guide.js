@@ -31,7 +31,7 @@
 
   function home() {
     const tools=['home','pke','evp','music','camera','rf','port'];
-    const names=['Home','PKE','EVP','Box','Cam','RF','Port A'];
+    const names=['Home','Score','Voice','Music','Camera','Radio','Port A'];
     const strip=tools.map((tool,i)=>`<span>${icon(tool)}${names[i]}</span>`).join('');
     const lines=[sound,shake,motion,radio].map((data,i)=>trace(Ghost.channels[i].color,data,0,i*44,480,40)).join('');
     return row(key('How to use','','on')+key('Review','folder')+key('Help','help'),true)+
@@ -205,16 +205,16 @@
       row(icon('peak')+'<b>Peak</b>102 mg')+row(key('Arm music box','music','filled')+'<b>3 s</b>')),
     () => example('RF &amp; Drain','rf',
       row(key('Rescan 2.4 GHz')+key('Lock baseline','','on'))+
-      value('Wi-Fi change','1 dB','rf')+value('Power drain','3137 mW','bolt')+value('Chip temperature','31.8 C','temp')),
-    () => example('Port A','port',
+      value('Wi-Fi change','1 dB','rf')+value('Power drain','3137 mW','bolt')+value('Chip in Celsius','31.8 C','temp')),
+    () => example('Optional sensor','port',
       row(key('Port A','port','on')+key('Bench sim')+'<b>OFF</b>')+port()+row(icon('tick')+'<b>Sensor connected</b>')),
-    () => example('U016','port',
+    () => example('Optional U016 camera','port',
       row(key('Thermal sensor','temp','on'))+hand(true)+row(icon('temp')+'<b>Lowest temperature</b>20.9 C')),
-    () => example('U172','port',
+    () => example('U172 doorway sensor','port',
       row(key('Tripwire','mark','on')+key('Arm tripwire'))+distance()+
       row(icon('mark')+'<b>Base</b>1250 mm')+row(icon('motion')+'<b>Crossing detected</b>550 mm')),
-    () => example('U028 NCIR','port',
-      row(key('Thermal sensor','temp','on'))+number('Object temperature','26.7 C')+value('Ambient','22.4 C','temp')),
+    () => example('Optional thermometer','port',
+      row(key('Thermal sensor','temp','on')+'<b>U028 NCIR</b>')+number('Object temperature','26.7 C')+value('Ambient','22.4 C','temp')),
     () => example('Review','folder',
       row(key('All')+key('Port A','port','on')+key('2+ sensors'),true)+
       value('ToF','550 mm','port')+value('Motion','24%','motion')+row(key('Arm all sensors','rec','filled'))),
@@ -277,8 +277,19 @@
 
   const loreExamples = [
     examples[15], examples[17], examples[10], examples[12],
-    examples[18], examples[18], examples[18], examples[14],
-    () => example('EMF meter','port',
+    () => example('Radio signals','rf',
+      number('Wi-Fi signal change','1 dB')+chart('A brief signal change.',trace('#72beff',radio),100,true)+
+      row('<b>Wi-Fi networks</b>5<b>BLE devices</b>3')),
+    () => example('Power drain','bolt',
+      number('Power use','3137 mW')+chart('Power use rises during the scan.',
+        trace('#f9c15f',[10,13,10,14,9,28,65,72,67,73,59,20,11,9,12]),100,true)+
+      row('<small>Before a scan</small><small>After the scan</small>')),
+    () => example('Chip temperature','temp',
+      number('Inside the tablet','31.8 C')+chart('The chip warms up.',
+        trace('#61eac1',[14,19,21,28,35,41,45,49,52,54,60,62,66,70]),100,true)+
+      row('<small>At startup</small><small>Later</small>')),
+    examples[14],
+    () => example('Magnetic sensor','port',
       row(key('Port A','port')+key('EMF meter','','on'))+number('Magnetic field change','10.4 mG')+
       row(key('Zero magnetic field','zero','filled'))),
     examples[20], examples[22], examples[21],

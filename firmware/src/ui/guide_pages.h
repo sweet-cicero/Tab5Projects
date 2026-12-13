@@ -24,7 +24,7 @@ constexpr const char* firstHunt[] = {
     "Louder sounds make the Sound line jump.\n"
     "A big enough jump gets a time stamp.\n"
     "We call that moment a finding.\n"
-    "dB is a way to measure sound level.\n"
+    "We measure sound in decibels (dB).\n"
     "Our knock took Sound from 36 to 69 dB.",
 
     "Give it a good view\n"
@@ -49,7 +49,7 @@ constexpr const char* firstHunt[] = {
     "Ask everyone before you record.\n"
     "Tap Options on Home.\n"
     "Save motion frames starts ON.\n"
-    "It keeps 4 s of pictures for motion.\n"
+    "It keeps up to 4 seconds of pictures.\n"
     "To hear the knock, turn sound clips ON.\n"
     "Tap Apply. Check your choices on Home.\n"
     "With clips OFF, you get the level only.",
@@ -95,7 +95,7 @@ constexpr const char* firstHunt[] = {
     "This shows clues from the same second.\n"
     "Our knock shows up at 19:31:30.\n"
     "Sound jumped. The tablet shook too.\n"
-    "Vibration measures that shake in mg.\n"
+    "We measure shakes in milli-g (mg).\n"
     "One tap made both lines jump together.\n"
     "69 dB and 99 mg came from one knock.",
 
@@ -149,18 +149,18 @@ constexpr const char* firstHunt[] = {
 
 constexpr const char* ghostLore[] = {
     "Voices in the quiet\n"
-    "Some hunters think a ghost might speak\n"
-    "too softly for anyone to notice.\n"
-    "They listen for words on a recording.\n"
-    "They call a mystery voice an EVP.\n"
-    "In EVP Lab, record five quiet seconds.\n"
+    "Some hunters hear a mystery voice\n"
+    "when they play back a recording.\n"
+    "They call it an electronic voice\n"
+    "phenomenon (EVP).\n"
+    "Ask first. In EVP Lab, record 5 seconds.\n"
     "Let two people listen without hints.\n"
     "A fan can sound like a whisper.",
 
     "Knocks and footsteps\n"
     "Some stories tell of ghosts knocking\n"
     "or walking across an empty floor.\n"
-    "A step can shake the floor and table.\n"
+    "We measure each shake in milli-g (mg).\n"
     "Music Box chimes when it feels a shake.\n"
     "Try a soft tap. Watch the peak rise.\n"
     "Next, clap away from the table.\n"
@@ -186,74 +186,74 @@ constexpr const char* ghostLore[] = {
 
     "Strange radio signals\n"
     "Some hunters think a ghost can disturb\n"
-    "a signal on its way through a room.\n"
-    "Radio checks Wi-Fi and Bluetooth (BLE).\n"
-    "The counts show networks and devices.\n"
+    "a radio signal as it crosses a room.\n"
+    "Wi-Fi and Bluetooth Low Energy (BLE)\n"
+    "send messages by radio.\n"
     "Try a scan. Move a phone. Scan again.\n"
-    "Even a wall can change the signal.\n"
-    "A radio jump alone can't tell who moved.",
+    "Decibels (dB) show the signal change.\n"
+    "A jump alone can't tell who moved.",
 
     "A battery runs down\n"
     "Some stories say a ghost borrows power\n"
     "to make a sound or show up.\n"
     "Power drain tracks tablet power use.\n"
-    "mW means milliwatts, a unit of power.\n"
+    "We measure power in milliwatts (mW).\n"
     "Check the graph before and after a scan.\n"
     "A busy tablet can use more power.\n"
-    "3137 mW is a reading, not a ghost score.",
+    "A scan alone can raise the power use.",
 
     "Warm inside the tablet\n"
     "Stories of sudden heat lead hunters\n"
     "to check where the heat comes from.\n"
-    "Chip temperature is inside the Tab5.\n"
-    "The chip does work and can warm up.\n"
-    "Compare it at startup and later.\n"
-    "Use a heat sensor to check a wall.\n"
-    "31.8 C here tells you about the chip.",
+    "The chip inside the tablet gets warm.\n"
+    "Read the chip in degrees Celsius (C).\n"
+    "Compare the chip at startup and later.\n"
+    "The room can be much cooler.\n"
+    "Here the chip reached 31.8 C.",
 
-    "A rising PKE score\n"
-    "In stories, a meter lights up when\n"
-    "a ghost comes near. Try a real change.\n"
-    "PKE mixes readings into one score.\n"
+    "A rising score\n"
+    "In stories, psychokinetic energy (PKE)\n"
+    "can move things without a touch.\n"
+    "The PKE Meter adds up sensor changes.\n"
     "Tap Zero. Then tap the table once.\n"
     "Watch Sound and Vibration rise.\n"
     "Peak keeps the highest score.\n"
     "A score of 73 isn't a 73% ghost chance.",
 
     "An invisible field\n"
-    "Some hunters think a spirit might\n"
-    "change the magnetic field around it.\n"
-    "EMF meter needs a magnetic sensor.\n"
-    "Keep it away from the tripod magnet.\n"
-    "Tap Zero magnetic field. Turn the\n"
-    "sensor slowly. Watch for a change.\n"
-    "Even turning can change the reading.",
+    "If you have a magnetic sensor,\n"
+    "open the electromagnetic field (EMF)\n"
+    "meter on Port A. Some hunters think\n"
+    "a ghost can change a magnetic field.\n"
+    "Keep the sensor away from the magnet.\n"
+    "Read the change in milligauss (mG).\n"
+    "Turning the sensor can change it too.",
 
     "A cold spot\n"
     "Some hunters think ghosts draw heat\n"
     "from a room to make a sound or move.\n"
-    "The U016 shows heat on surfaces.\n"
-    "Look for a cool patch on a wall.\n"
+    "If you have a U016 thermal camera,\n"
+    "look for a cool patch on a wall.\n"
     "Compare the wall near a window with\n"
     "the same wall farther from the glass.\n"
     "A cold window can cool a nearby wall.",
 
     "A warm trace\n"
     "Some stories tell of an unseen touch.\n"
-    "Hunters check for a warm or cool mark.\n"
-    "The U028 checks one patch at a time.\n"
-    "Check a book. Rest a hand on the cover.\n"
-    "Lift your hand after a minute.\n"
-    "Measure the same patch from up close.\n"
+    "A warm mark might be a clue.\n"
+    "If you have a U028 non-contact infrared\n"
+    "(NCIR) thermometer, check a book up close.\n"
+    "Rest a hand on it for a minute.\n"
+    "Lift your hand. Check the same spot.\n"
     "Real hands can leave heat behind too.",
 
     "An empty doorway\n"
-    "Some hunters watch for an invisible\n"
-    "visitor crossing a doorway.\n"
-    "The U172 sends out a pulse of light.\n"
-    "The return time tells the distance.\n"
-    "Slide a book into view. Check the drop.\n"
-    "A swinging door can do that too.\n"
+    "Some hunters look for a visitor\n"
+    "crossing a doorway they think is empty.\n"
+    "If you have a U172 doorway sensor,\n"
+    "aim it across the door. It uses light\n"
+    "to check distance in millimeters (mm).\n"
+    "Slide a book into view. Watch the drop.\n"
     "Here, 1250 mm fell to 550 mm.",
 
     nullptr
@@ -342,12 +342,12 @@ constexpr const char* guidePages[] = {
     "The 19:31 hunt has 2 clues in 1 minute.",
 
     "Read a finding\n"
-    "In Review, tap a row to pick a clue.\n"
-    "Check the time and sensor name.\n"
+    "Tap a row in Review. Check the time.\n"
     "Tap Timeline for the graph and diamonds.\n"
     "For a saved clip, tap Play sound.\n"
     "For a picture, tap View photo.\n"
     "Tap Star to mark the clue for now.\n"
+    "Tap Delete to see what you can remove.\n"
     "At 19:31:10, 24% of the view changed.",
 
     "Follow the motion\n"
@@ -362,9 +362,9 @@ constexpr const char* guidePages[] = {
     "One tap, two clues\n"
     "In Review, tap 2+ sensors at the top.\n"
     "Pick a row with two changes.\n"
-    "Sound rises when a room gets louder.\n"
-    "Vibration rises if the tablet shakes.\n"
-    "No clip means you have the level only.\n"
+    "Sound uses decibels (dB).\n"
+    "We measure shakes in milli-g (mg).\n"
+    "Compare a table tap with a clap.\n"
     "Tap All to see every clue again.\n"
     "One tap gave 69 dB and 99 mg together.",
 
@@ -379,29 +379,29 @@ constexpr const char* guidePages[] = {
 
     "Adjust alert limits\n"
     "On Home, tap Alert limits.\n"
+    "Sound uses decibels (dB).\n"
     "For too many clues, tap + on one row.\n"
     "Tap - to catch smaller changes.\n"
-    "Wait time sets the gap between clues.\n"
-    "Tap Apply to save the limits.\n"
-    "Repeat the same test once.\n"
+    "Wait time sets the gap in seconds (s).\n"
+    "Tap Apply. Repeat the same test.\n"
     "Two taps in 8 s can give just one clue.",
 
-    "PKE Meter\n"
-    "On Home, tap PKE Meter near the top.\n"
-    "Keep the tablet still. Tap Zero.\n"
-    "Move a book past the camera.\n"
-    "Tap Hold to pause the display.\n"
-    "Peak shows the highest score so far.\n"
+    "Psychokinetic energy\n"
+    "In stories, psychokinetic energy (PKE)\n"
+    "can move things without a touch.\n"
+    "Tap PKE Meter to see a sensor score.\n"
+    "Tap Zero. Move a book past the camera.\n"
+    "Tap Hold. Peak shows the highest score.\n"
     "Tap Resume to see new readings.\n"
     "A score of 36 is below the peak of 73.",
 
-    "EVP Lab\n"
-    "Ask everyone before you record.\n"
-    "Tap EVP Lab. Tap Record 5 s.\n"
+    "A mystery voice\n"
+    "A voice on a recording with no clear\n"
+    "source is sometimes called an\n"
+    "electronic voice phenomenon (EVP).\n"
+    "Ask first. Tap EVP Lab. Tap Record 5 s.\n"
     "Hum a low note. Then hum a high note.\n"
-    "Tap Play 1x to hear both notes.\n"
-    "Write what you hear before you share.\n"
-    "Tap Play 0.5x to slow the same clip.\n"
+    "Tap Play 1x. Try Play 0.5x to slow it.\n"
     "The high note leaves a mark near the top.",
 
     "Trap Cam\n"
@@ -415,64 +415,64 @@ constexpr const char* guidePages[] = {
 
     "Music Box\n"
     "Ask first. The box can take a photo.\n"
-    "On Home, tap Music Box.\n"
-    "Choose Medium. Tap Arm music box.\n"
-    "Wait three seconds. Tap the table.\n"
-    "Check Peak for the biggest shake.\n"
+    "On Home, tap Music Box. Choose Medium.\n"
+    "It measures shakes in milli-g (mg).\n"
+    "Tap Arm music box. Wait three seconds.\n"
+    "Tap the table once. Check Peak.\n"
     "Tap Disarm to stop the test.\n"
     "A 102 mg tap can pass the 45 mg limit.",
 
-    "RF & Drain\n"
-    "On Home, tap RF & Drain.\n"
-    "Tap Rescan 2.4 GHz. Wait for Wi-Fi.\n"
-    "Tap Lock baseline to set a start.\n"
-    "A phone can change the Radio line.\n"
-    "Power drain shows tablet power use.\n"
-    "Chip temperature is inside the tablet.\n"
-    "Here, the Wi-Fi signal changed by 1 dB.",
+    "Radio and power\n"
+    "Radio frequency (RF) tells how fast\n"
+    "radio waves repeat. Tap RF & Drain.\n"
+    "Gigahertz (GHz) is a unit of frequency.\n"
+    "Tap Rescan 2.4 GHz. Tap Lock baseline.\n"
+    "Scan again. Read power in milliwatts (mW).\n"
+    "A phone can change the Wi-Fi signal.\n"
+    "Here it changed by 1 decibel (dB).",
 
     "Connect to Port A\n"
-    "Ask a grown-up to connect one sensor.\n"
+    "If you have an extra sensor, ask an\n"
+    "adult to help. Use one at a time.\n"
     "Find the red socket by the round jack.\n"
     "Fit a white plug into each red socket.\n"
-    "Tap Port A at the end of the tool row.\n"
-    "Turn Bench sim off for real readings.\n"
+    "Tap Port A. Turn Bench sim off.\n"
     "Tap the tool for your sensor.\n"
     "Connected means the tablet found it.",
 
-    "U016 thermal camera\n"
-    "Connect the U016 to Port A.\n"
+    "A map of heat\n"
+    "If you have a U016 thermal camera,\n"
+    "connect it to Port A.\n"
     "Tap Port A. Tap Thermal sensor.\n"
     "Aim the black lens at a plain wall.\n"
     "Hold a hand in front of the wall.\n"
-    "Move your hand slowly to one side.\n"
-    "Yellow shows the warmer spots.\n"
+    "Read the temperature in Celsius (C).\n"
     "A warm patch follows your hand.",
 
-    "U172 doorway sensor\n"
-    "Connect the ToF4M. Ask before photos.\n"
-    "Tap Port A. Tap Tripwire.\n"
-    "Aim across a clear doorway.\n"
-    "Start at 400 mm or more. Keep still.\n"
-    "Tap Arm tripwire. Move a book across.\n"
-    "Tap Disarm tripwire after the test.\n"
+    "Watch a doorway\n"
+    "If you have a U172 doorway sensor,\n"
+    "tap Port A. Tap Tripwire.\n"
+    "It times a light pulse to the wall and\n"
+    "back. This is time of flight (ToF).\n"
+    "Start at 400 millimeters (mm) or more.\n"
+    "Ask first. Tap Arm tripwire. Try a book.\n"
     "The book changed 1250 mm to 550 mm.",
 
-    "U028 NCIR thermometer\n"
-    "Connect the U028 to Port A.\n"
-    "Tap Port A. Tap Thermal sensor.\n"
-    "Aim the silver ring close to a book.\n"
-    "Write the object temperature.\n"
+    "A spot thermometer\n"
+    "If you have a U028 non-contact infrared\n"
+    "(NCIR) thermometer, tap Port A.\n"
+    "Tap Thermal sensor. Aim at a book.\n"
+    "Read the spot in degrees Celsius (C).\n"
     "Rest a hand on the book for a minute.\n"
     "Lift your hand. Check the same spot.\n"
     "The cover can warm to 26.7 C.",
 
     "Test your best clue\n"
-    "On Home, tap Arm all sensors.\n"
-    "Leave the doorway clear as you start.\n"
-    "In Review, look for a Port A filter.\n"
-    "It appears for clues from that sensor.\n"
-    "Write the time and what changed.\n"
+    "If you have a U172 doorway sensor,\n"
+    "start a hunt with the doorway clear.\n"
+    "In Review, tap Port A for its clues.\n"
+    "Time of flight (ToF) tells distance\n"
+    "in millimeters (mm). Check Motion too.\n"
     "Repeat the test with a book in view.\n"
     "A book can give 550 mm and 24% motion.",
 

@@ -13,7 +13,7 @@ constexpr const char* home[] = {
     "Start a capture\n"
     "Put the tablet on a steady surface.\n"
     "Point the camera at a place with light.\n"
-    "Check the battery and the microSD card.\n"
+    "Check the battery and the memory card.\n"
     "Choose a time.\n"
     "Tap Arm all sensors to start.\n"
     "Check Options before you record.",
@@ -21,7 +21,7 @@ constexpr const char* home[] = {
     "Set timer\n"
     "Tap Set timer.\n"
     "Tap + or - to change the hours or minutes.\n"
-    "You can also tap a time, such as 15 min.\n"
+    "You can also choose a time in minutes.\n"
     "Tap Use timer to keep the time.\n"
     "Tap Cancel to keep the old time.\n"
     "The timer starts when you arm the sensors.\n"
@@ -30,7 +30,7 @@ constexpr const char* home[] = {
     "Options\n"
     "Ask everyone before you record.\n"
     "Save motion frames starts ON.\n"
-    "It keeps 4 s of pictures for motion clues.\n"
+    "It saves up to four seconds of images.\n"
     "Turn it off to keep just the motion grid.\n"
     "The choice lasts until the next restart.\n"
     "Photos and clips apply to one hunt.\n"
@@ -48,10 +48,10 @@ constexpr const char* home[] = {
     "Read the lines\n"
     "Each line shows the last eight seconds.\n"
     "Read from left to right.\n"
-    "Sound (dB) rises with louder sounds.\n"
-    "Vibration (mg) rises when the tablet shakes.\n"
-    "Motion (%) shows how much the picture changed.\n"
-    "Radio (dB) shows changes in signal strength.",
+    "Sound shows the level in decibels (dB).\n"
+    "Vibration rises when the tablet shakes.\n"
+    "Motion shows how much the picture changed.\n"
+    "Radio shows signal changes in decibels.",
 
     "Check a capture\n"
     "Tap Last capture to see the latest session.\n"
@@ -108,18 +108,20 @@ constexpr const char* armed[] = {
 };
 
 constexpr const char* pke[] = {
-    "PKE Meter\n"
-    "The score shows changes from 0 to 100.\n"
-    "A higher score means a larger change.\n"
+    "Read the score\n"
+    "Psychokinetic energy (PKE) is a term\n"
+    "from ghost stories.\n"
+    "The PKE Meter scores sensor changes.\n"
+    "The score goes from 0 to 100.\n"
     "Peak shows the highest score.\n"
     "Tap Hold to keep the readings on screen.\n"
-    "Tap Resume to see new readings.\n"
-    "Tap a sensor row to open its tool.",
+    "Tap Resume to see new readings.",
 
     "Test the meter\n"
     "Keep the tablet still.\n"
     "Tap Zero to set a new starting level.\n"
     "Zero also clears the peak.\n"
+    "Tap a sensor row to open its tool.\n"
     "Tap Geiger to turn the clicks on or off.\n"
     "A higher score makes the clicks faster.\n"
     "Tap Test spike to try a simulated change.",
@@ -127,10 +129,17 @@ constexpr const char* pke[] = {
 };
 
 constexpr const char* evp[] = {
-    "EVP Lab\n"
+    "Listen for voices\n"
+    "An electronic voice phenomenon (EVP)\n"
+    "is a sound in a recording that someone\n"
+    "thinks is a voice.\n"
+    "The EVP Lab shows sounds as marks.\n"
     "Try a low note and a high note.\n"
     "High notes appear near the top.\n"
-    "Louder sounds make brighter marks.\n"
+    "Louder sounds make brighter marks.",
+
+    "Find the sound\n"
+    "The tablet has two microphones.\n"
     "The marker moves toward the louder microphone.\n"
     "Try speaking near one side of the tablet.",
 
@@ -182,31 +191,42 @@ constexpr const char* camera[] = {
     "Motion only hides the rest of the picture.\n"
     "Red night adds red marks in dim light.\n"
     "The camera still needs light.\n"
-    "For a heat map, connect the U016 to Port A.\n"
-    "Bench sim shows a practice heat map.",
+    "If you have a U016 thermal camera,\n"
+    "tap Thermal to see a heat map.",
     nullptr
 };
 
 constexpr const char* radio[] = {
-    "RF & Drain\n"
-    "Tap Rescan 2.4 GHz to update the counts.\n"
+    "Radio signals\n"
+    "Radio frequency (RF) tells you how fast\n"
+    "a radio wave repeats.\n"
+    "RF & Drain shows two counts.\n"
     "Wi-Fi counts nearby networks.\n"
-    "BLE counts nearby Bluetooth devices.\n"
+    "Bluetooth Low Energy (BLE) lets nearby\n"
+    "devices send wireless signals.\n"
+    "BLE counts these devices.",
+
+    "Check the signal\n"
+    "Gigahertz (GHz) measure radio frequency.\n"
+    "Tap Rescan 2.4 GHz to update the counts.\n"
     "Tap Lock baseline to set a starting level.\n"
     "Watch the strongest Wi-Fi signal change.\n"
+    "Read the change in decibels (dB).\n"
     "Tap Reset baseline to start again.",
 
-    "Why check both?\n"
+    "Compare the graphs\n"
     "Some hunters think a ghost can change\n"
     "a radio signal or borrow battery power.\n"
+    "Power drain shows power in milliwatts (mW).\n"
     "Watch Power drain during a scan.\n"
     "The scan itself can use more power.\n"
     "Move a phone and scan again.\n"
     "Compare the graphs with your first scan.",
 
     "Antenna and power\n"
-    "Internal 3D uses the antenna in the tablet.\n"
-    "External MMCX needs a separate antenna.\n"
+    "Internal uses the antenna in the tablet.\n"
+    "If you have a separate antenna,\n"
+    "connect it before you select External.\n"
     "After a change, set the baseline again.\n"
     "Power drain shows how much power you use.\n"
     "The temperature comes from inside the tablet.\n"
@@ -217,32 +237,45 @@ constexpr const char* radio[] = {
 constexpr const char* port[] = {
     "Port A\n"
     "Port A sensors are optional.\n"
-    "Ask a grown-up to connect a sensor.\n"
+    "If you have a sensor, ask a grown-up\n"
+    "to connect it to the red socket.\n"
     "For live readings, turn off Bench sim.\n"
-    "Look for Connected on the sensor panel.\n"
-    "To practice, turn on Bench sim.\n"
+    "Look for Sensor connected.\n"
+    "For simulated readings, turn on Bench sim.\n"
     "Tap Test spike to make a test change.",
 
-    "EMF meter\n"
-    "EMF meter shows the magnetic field.\n"
+    "Magnetic changes\n"
+    "If you have a magnetic sensor,\n"
+    "keep it away from the tripod magnet.\n"
+    "The electromagnetic field (EMF) meter\n"
+    "shows changes in the magnetic field.\n"
     "Keep the sensor still.\n"
-    "Tap Zero magnetic field to set the start level.\n"
-    "Watch the bars for changes.",
+    "Tap Zero magnetic field.\n"
+    "Read the change in milligauss (mG).",
 
-    "Optional heat sensors\n"
-    "The M5Stack U016 is a thermal camera.\n"
+    "See a heat map\n"
+    "If you have a U016 thermal camera,\n"
+    "use Thermal sensor to see a heat map.\n"
     "A heat map shows warm and cool spots.\n"
-    "Tap Overlay to add colors to Trap Cam.\n"
-    "The U028 NCIR thermometer reads one spot.\n"
-    "Read the temperature in C or F.",
+    "Aim the camera at a wall.\n"
+    "Move a hand in front of the wall.\n"
+    "Tap Overlay to add colors to Trap Cam.",
 
-    "Tripwire\n"
-    "Connect the optional U172 ToF4M sensor.\n"
-    "Aim across a doorway at a wall.\n"
-    "Start at least 400 mm from the wall.\n"
+    "Check one spot\n"
+    "If you have a U028 non-contact infrared (NCIR)\n"
+    "thermometer, use Thermal sensor\n"
+    "to check the temperature of one spot.\n"
+    "Aim the silver ring at a book.\n"
+    "Read Object temperature.\n"
+    "Ambient shows the sensor temperature.",
+
+    "Watch a doorway\n"
+    "If you have a U172 doorway sensor,\n"
+    "use Tripwire to detect a crossing.\n"
+    "It measures the time of flight (ToF) of light.\n"
+    "Aim at a wall at least 400 millimeters away.\n"
     "Ask first. The tablet can take a photo.\n"
     "Tap Arm tripwire.\n"
-    "A crossing can start an alarm.\n"
     "Tap Disarm tripwire to stop.",
     nullptr
 };

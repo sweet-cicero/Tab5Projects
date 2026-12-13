@@ -232,6 +232,13 @@ static void checkTopics() {
     for (size_t i = 0; i < count; ++i) {
         assert(labels.count("How to use"));
         checkLesson(guidePages[i], i == 5);
+        if (i == 0) {
+            assert(labels.count("Score") && labels.count("Voice") && labels.count("Radio"));
+            assert(!labels.count("PKE") && !labels.count("EVP") && !labels.count("RF"));
+        }
+        if (i == 19) assert(labels.count("Optional sensor") && !labels.count("EMF meter"));
+        if (i == 21) assert(labels.count("Optional U172 doorway sensor"));
+        if (i == 22) assert(labels.count("U028 NCIR"));
         tapLabel(i + 1 == count ? "Done" : "Next");
     }
     assert(labels.count("ARM ALL SENSORS"));
@@ -273,6 +280,8 @@ static void checkLore(size_t huntStep) {
     for (size_t i = 0; i < count; ++i) {
         assert(labels.count("Ghost lore") && labels.count(std::to_string(i + 1) + " / 12"));
         assert(labels.count(examples[i]));
+        if (i >= 4 && i <= 6) assert(!labels.count("RF & Drain") && !labels.count("Rescan 2.4 GHz"));
+        if (i == 8) assert(labels.count("Optional magnetic sensor") && labels.count("EMF meter"));
         checkLesson(ghostLore[i], false);
         tapLabel(i + 1 == count ? "Done" : "Next");
     }
@@ -317,10 +326,35 @@ static void checkGuide() {
     assert(labels.count("ARM ALL SENSORS"));
 }
 
-static void checkRadioHelp() {
+static void checkToolHelp() {
+    ui_navigate(TAB5_SCREEN_HOME, false);
+    tab5_ui_update();
+    tapLabel("HELP");
+    assert(labels.count("Read the score"));
+    assert(labels.count("Psychokinetic energy (PKE) is a term"));
+    tapLabel("Close");
+
+    ui_navigate(TAB5_SCREEN_EVP, false);
+    tab5_ui_update();
+    tapLabel("HELP");
+    assert(labels.count("Listen for voices"));
+    assert(labels.count("An electronic voice phenomenon (EVP)"));
+    tapLabel("Close");
+
+    ui_navigate(TAB5_SCREEN_CAMERA, false);
+    tab5_ui_update();
+    tapLabel("HELP");
+    tapLabel("Next");
+    assert(labels.count("If you have a U016 thermal camera,"));
+    tapLabel("Done");
+
     ui_navigate(TAB5_SCREEN_RF, false);
     tab5_ui_update();
     tapLabel("HELP");
+    assert(labels.count("Radio frequency (RF) tells you how fast"));
+    assert(labels.count("Bluetooth Low Energy (BLE) lets nearby"));
+    tapLabel("Next");
+    assert(labels.count("Gigahertz (GHz) measure radio frequency."));
     assert(labels.count("Watch the strongest Wi-Fi signal change."));
     tapLabel("Next");
     assert(labels.count("The scan itself can use more power."));
@@ -336,12 +370,17 @@ static void checkPortHelp() {
     tapLabel("HELP");
     assert(labels.count("Port A sensors are optional."));
     tapLabel("Next");
-    assert(labels.count("EMF meter"));
+    assert(labels.count("If you have a magnetic sensor,"));
+    assert(labels.count("The electromagnetic field (EMF) meter"));
     tapLabel("Next");
-    assert(labels.count("The M5Stack U016 is a thermal camera."));
-    assert(labels.count("The U028 NCIR thermometer reads one spot."));
+    assert(labels.count("If you have a U016 thermal camera,"));
+    assert(labels.count("A heat map shows warm and cool spots."));
     tapLabel("Next");
-    assert(labels.count("Connect the optional U172 ToF4M sensor."));
+    assert(labels.count("If you have a U028 non-contact infrared (NCIR)"));
+    assert(labels.count("to check the temperature of one spot."));
+    tapLabel("Next");
+    assert(labels.count("If you have a U172 doorway sensor,"));
+    assert(labels.count("It measures the time of flight (ToF) of light."));
     tapLabel("Done");
     assert(ui_get_active_screen() == TAB5_SCREEN_GROVE);
     ui_navigate(TAB5_SCREEN_TRACE, false);
@@ -398,7 +437,7 @@ static void checkLimits(bool portrait) {
 
     // The guide and alert limits must preserve the timer and consent for one capture.
     checkGuide();
-    checkRadioHelp();
+    checkToolHelp();
     checkPortHelp();
     const int armX = portrait ? 360 : 1045;
     tap(armX, optionsY + 90);

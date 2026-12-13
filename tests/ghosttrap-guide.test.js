@@ -14,6 +14,30 @@ for (const name of ['icons', 'guide-pages', 'guide', 'readings', 'views']) {
 }
 const { createGuide, firstHunt, ghostLore, guidePages, guideExample } = scope.Ghost;
 
+test('Each lesson explains its sensor names before using short forms.', () => {
+  const terms = {
+    PKE: 'psychokinetic energy', EVP: 'electronic voice phenomenon',
+    RF: 'radio frequency', BLE: 'Bluetooth Low Energy', EMF: 'electromagnetic field',
+    NCIR: 'non-contact infrared', ToF: 'time of flight',
+  };
+  const seen = new Set();
+  for (const page of [...firstHunt, ...ghostLore, ...guidePages]) {
+    const text = page.replace(/\s+/g, ' ');
+    for (const [short, term] of Object.entries(terms)) {
+      const first = text.indexOf(short);
+      if (first < 0) continue;
+      seen.add(short);
+      assert.ok(text.slice(0, first).toLowerCase().includes(term.toLowerCase()), text);
+    }
+    for (const [model, name] of Object.entries({
+      U016: 'thermal camera', U172: 'doorway sensor', U028: 'non-contact infrared (NCIR) thermometer',
+    })) {
+      if (text.includes(model)) assert.ok(text.includes('If you have a ' + model + ' ' + name), text);
+    }
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(terms).sort());
+});
+
 test('First hunt opens before Topics and returns to Home without a Capture action.', () => {
   const guide = createGuide();
   assert.equal(firstHunt.length, 16);

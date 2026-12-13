@@ -13,11 +13,11 @@
     ['.scope-trace,.home-plot','Signal history','Read the last eight seconds from left to right. The dot shows the latest reading. The gold line marks a spike.'],
     ['.arc','Peak dial','The colored arc shows the present level. The white line marks the highest level.'],
     ['.meter-display','Field meter','Read the large digits for the present level. The orange line marks the highest level.'],
-    ['.readout','Signal level','The meter combines changes from several sensors. More lights mean a larger change. Peak shows the highest reading.'],
-    ['.sensor-row:nth-child(1)','Sound','The microphones measure sound. A higher line means louder sound. Open EVP Lab to listen to a test clip.'],
-    ['.sensor-row:nth-child(2)','Vibration','The tablet measures small movements in mg. A tap can raise the line. Open Music Box to test a tap.'],
+    ['.readout','Signal level','Psychokinetic energy (PKE) is a name from ghost stories. The PKE Meter combines sensor changes into one score. Peak shows the highest score.'],
+    ['.sensor-row:nth-child(1)','Sound','A mystery voice on a recording is called an electronic voice phenomenon (EVP). Open EVP Lab to hear a test clip.'],
+    ['.sensor-row:nth-child(2)','Vibration','The tablet measures small movements in milli-g (mg). A tap can raise the line. Open Music Box to test a tap.'],
     ['.sensor-row:nth-child(3)','Motion','The camera checks for image changes. The percentage shows how much changed. Open Trap Cam to see the movement.'],
-    ['.sensor-row:nth-child(4)','Radio','A higher line means a larger change in Wi-Fi signal strength. Open RF & Drain to check the radio.'],
+    ['.sensor-row:nth-child(4)','Radio','Radio frequency (RF) tells how fast waves repeat. Open RF & Drain to check the Wi-Fi signal and tablet power use.'],
   ];
   const topics = {
     home: [
@@ -27,7 +27,7 @@
       ['@demo','Night demo','Open an example from 10 p.m. to 6 a.m. Select a time to see what changed.'],
       ['.last-run','Last capture','Open the latest session. If the list is empty, try Night demo.'],
       ...meters,
-      ['.home-stat','Device readings','Read power, chip temperature, radio counts, and card status here. BLE means Bluetooth Low Energy.'],
+      ['.home-stat','Device readings','Check tablet power, chip temperature and the card. Bluetooth Low Energy (BLE) devices show up in the radio count.'],
     ],
     pke: [
       ...meters,
@@ -37,9 +37,9 @@
       ['@tuner','Spirit box','Open the radio tuner to select words from a list. The words stay out of the capture log.'],
     ],
     evp: [
-      ['.waterfall','Sound display','The top half shows the left microphone. The bottom half shows the right microphone. Brighter marks mean stronger sound.'],
+      ['.waterfall','Sound display','A mystery voice in a recording is called an electronic voice phenomenon (EVP). The top half shows the left microphone. The bottom half shows the right.'],
       ['.balance','Balance','The marker moves toward the louder microphone. A centered marker means both sides have similar levels.'],
-      ['.mic-status','Sound level','Read the relative level in dB. Spike shows the change above the starting level.'],
+      ['.mic-status','Sound level','Read the relative level in decibels (dB). Spike shows the change above the starting level.'],
       ['@headphones','Output','Switch between speaker and headphone modes in the simulation.'],
       ['@record','Record five seconds','Select Record. Select Stop recording to finish early. The preview uses a test sound.'],
       ['.clip-status','Clip time','Read the length of the latest clip. During playback, the number shows your position.'],
@@ -71,7 +71,7 @@
       ['@evidence','Files','Open the latest tool files. For saved Capture sessions, select Review.'],
     ],
     rf: [
-      ['.radar-plot','Radio history','The line shows changes in signal strength. Wi-Fi counts networks. BLE counts nearby Bluetooth Low Energy devices.'],
+      ['.radar-plot','Radio history','Radio frequency (RF) tells how fast waves repeat. The line shows changes in signal strength. Check the Wi-Fi and Bluetooth Low Energy (BLE) counts.'],
       ['@baseline','Lock baseline','Select this button to set the starting signal level. The graph shows the change from this level.'],
       ['@antenna','Antenna','Switch the simulated antenna. Set the baseline again after the change.'],
       ['@rescan','Rescan','Update the Wi-Fi and Bluetooth counts. The preview does not scan your network.'],
@@ -81,12 +81,12 @@
     port: [
       ['@sim','Bench sim','Turn on test data for an optional sensor. Select the same button to disconnect.'],
       ['@connect','Connect','Try a simulated connection. A real tablet needs a compatible sensor on Port A.'],
-      ['@module:0','EMF meter','Read the magnetic field on three axes. The magnetic sensor is an optional part.'],
+      ['@module:0','Magnetic field','If you have a magnetic sensor, the electromagnetic field (EMF) meter shows magnetic changes. Keep the sensor away from magnets.'],
       ['@tare','Zero magnetic field','Keep the sensor still. Select Zero to measure changes from the present field.'],
-      ['@module:1','Thermal sensor','Look at the temperature grid. The colors show the cooler and warmer parts of the test grid.'],
+      ['@module:1','Thermal sensor','If you have a U016 thermal camera, look for warm and cool spots. If you have a U028 infrared thermometer, check one spot at a time.'],
       ['@overlay','Overlay','Switch the thermal test layer on or off.'],
       ['@thermalCam','Open Trap Cam','Show the thermal grid on the Trap Cam screen.'],
-      ['@module:2','Tripwire','Use a distance sensor to watch a fixed gap. Base shows the original distance. Range shows the current distance.'],
+      ['@module:2','Tripwire','If you have a U172 doorway sensor, aim it across a doorway. Base shows the original distance. Range shows the current distance.'],
       ['@wire','Arm tripwire','Select Arm tripwire to set the distance. Use Test spike to simulate a crossing.'],
     ],
     setup: [

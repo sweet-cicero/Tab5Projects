@@ -1488,16 +1488,21 @@ const char* ui_review_help(int page) {
                    "The center line marks the selected finding.\n"
                    "Each graph covers eight seconds on each side.";
         case View::Readings:
-            if (page == 1) return "Port A readings appear above the other readings.\n"
-                                  "The U016 shows the lowest and highest temperatures.\n"
-                                  "The U028 NCIR shows the temperature at one spot.\n"
-                                  "C means degrees Celsius.\n"
-                                  "ToF shows the distance in millimeters.\n"
-                                  "The U172 is a ToF sensor.";
+            if (page == 1) return "If you have a U016 thermal camera,\n"
+                                  "look for the coolest and warmest spots.\n"
+                                  "If you have a U028 non-contact infrared\n"
+                                  "(NCIR) thermometer, look for one spot.\n"
+                                  "Read the temperature in degrees Celsius (C).";
+            if (page == 2) return "If you have a U172 doorway sensor,\n"
+                                  "check the distance in millimeters (mm).\n"
+                                  "Time of flight (ToF) tells how long light\n"
+                                  "takes to reach an object and come back.\n"
+                                  "A shorter distance can mean a crossing.";
             if (page) return nullptr;
             return "Use the time buttons to move one second or minute.\n"
                    "A dash means no reading.\n"
-                   "The radio values show signal changes in dB.\n"
+                   "Radio changes use decibels (dB).\n"
+                   "Bluetooth Low Energy (BLE) uses radio.\n"
                    "The sound level is relative.\n"
                    "For a saved clip, tap Play sound.\n"
                    "Select Findings to return to the list.";

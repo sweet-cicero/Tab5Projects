@@ -16,8 +16,8 @@ constexpr Lesson lessons[] = {
     {Icon::Pke, "Review"},        {Icon::Camera, "Motion replay"}, {Icon::Mic, "Review"},
     {Icon::Grid, "All readings"}, {Icon::Pke, "Alert limits"},  {Icon::Pke, "PKE Meter"},
     {Icon::Mic, "EVP Lab"},       {Icon::Camera, "Trap Cam"},   {Icon::Note, "Music Box"},
-    {Icon::Radio, "RF & Drain"},  {Icon::Port, "Port A"},       {Icon::Temp, "Thermal sensor"},
-    {Icon::Port, "Tripwire"},     {Icon::Temp, "Thermal sensor"}, {Icon::Folder, "Review"}
+    {Icon::Radio, "RF & Drain"},  {Icon::Port, "Optional sensor"}, {Icon::Temp, "Optional U016 camera"},
+    {Icon::Port, "Optional U172 doorway sensor"}, {Icon::Temp, "Optional U028 thermometer"}, {Icon::Folder, "Review"}
 };
 
 constexpr Lesson reference(int n) {
@@ -35,8 +35,8 @@ constexpr Lesson huntSteps[] = {
 
 constexpr Lesson loreSteps[] = {
     reference(16), reference(18), reference(11), reference(13),
-    reference(19), reference(19), reference(19), reference(15),
-    {Icon::Port, "EMF meter"}, reference(21), reference(23), reference(22)
+    {Icon::Radio, "Radio signals"}, {Icon::Power, "Power drain"}, {Icon::Temp, "Chip temperature"}, reference(15),
+    {Icon::Port, "Optional magnetic sensor"}, reference(21), reference(23), reference(22)
 };
 
 // A fixed drawing area keeps the controls at the same size when the tablet turns.
@@ -103,7 +103,7 @@ struct Example {
         text(left + w / 2, top + 84, value, color, font, BM_ALIGN_MID_CENTER);
     }
 
-    void plot(int left, int top, int w, int h, uint16_t color, int peak) const {
+    void plot(int left, int top, int w, int h, uint16_t color, int peak, int trend = 0) const {
         const auto r = box(left, top, w, h);
         ui_draw_inset(r);
         for (int i = 1; i < 8; ++i) bm_vline(r.x + w * i / 8, r.y + 1, h - 2, g_pal.bg_track);
@@ -115,7 +115,7 @@ struct Example {
             const int noise = (i * 29 + (i / 7) * 3) % 11;
             const int distance = abs(i - 60);
             const int rise = distance < 5 ? (5 - distance) * peak / 5 : 0;
-            const int dy = r.y + h - 5 - (h - 10) * (7 + noise + rise) / 100;
+            const int dy = r.y + h - 5 - (h - 10) * (7 + noise + rise + trend * i / 120) / 100;
             if (i) bm_draw_thick_line(lastX, lastY, dx, dy, 1, color);
             lastX = dx;
             lastY = dy;
@@ -129,7 +129,7 @@ struct Example {
     void spectrum() const;
     void socket() const;
     void drawHunt(int step) const;
-    void magneticField() const;
+    void drawLore(int step) const;
     void draw(int lesson) const;
 };
 
@@ -139,7 +139,7 @@ void Example::home() const {
     text(259, 33, "Review");
     icon(Icon::Help, 425, 33);
     text(450, 33, "Help");
-    const char* names[] = {"HOME", "PKE", "EVP", "BOX", "CAM", "RF", "PORT A"};
+    const char* names[] = {"Home", "Score", "Voice", "Music", "Camera", "Radio", "Port A"};
     for (int i = 0; i < 7; ++i) {
         const int cx = 39 + 78 * i;
         const auto color = i ? g_pal.text_primary : g_pal.primary;
@@ -330,13 +330,28 @@ void Example::socket() const {
     text(54, 216, "Sensor connected", g_pal.secondary);
     button(312, 181, 164, "Bench sim");
     text(542, 214, "OFF", g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_RIGHT);
-    button(0, 294, 155, "EMF meter");
-    button(168, 294, 218, "Thermal sensor", true);
-    button(399, 294, 151, "Tripwire");
+    button(0, 294, width, "Port A", true);
 }
 
-void Example::magneticField() const {
-    button(0, 0, width, "Zero magnetic field", true);
+void Example::drawLore(int step) const {
+    if (step == 5) {
+        reading(0, 0, width, "Wi-Fi signal change", "1 dB", g_pal.primary);
+        plot(0, 152, width, 124, g_pal.primary, 52);
+        text(8, 331, "Wi-Fi networks   5");
+        text(542, 331, "BLE devices   3", g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        return;
+    }
+    if (step == 6 || step == 7) {
+        const bool power = step == 6;
+        const auto color = power ? g_pal.amber : g_pal.secondary;
+        reading(0, 0, width, power ? "Power drain" : "Chip temperature", power ? "3137 mW" : "31.8 C", color);
+        plot(0, 152, width, 124, color, power ? 57 : 0, power ? 0 : 59);
+        text(8, 331, power ? "Before a scan" : "At startup");
+        text(542, 331, power ? "After the scan" : "Later", g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+        return;
+    }
+    button(0, 0, 184, "EMF meter", true);
+    button(196, 0, 354, "Zero magnetic field");
     text(6, 139, "Magnetic field change");
     text(546, 139, "10.4 mG", g_pal.secondary, BM_FONT_40, BM_ALIGN_MID_RIGHT);
     for (int i = 0; i < 5; ++i) {
@@ -622,7 +637,7 @@ void Example::draw(int lesson) const {
     case 19:
         row(34, "Wi-Fi signal change", "1 dB", blue);
         row(119, "Power drain", "3137 mW", gold);
-        row(204, "Chip temperature", "31.8 C", green);
+        row(204, "Chip temperature (Celsius)", "31.8 C", green);
         button(0, 299, 268, "Rescan 2.4 GHz");
         button(282, 299, 268, "Lock baseline", true);
         break;
@@ -673,7 +688,7 @@ void ui_guide_example(const UiRect& panel, int lesson, GuideSection section) {
     else if (section == GuideSection::FirstHunt)
         example.drawHunt(lesson);
     else if (section == GuideSection::GhostLore)
-        example.magneticField();
+        example.drawLore(lesson);
     else
         example.draw(lesson);
 }

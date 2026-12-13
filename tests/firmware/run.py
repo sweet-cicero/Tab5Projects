@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
     (build / "M5GFX.h").write_text("class M5GFX; class M5Canvas;\n")
     ui = firmware / "src/ui"
     for test in ("serial_test", "camera_test", "camera_rate_test", "capture_test", "media_test",
-                 "write_test", "timer_test", "tof_test", "thermal_test", "port_log_test", "review_test",
+                 "write_test", "delete_test", "timer_test", "tof_test", "thermal_test", "port_log_test", "review_test",
                  "audio_clip_test"):
         root = build / (test + "_card")
         root.mkdir()

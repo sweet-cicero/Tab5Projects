@@ -9,6 +9,13 @@ static bool failAllocation;
 static void *heap_caps_malloc(size_t size, int) { return failAllocation ? nullptr : malloc(size); }
 #include "ui_review.cpp"
 
+static struct {
+    bool running, temporary, loading, pending, changed, failed, quiet, removedHunt;
+    int confirmed;
+    uint32_t removedAt = UINT32_MAX;
+    capture::DeletePreview preview;
+} card;
+
 static uint32_t nowMs;
 static bool holdReplay, legacyLog, cameraFrames;
 static int requestedStep, currentIndex, frameDraws;
@@ -54,10 +61,14 @@ void bm_draw_string(int16_t x, int16_t y, const char *text, uint16_t, uint16_t, 
 }
 
 namespace capture {
+bool active() { return card.running; }
 void refresh() {}
 bool open(uint32_t) { return true; }
-int sessionCount() { return 1; }
-int findingCount() { return legacyLog ? MaxFindings : 5; }
+int sessionCount() { return card.removedHunt ? 0 : 1; }
+int findingCount() {
+    if (card.quiet || card.removedHunt) return 0;
+    return (legacyLog ? MaxFindings : 5) - int(card.removedAt != UINT32_MAX);
+}
 bool session(int index, Session &out) {
     assert(index == 0);
     out = {1, 28800, 28800, uint32_t(findingCount()), "2026-03-01 14:22:11", false};
@@ -67,7 +78,31 @@ Status status() {
     Status state{};
     state.phase = Phase::Done;
     state.selected = state.id = 1;
+    state.temporary = card.temporary;
+    state.loading = card.loading;
+    if (card.failed) strcpy(state.error, "Cannot update the log.");
     return state;
+}
+bool previewDelete(uint32_t id, uint32_t at) {
+    assert(id == 1 && !active() && !card.temporary && !card.pending);
+    card.pending = card.loading = true;
+    card.preview = {id, at, at == WholeSession ? 6u : 4u, at == WholeSession ? unsigned(findingCount()) : 1u};
+    return true;
+}
+bool deletePreview(DeletePreview &out) {
+    assert(card.pending && !card.loading);
+    out = card.preview;
+    if (card.changed) ++out.id;
+    return true;
+}
+void cancelDelete() { card.pending = false; }
+bool confirmDelete(uint32_t id, uint32_t at) {
+    assert(!active() && !card.temporary && card.pending && !card.loading);
+    assert(id == card.preview.id && at == card.preview.at);
+    card.loading = true;
+    card.pending = false;
+    ++card.confirmed;
+    return true;
 }
 bool reading(uint32_t at, Finding &out) {
     assert(at < 28800);
@@ -87,7 +122,7 @@ bool reading(uint32_t at, Finding &out) {
         out.spotC = 29.4f;
         out.distanceMm = 3942;
     }
-    if (at % 8 || at / 8 >= unsigned(findingCount())) return true;
+    if (at % 8 || at / 8 >= unsigned(legacyLog ? MaxFindings : 5) || at == card.removedAt || card.quiet) return true;
     out.sources = Motion;
     out.trail = true;
     if (legacyLog) return true;
@@ -106,7 +141,8 @@ bool reading(uint32_t at, Finding &out) {
 }
 bool finding(int index, Finding &out) {
     assert(index >= 0 && index < findingCount());
-    return reading(index * 8, out);
+    const uint32_t at = index * 8;
+    return reading(at >= card.removedAt ? at + 8 : at, out);
 }
 bool timeline(uint8_t out[320]) {
     memset(out, 5, 320);
@@ -499,6 +535,117 @@ static void checkPhoto() {
     assert(!speakerActive && !requestPending);
 }
 
+static void checkConfirmation(Action choice) {
+    tap(Action::Delete);
+    const auto button = findTarget(choice);
+    tap(choice);
+    assert(view == View::Preview && card.loading && !findTarget(Action::Confirm).w);
+    card.loading = false;
+    tick();
+    assert(view == View::Confirm && contains("2026-03-01") && contains("files"));
+    assert(!findTarget(Action::Confirm).w);
+    const int before = card.confirmed;
+    tick(80, button.x + button.w / 2, button.y + button.h / 2);
+    assert(view == View::Confirm && card.confirmed == before && !findTarget(Action::Confirm).w);
+    tick(500);
+    assert(findTarget(Action::Cancel).w && findTarget(Action::Confirm).w);
+}
+
+static void checkDelete() {
+    card = {};
+    card.temporary = true;
+    openLatest(false);
+    assert(!findTarget(Action::Delete).w);
+    card.temporary = false;
+    card.running = true;
+    openLatest(false);
+    assert(!findTarget(Action::Delete).w);
+    card.running = false;
+    openLatest(false);
+    tap(Action::Select, 3);
+    finishRequest(Action::Play, ReplayState::Ready);
+    tap(Action::Delete);
+    assert(!speakerActive && view == View::Delete);
+    tap(Action::DeleteFinding);
+    assert(card.pending && card.preview.at == 24);
+    tap(Action::Cancel);
+    assert(!card.pending && view == View::Canceling);
+    card.loading = false;
+    tick();
+    assert(view == View::Findings && selected.at == 24);
+
+    tap(Action::Delete);
+    tap(Action::DeleteFinding);
+    card.loading = false;
+    tap(Action::Cancel);
+    assert(!card.pending && view == View::Findings && !card.confirmed);
+
+    checkConfirmation(Action::DeleteFinding);
+    assert(contains("1 finding") && contains("4 files"));
+    tap(Action::Cancel);
+    assert(!card.pending && !card.confirmed && selected.at == 24);
+    checkConfirmation(Action::DeleteHunt);
+    assert(contains("5 findings") && contains("6 files"));
+    ui_review_close();
+    assert(!card.pending && !card.confirmed);
+
+    openLatest(false);
+    checkConfirmation(Action::DeleteHunt);
+    card.running = true;
+    tap(Action::Confirm);
+    assert(view == View::Library && !card.pending && !card.confirmed);
+    card.running = false;
+
+    openLatest(false);
+    tap(Action::Delete);
+    tap(Action::DeleteHunt);
+    card.changed = true;
+    card.loading = false;
+    tick();
+    assert(view == View::Library && contains("Cannot verify") && !card.pending && !card.confirmed);
+    card.changed = false;
+    openLatest(false);
+    checkConfirmation(Action::DeleteHunt);
+    tap(Action::Confirm);
+    assert(view == View::Deleting && card.confirmed == 1 && !findTarget(Action::Cancel).w);
+    card.loading = false;
+    card.failed = true;
+    tick();
+    assert(view == View::Library && contains("Cannot update") && findTarget(Action::Refresh).w);
+    card.failed = false;
+
+    openLatest(false);
+    tap(Action::Select, 1);
+    tap(Action::Star);
+    tap(Action::Select, 4);
+    tap(Action::Star);
+    tap(Action::Select, 3);
+    checkConfirmation(Action::DeleteFinding);
+    tap(Action::Confirm);
+    assert(card.confirmed == 2 && view == View::Deleting && card.preview.at == 24);
+    card.loading = false;
+    card.removedAt = card.preview.at;
+    tick();
+    assert(view == View::Findings && count == 4 && cursor == 3 && selected.at == 32);
+    assert(starred(1) && starred(3) && !starred(4));
+
+    card.quiet = true;
+    openLatest(false);
+    assert(!count && findTarget(Action::Delete).w);
+    tap(Action::Delete);
+    assert(!findTarget(Action::DeleteFinding).w);
+    tap(Action::Cancel);
+    checkConfirmation(Action::DeleteHunt);
+    assert(contains("0 findings"));
+    tap(Action::Confirm);
+    assert(card.confirmed == 3 && card.preview.at == capture::WholeSession);
+    card.loading = false;
+    card.removedHunt = true;
+    tick();
+    assert(view == View::Library && !sessions && !starred(1) && !starred(3));
+    card = {};
+}
+
 int main() {
     for (bool portrait : {false, true}) {
         g_fb_w = portrait ? 720 : 1280;
@@ -508,6 +655,7 @@ int main() {
         checkStillReplay();
         checkSound();
         checkPhoto();
+        checkDelete();
     }
     puts("The Review tests passed in both orientations.");
 }

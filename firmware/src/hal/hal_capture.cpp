@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -51,6 +52,10 @@ struct Trail {
 struct Review {
     Finding rows[Part];
     uint16_t indices[MaxFindings];
+    // Keep the original file markers even if playback cannot open a file.
+    uint8_t recorded[MaxFindings], remove[MaxFindings];
+    uint32_t logCrc;
+    bool complete;
     // A memory test keeps all its grids. Card sessions use two slots for asynchronous playback.
     Trail trails[TestFindings];
     uint8_t bins[320];
@@ -94,10 +99,11 @@ MotionSlot motionSlots[MotionSlots];
 MotionImage &motionImage(unsigned pos) {
     return motionImages[pos / CurrentReplay.steps][pos % CurrentReplay.steps];
 }
-enum class Command { Start, List, Open, Replay, Media };
+enum class Command { Start, List, Open, Replay, Media, Preview, Delete };
 struct Request {
     Command command;
     uint32_t id;
+    uint32_t at = 0, token = 0;
 };
 struct MediaRequest {
     uint32_t sequence, id, at;
@@ -124,6 +130,9 @@ MediaRequest mediaRequest;
 Media loadedMedia;
 ReplayState mediaState = ReplayState::Missing;
 bool mediaQueued;
+DeletePreview prepared;
+uint32_t deleteSequence, preparedCrc;
+enum FileBit { GridFile = 1, ColorFile = 2, PhotoFile = 4, AudioFile = 8 };
 
 bool validLimits(const Thresholds &v) {
     return v.sound >= MinThresholds.sound && v.sound <= MaxThresholds.sound &&
@@ -587,17 +596,24 @@ bool verified(char *line) {
     return true;
 }
 
-bool writeRow(FILE *file, const Finding &row, uint32_t count) {
+bool writeRow(FILE *file, const Finding &row, uint32_t count, bool hasPort = true, uint32_t *sum = nullptr) {
     char line[160];
     int n = snprintf(line, sizeof(line),
-        "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%ld,%ld,%ld,%ld",
+        "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
         unsigned(row.at), row.available, row.sources, unsigned(row.db * 10 + .5f),
         unsigned(row.mg + .5f), unsigned(row.motion), row.light,
         unsigned(row.wifiDelta), unsigned(row.bleDelta), row.wifiCount, row.bleCount,
-        row.peak, row.trail, row.photo, row.audio, unsigned(count),
-        lroundf(row.coolC * 10), lroundf(row.warmC * 10), lroundf(row.spotC * 10),
-        lroundf(row.distanceMm));
-    return appendChecksum(line, sizeof(line), n) && writeBytes(file, line, n + 10);
+        row.peak, row.trail, row.photo, row.audio, unsigned(count));
+    if (hasPort && n > 0 && size_t(n) < sizeof(line)) {
+        const int extra = snprintf(line + n, sizeof(line) - n, ",%ld,%ld,%ld,%ld",
+            lroundf(row.coolC * 10), lroundf(row.warmC * 10), lroundf(row.spotC * 10),
+            lroundf(row.distanceMm));
+        if (extra <= 0) return false;
+        n += extra;
+    }
+    if (!appendChecksum(line, sizeof(line), n) || !writeBytes(file, line, n + 10)) return false;
+    if (sum) *sum = crc(line, n + 10, *sum);
+    return true;
 }
 
 bool decode(char *line, Finding &r, uint32_t &count, bool hasPort) {
@@ -727,7 +743,9 @@ bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
     unsigned id, duration;
     char stamp[20]{};
     unsigned version;
-    if (!fgets(line, sizeof(line), file) || !verified(line) ||
+    if (!fgets(line, sizeof(line), file)) return false;
+    if (full) cache->logCrc = crc(line, strlen(line));
+    if (!verified(line) ||
         sscanf(line, "GT%1u,%8u,%5u,%19[0-9: -]", &version, &id, &duration, stamp) != 4 ||
         (version < 1 || version > 3) ||
         id != s.id || duration > Part) return false;
@@ -736,8 +754,9 @@ bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
     s.duration = duration;
     hasPort = version == 3;
     constexpr size_t prefix = sizeof(Columns) - 1;
-    return fgets(line, sizeof(line), file) && !strncmp(line, Columns, prefix) &&
-           !strcmp(line + prefix, hasPort ? PortColumns : "crc32\n");
+    if (!fgets(line, sizeof(line), file)) return false;
+    if (full) cache->logCrc = crc(line, strlen(line), cache->logCrc);
+    return !strncmp(line, Columns, prefix) && !strcmp(line + prefix, hasPort ? PortColumns : "crc32\n");
 }
 
 void buildTimeline(uint32_t elapsed) {
@@ -758,6 +777,12 @@ bool readLog(Session &s, bool full) {
     char path[48], line[192];
     logPath(s.id, path);
     FILE *file = fopen(path, "rb");
+    // A power failure can interrupt the two renames. Keep the saved log readable in that case.
+    const bool recovery = !file && errno == ENOENT;
+    if (recovery) {
+        snprintf(path, sizeof(path), "%s/%08u/LOG.BAK", Root, unsigned(s.id));
+        file = fopen(path, "rb");
+    }
     if (!file) return false;
     bool hasPort;
     if (!readHeader(file, s, full, hasPort)) {
@@ -782,8 +807,9 @@ bool readLog(Session &s, bool full) {
         }
     }
     while (fgets(line, sizeof(line), file)) {
+        if (full) cache->logCrc = crc(line, strlen(line), cache->logCrc);
         if (!strcmp(line, "END\n")) {
-            s.interrupted = fgetc(file) != EOF;
+            s.interrupted = recovery || fgetc(file) != EOF;
             break;
         }
         Finding row{};
@@ -793,6 +819,8 @@ bool readLog(Session &s, bool full) {
             if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
             if (row.sources) {
                 if (cache->count >= MaxFindings) break;
+                cache->recorded[cache->count] = (row.trail ? GridFile | ColorFile : 0) |
+                    (row.photo ? PhotoFile : 0) | (row.audio ? AudioFile : 0);
                 if (row.photo) row.photo = mediaSize(s.id, row.at, false) != 0;
                 if (row.audio) row.audio = mediaSize(s.id, row.at, true) != 0;
                 if (row.trail && loadedIndex < 0) {
@@ -812,7 +840,10 @@ bool readLog(Session &s, bool full) {
     }
     bool ok = !ferror(file);
     fclose(file);
-    if (full) buildTimeline(s.elapsed);
+    if (full) {
+        cache->complete = ok && !s.interrupted;
+        buildTimeline(s.elapsed);
+    }
     return ok || (s.elapsed && s.interrupted);
 }
 
@@ -1373,6 +1404,301 @@ void readMedia() {
     }
 }
 
+struct DeletePlan {
+    DeletePreview preview;
+    uint32_t checksum;
+    uint64_t folders;
+};
+
+constexpr const char *Extensions[] = {"GRD", "RGB", "BMP", "WAV"};
+
+bool mounted() {
+    const auto *card = tab5_storage_get_state();
+    return card && card->sd_mounted;
+}
+
+// FAT has no symbolic links. Reject links on file systems that support them.
+int fileInfo(const char *path, struct stat &info) {
+    // Some FAT drivers leave the device and inode fields unchanged.
+    memset(&info, 0, sizeof(info));
+#ifdef ESP_PLATFORM
+    return stat(path, &info);
+#else
+    return lstat(path, &info);
+#endif
+}
+
+bool absent(const char *path) {
+    struct stat info;
+    return fileInfo(path, info) != 0 && errno == ENOENT;
+}
+
+bool sameLog(const char *path, uint32_t expected) {
+    struct stat info;
+    if (!mounted() || fileInfo(path, info) || !S_ISREG(info.st_mode) ||
+        info.st_size <= 0 || info.st_size > 256 + Part * 192) return false;
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    uint8_t block[1024];
+    uint32_t sum = 0;
+    size_t bytes = 0;
+    while (size_t n = fread(block, 1, sizeof(block), file)) {
+        sum = crc(block, n, sum);
+        bytes += n;
+        if (bytes % (128 * 1024) == 0) vTaskDelay(1);
+    }
+    const bool ok = feof(file) && !ferror(file) && bytes == size_t(info.st_size) && sum == expected;
+    return fclose(file) == 0 && ok;
+}
+
+bool countEntries(const char *folder, uint32_t &count) {
+    DIR *dir = opendir(folder);
+    if (!dir) return false;
+    errno = 0;
+    while (dirent *entry = readdir(dir)) {
+        if (strcmp(entry->d_name, ".") && strcmp(entry->d_name, "..")) ++count;
+    }
+    const int error = errno;
+    return closedir(dir) == 0 && !error;
+}
+
+bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned bit, size_t size,
+                bool hasGrid, uint32_t &sum) {
+    if (bit == GridFile) {
+        // Only a memory test uses the third trail for display.
+        Trail &grid = cache->trails[2];
+        if (!loadGrid(id, at, grid)) return false;
+        const size_t bytes = legacyId.load() == id ? sizeof(Frame) * OldReplay.steps : sizeof(grid);
+        sum = crc(&grid, bytes, sum);
+        return true;
+    }
+    FILE *file = fopen(path, "rb");
+    if (!file) return false;
+    bool ok = false;
+    if (bit == ColorFile) {
+        MotionHeader header{};
+        if (fread(&header, 1, sizeof(header), file) == sizeof(header) &&
+            header.valid && !(header.valid >> CurrentReplay.steps)) {
+            const Trail &grid = cache->trails[2];
+            const uint32_t gridCrc = hasGrid ? crc(&grid, sizeof(grid)) : header.gridCrc;
+            const auto expected = motionHeader(id, at, gridCrc, header.valid);
+            ok = (!hasGrid || !(header.valid & ~grid.valid)) && !memcmp(&header, &expected, sizeof(header)) &&
+                 size == sizeof(header) + __builtin_popcountll(header.valid) * sizeof(MotionImage) + 4;
+            sum = crc(&header, sizeof(header), sum);
+        }
+    } else if (bit == PhotoFile && size == 54 + Width * Height * 3) {
+        uint8_t header[54];
+        photoHeader(header);
+        ok = checkHeader(file, header);
+    } else if (bit == AudioFile && size > 44 && size <= 44 + 2 * ClipSamples && !(size % 2)) {
+        uint8_t header[44];
+        audioHeader(header, (size - 44) / 2);
+        ok = checkHeader(file, header);
+    }
+    uint32_t tail;
+    ok = ok && !fseek(file, -4, SEEK_END) && fread(&tail, 1, sizeof(tail), file) == sizeof(tail);
+    if (ok) sum = crc(&tail, sizeof(tail), sum);
+    return fclose(file) == 0 && ok;
+}
+
+void sessionPath(uint32_t id, const char *name, char path[48]) {
+    snprintf(path, 48, "%s/%08u%s%s", Root, unsigned(id), *name ? "/" : "", name);
+}
+
+bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = false) {
+    const bool whole = at == WholeSession;
+    const bool old = legacyId.load() == id;
+    char path[48];
+    struct stat info;
+    if (!cache->complete || fileInfo(Root, info) || !S_ISDIR(info.st_mode)) return false;
+    sessionPath(id, "", path);
+    if (fileInfo(path, info) || !S_ISDIR(info.st_mode)) return false;
+    uint32_t entries = 0, folders = 0;
+    if (whole && !countEntries(path, entries)) return false;
+    logPath(id, path);
+    if (!sameLog(path, cache->logCrc) || fileInfo(path, info)) return false;
+    plan.preview = {id, at, whole ? 1u : 0u, 0};
+    plan.checksum = crc(&info.st_ino, sizeof(info.st_ino), cache->logCrc);
+    plan.checksum = crc(&info.st_dev, sizeof(info.st_dev), plan.checksum);
+    plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
+    if (!whole) {
+        sessionPath(id, "LOG.TMP", path);
+        if (!staged && !absent(path)) return false;
+        sessionPath(id, "LOG.BAK", path);
+        if (!absent(path)) return false;
+    }
+    if (!old) {
+        for (uint32_t i = 0; i * 600 < cache->length; ++i) {
+            if (!whole && i != at / 600) continue;
+            mediaFolder(id, i * 600, path);
+            if (fileInfo(path, info)) {
+                if (errno == ENOENT) continue;
+                return false;
+            }
+            if (!S_ISDIR(info.st_mode) || (whole && !countEntries(path, entries))) return false;
+            plan.folders |= uint64_t(1) << i;
+            ++folders;
+        }
+    }
+    // Generate each path from a verified log row. Never use a directory entry as a deletion path.
+    for (int i = 0; i < cache->count; ++i) {
+        const uint32_t second = cache->indices[i];
+        if (!whole && second != at) continue;
+        ++plan.preview.findings;
+        cache->remove[i] = 0;
+        if (!old && !(plan.folders & (uint64_t(1) << (second / 600)))) continue;
+        for (unsigned k = 0; k < 4; ++k) {
+            const unsigned bit = 1u << k;
+            if (!(bit & cache->recorded[i]) || (old && bit == ColorFile)) continue;
+            filePath(id, second, Extensions[k], path);
+            if (fileInfo(path, info)) {
+                if (errno == ENOENT) continue;
+                return false;
+            }
+            if (!S_ISREG(info.st_mode) || info.st_size < 0 ||
+                !knownMedia(path, id, second, bit, info.st_size, cache->remove[i] & GridFile,
+                            plan.checksum)) return false;
+            cache->remove[i] |= bit;
+            ++plan.preview.files;
+            plan.checksum = crc(path, strlen(path), plan.checksum);
+            plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
+            plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
+            plan.checksum = crc(&info.st_ino, sizeof(info.st_ino), plan.checksum);
+        }
+        if ((i & 31) == 31) vTaskDelay(1);
+    }
+    plan.checksum = crc(&plan.folders, sizeof(plan.folders), plan.checksum);
+    // A count mismatch indicates a file or directory outside the log.
+    return mounted() && (whole ? entries == folders + plan.preview.files : plan.preview.findings == 1);
+}
+
+bool copyLog(FILE *from, FILE *to, uint32_t at, uint32_t &sum) {
+    char line[256];
+    bool hasPort = false;
+    for (int i = 0; i < 2; ++i) {
+        if (!fgets(line, sizeof(line), from) || !writeBytes(to, line, strlen(line))) return false;
+        if (!i) hasPort = !strncmp(line, "GT3,", 4);
+        sum = crc(line, strlen(line), sum);
+    }
+    uint32_t findings = 0;
+    for (uint32_t i = 0; i < cache->length; ++i) {
+        Finding row{};
+        uint32_t count;
+        if (!fgets(line, sizeof(line), from) || !decode(line, row, count, hasPort) || row.at != i) return false;
+        if (i == at) {
+            if (!row.sources) return false;
+            row.sources = 0;
+            row.trail = row.photo = row.audio = false;
+        }
+        if (row.sources) ++findings;
+        if (count != findings + (i >= at) || !writeRow(to, row, findings, hasPort, &sum)) return false;
+        if ((i & 1023) == 1023) vTaskDelay(1);
+    }
+    sum = crc("END\n", 4, sum);
+    return fgets(line, sizeof(line), from) && !strcmp(line, "END\n") &&
+           fgetc(from) == EOF && !ferror(from) && writeBytes(to, "END\n", 4);
+}
+
+bool stageLog(const char *path, const char *temp, uint32_t at, uint32_t &sum) {
+    FILE *from = fopen(path, "rb");
+    if (!from) return false;
+    const int fd = ::open(temp, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    FILE *to = fd < 0 ? nullptr : fdopen(fd, "wb");
+    bool ok = to && finish(to, copyLog(from, to, at, sum));
+    if (fd >= 0 && !to) close(fd);
+    ok = fclose(from) == 0 && ok && sameLog(temp, sum);
+    if (!ok && fd >= 0 && mounted()) unlink(temp);
+    return ok;
+}
+
+bool removeMedia(const DeletePlan &plan) {
+    const auto &preview = plan.preview;
+    const bool whole = preview.at == WholeSession;
+    char path[48];
+    for (int i = 0; i < cache->count; ++i) {
+        const uint32_t at = cache->indices[i];
+        if (!whole && at != preview.at) continue;
+        for (unsigned k = 0; k < 4; ++k) {
+            if (!(cache->remove[i] & (1u << k))) continue;
+            filePath(preview.id, at, Extensions[k], path);
+            if (!mounted() || unlink(path)) return false;
+        }
+        if ((i & 31) == 31) vTaskDelay(1);
+    }
+    if (whole) {
+        for (uint32_t i = 0; i < Part / 600; ++i) {
+            if (!(plan.folders & (uint64_t(1) << i))) continue;
+            mediaFolder(preview.id, i * 600, path);
+            if (!mounted() || rmdir(path)) return false;
+        }
+    }
+    return true;
+}
+
+bool eraseSelection(const DeletePlan &plan) {
+    const auto &preview = plan.preview;
+    char log[48], temp[48], backup[48];
+    logPath(preview.id, log);
+    if (preview.at == WholeSession) {
+        sessionPath(preview.id, "", temp);
+        return removeMedia(plan) && sameLog(log, cache->logCrc) && !unlink(log) && !rmdir(temp);
+    }
+    sessionPath(preview.id, "LOG.TMP", temp);
+    sessionPath(preview.id, "LOG.BAK", backup);
+    uint32_t sum = 0;
+    if (!stageLog(log, temp, preview.at, sum)) return false;
+    // The card can change during a long rewrite. Verify the selected files again before either rename.
+    DeletePlan current{};
+    if (!inspectDelete(preview.id, preview.at, current, true) || current.checksum != plan.checksum ||
+        !sameLog(temp, sum) || rename(log, backup)) {
+        if (sameLog(temp, sum)) unlink(temp);
+        return false;
+    }
+    if (rename(temp, log)) {
+        if (mounted() && absent(log) && !rename(backup, log) && sameLog(temp, sum)) unlink(temp);
+        return false;
+    }
+    // A failed log installation must leave all original media in place.
+    if (!sameLog(log, sum) || !removeMedia(plan)) {
+        if (mounted() && absent(temp) && !rename(log, temp) && !rename(backup, log) && sameLog(temp, sum))
+            unlink(temp);
+        return false;
+    }
+    return sameLog(backup, cache->logCrc) && !unlink(backup);
+}
+
+void processDelete(const Request &request) {
+    const bool preview = request.command == Command::Preview;
+    const bool whole = request.at == WholeSession;
+    DeletePlan plan{};
+    const char *error = nullptr;
+    if (!mounted() || !inspectDelete(request.id, request.at, plan)) {
+        error = "Cannot verify the session. Check the card and files.";
+    } else if (!preview) {
+        if (plan.checksum != request.token) error = "The files changed. Check the session again.";
+        else if (!eraseSelection(plan)) error = "Deletion stopped. Check the card and refresh Review.";
+        else if (whole) {
+            uint32_t highest;
+            if (!scan(highest)) error = "Review could not refresh the session list.";
+        } else if (!selectSession(request.id)) error = "Review could not read the updated log.";
+    }
+    Guard lock;
+    state.loading = false;
+    if (preview) {
+        if (request.token != deleteSequence) return;
+        if (!error) {
+            prepared = plan.preview;
+            preparedCrc = plan.checksum;
+        }
+    } else if (whole || error) {
+        state.selected = 0;
+        if (error) sessionTotal = 0;
+    } else if (request.id == state.id && state.findings) {
+        --state.findings;
+    }
+    if (error) snprintf(state.error, sizeof(state.error), "%s", error);
+}
+
 void worker(void *) {
     Request request;
     while (true) {
@@ -1383,6 +1709,10 @@ void worker(void *) {
         }
         if (request.command == Command::Media) {
             readMedia();
+            continue;
+        }
+        if (request.command == Command::Preview || request.command == Command::Delete) {
+            processDelete(request);
             continue;
         }
         const char *error = nullptr;
@@ -1462,6 +1792,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
         stopAt = 0;
     }
     cancelMedia();
+    cancelDelete();
     return send({Command::Start, 0});
 }
 
@@ -1493,6 +1824,7 @@ void refresh() {
         state.error[0] = 0;
     }
     cancelMedia();
+    cancelDelete();
     send({Command::List, 0});
 }
 
@@ -1505,6 +1837,7 @@ bool open(uint32_t id) {
         state.error[0] = 0;
     }
     cancelMedia();
+    cancelDelete();
     return send({Command::Open, id});
 }
 
@@ -1544,6 +1877,49 @@ bool timeline(uint8_t out[320]) {
     if (!reviewReady()) return false;
     memcpy(out, cache->bins, sizeof(cache->bins));
     return true;
+}
+
+bool previewDelete(uint32_t id, uint32_t at) {
+    uint32_t token;
+    {
+        Guard lock;
+        if (!reviewReady() || state.temporary || state.selected != id ||
+            (at != WholeSession && (at >= cache->length || !cache->rows[at].sources))) return false;
+        prepared = {};
+        token = ++deleteSequence;
+        state.loading = true;
+        state.error[0] = 0;
+    }
+    cancelMedia();
+    return send({Command::Preview, id, at, token});
+}
+
+bool deletePreview(DeletePreview &out) {
+    Guard lock;
+    if (!reviewReady() || prepared.id != state.selected) return false;
+    out = prepared;
+    return true;
+}
+
+bool confirmDelete(uint32_t id, uint32_t at) {
+    uint32_t token;
+    {
+        Guard lock;
+        if (!reviewReady() || state.temporary || state.selected != id ||
+            prepared.id != id || prepared.at != at) return false;
+        token = preparedCrc;
+        prepared = {};
+        state.loading = true;
+        state.error[0] = 0;
+    }
+    cancelMedia();
+    return send({Command::Delete, id, at, token});
+}
+
+void cancelDelete() {
+    Guard lock;
+    ++deleteSequence;
+    prepared = {};
 }
 
 bool requestMedia(uint32_t at, bool audio) {

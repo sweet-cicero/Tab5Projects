@@ -10,10 +10,14 @@ using capture::Finding;
 using capture::ReplayState;
 using capture::Session;
 
-enum class View { Scan, Open, Library, Findings, Readings, Motion, Photo, Trends };
+enum class View {
+    Scan, Open, Library, Findings, Readings, Motion, Photo, Trends,
+    Delete, Preview, Confirm, Deleting, Canceling
+};
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends, Mode, Seek
+    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends, Mode, Seek,
+    Delete, DeleteFinding, DeleteHunt, Cancel, Confirm
 };
 enum class Mode { Trails, Camera, Grid };
 enum class Playback { Idle, LoadSound, LoadPhoto, Playing };
@@ -59,6 +63,9 @@ static Session run;
 static Finding selected;
 static time_t start;
 static View view;
+static capture::DeletePreview deletion;
+static uint32_t confirmStart;
+static bool confirmReady;
 static Filter filter;
 static bool hasPortFindings;
 static int firstSession, sessionIndex, sessions;
@@ -112,15 +119,16 @@ void target(UiRect r, Action action, int value = 0) {
     }
 }
 
-enum Style { Plain, Active, Primary, Disabled };
+enum Style { Plain, Active, Primary, Disabled, Warning };
 
 void drawButton(UiRect r, const char* text, Style style) {
     const uint16_t bg = style == Primary ? g_pal.primary :
                         style == Active ? g_pal.bg_elevated : g_pal.bg_panel;
     const uint16_t fg = style == Primary ? g_pal.bg_ink : style == Active ? g_pal.primary :
-                        style == Disabled ? g_pal.line : g_pal.text_primary;
+                        style == Disabled ? g_pal.line : style == Warning ? g_pal.alert : g_pal.text_primary;
     fill(r, bg);
-    bm_draw_rect(r.x, r.y, r.w, r.h, style == Active || style == Primary ? g_pal.primary : g_pal.line);
+    bm_draw_rect(r.x, r.y, r.w, r.h, style == Warning ? g_pal.alert :
+                 style == Active || style == Primary ? g_pal.primary : g_pal.line);
     BmFontId font = r.h > 60 && bm_text_width(text, BM_FONT_24) < r.w - 16 ? BM_FONT_24 : BM_FONT_18;
     bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, text, fg, bg, font, BM_ALIGN_MID_CENTER);
 }
@@ -296,6 +304,36 @@ void libraryError(const char* message) {
     snprintf(error, sizeof(error), "%s", message);
 }
 
+bool canDelete() {
+    const auto status = capture::status();
+    return run.id && run.id != UINT32_MAX && run.id == status.selected &&
+           !status.temporary && !status.loading && !capture::active();
+}
+
+void previewDelete(bool whole) {
+    const uint32_t at = whole ? capture::WholeSession : selected.at;
+    if ((!whole && !count) || !canDelete() || !capture::previewDelete(run.id, at)) {
+        libraryError("Cannot check the files. Tap Refresh.");
+        return;
+    }
+    deletion = {run.id, at, 0, 0};
+    view = View::Preview;
+}
+
+void updateStars() {
+    // Each later finding moves back one index when the card worker removes a finding.
+    const int total = capture::findingCount();
+    if (total < 0 || total >= capture::MaxFindings || unsigned(total + 1) != run.findings) {
+        memset(stars, 0, sizeof(stars));
+        return;
+    }
+    for (int i = matches[cursor].index; i <= total; ++i) {
+        const uint8_t mask = 1u << (i % 8);
+        if (i < total && starred(i + 1)) stars[i / 8] |= mask;
+        else stars[i / 8] &= ~mask;
+    }
+}
+
 void openSession(int index) {
     Session next;
     if (!capture::session(index, next) ||
@@ -314,14 +352,43 @@ void pollCard() {
     if (status.loading) return;
     redraw = true;
     if (status.error[0]) {
+        if (view == View::Preview) capture::cancelDelete();
+        if (view == View::Deleting) memset(stars, 0, sizeof(stars));
         libraryError(status.error);
+    } else if (view == View::Canceling) {
+        view = View::Findings;
+    } else if (view == View::Preview) {
+        capture::DeletePreview result;
+        if (!canDelete() || !capture::deletePreview(result) ||
+            result.id != deletion.id || result.at != deletion.at) {
+            capture::cancelDelete();
+            libraryError("Cannot verify the files. Tap Refresh.");
+            return;
+        }
+        deletion = result;
+        view = View::Confirm;
+        confirmReady = false;
+        confirmStart = tab5_hal_millis();
+    } else if (view == View::Deleting && deletion.at == capture::WholeSession) {
+        memset(stars, 0, sizeof(stars));
+        run = {};
+        selected = {};
+        count = firstSession = 0;
+        sessions = capture::sessionCount();
+        view = View::Library;
     } else if (view == View::Scan) {
         sessions = capture::sessionCount();
         view = View::Library;
         if (latest && sessions) openSession(0);
-    } else if (!capture::session(sessionIndex, run) || status.selected != run.id) {
-        libraryError("Cannot read the session. Select Refresh.");
     } else {
+        Session next;
+        if (!capture::session(sessionIndex, next) || next.id != run.id || status.selected != run.id) {
+            libraryError("Cannot read the session. Select Refresh.");
+            return;
+        }
+        const bool removed = view == View::Deleting;
+        if (removed) updateStars();
+        run = next;
         if (!matches) {
             matches = (Match*)heap_caps_malloc(capture::MaxFindings * sizeof(Match),
                                                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -332,7 +399,8 @@ void pollCard() {
         }
         start = localStart(run);
         if (!capture::timeline(peaks)) memset(peaks, 255, sizeof(peaks));
-        applyFilter(All);
+        applyFilter(removed ? filter : All, removed ? cursor : 0);
+        if (removed && !count && filter != All) applyFilter(All);
         view = View::Findings;
     }
 }
@@ -641,6 +709,7 @@ void drawEvent(UiRect r) {
 
 void drawFindings() {
     const bool port = ui_is_portrait();
+    const bool stored = canDelete();
     const UiRect bar = footer();
     const int total = capture::findingCount();
     char all[32];
@@ -663,9 +732,11 @@ void drawFindings() {
         button(column(nav, 0, 2), "Previous", Action::Select, cursor - 1, cursor ? Plain : Disabled);
         button(column(nav, 1, 2), "Next", Action::Select, cursor + 1, cursor + 1 < count ? Plain : Disabled);
         UiRect links = box(event.x, bar.y, event.w, bar.h);
-        button(column(links, 0, 3), "All readings", Action::Readings, selected.at);
-        button(column(links, 1, 3), "Timeline", Action::Trends);
-        button(column(links, 2, 3), "Sessions", Action::Sessions);
+        const int actions = stored ? 4 : 3;
+        button(column(links, 0, actions), "All readings", Action::Readings, selected.at);
+        button(column(links, 1, actions), "Timeline", Action::Trends);
+        button(column(links, 2, actions), "Sessions", Action::Sessions);
+        if (stored) button(column(links, 3, actions), "Delete", Action::Delete, 0, Warning);
     } else {
         const int y = port ? 700 : 380;
         drawTimeline(port ? box(24, 302, 672, 84) : box(33, 204, 1214, 80));
@@ -676,9 +747,64 @@ void drawFindings() {
         } else {
             center(y + 55, "The session has no readings.", g_pal.text_muted);
         }
-        drawSession(bar.x, bar.y + bar.h / 2);
-        button(box(bar.x + bar.w - 190, bar.y, 190, bar.h), "Sessions", Action::Sessions);
+        drawSession(bar.x, bar.y - 36);
+        button(column(bar, 0, stored ? 2 : 1), "Sessions", Action::Sessions);
+        if (stored) button(column(bar, 1, 2), "Delete", Action::Delete, 0, Warning);
     }
+}
+
+void drawDelete() {
+    const bool port = ui_is_portrait();
+    const bool confirm = view == View::Confirm;
+    const bool whole = confirm && deletion.at == capture::WholeSession;
+    const int y = port ? 354 : 147;
+    const int x = g_fb_w / 2 - 336;
+    const int h = port ? 100 : 82;
+    const UiRect bar = box(x, y + (port ? 528 : 416), 672, h);
+    center(y, !confirm ? "Choose what to delete" :
+           whole ? "Delete this hunt?" : "Delete this finding?",
+           confirm ? g_pal.alert : g_pal.text_primary, BM_FONT_40);
+    char text[96], time[32];
+    snprintf(text, sizeof(text), "Session %lu", (unsigned long)run.id);
+    label(x, y + 72, text, g_pal.text_muted, BM_FONT_24);
+    label(x + 672, y + 72, run.start[0] ? run.start : "Clock unavailable",
+          g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    bm_hline(x, y + 106, 672, g_pal.line);
+    if (!confirm) {
+        const int gap = port ? 58 : 40;
+        const int top = y + (port ? 170 : 140);
+        if (count) {
+            stamp(time, selected.at, true);
+            label(x, top + h / 2, time, g_pal.text_primary, BM_FONT_24);
+            button(box(x + 376, top, 296, h), "Delete finding", Action::DeleteFinding);
+        }
+        const int row = top + (count ? h + gap : (h + gap) / 2);
+        snprintf(text, sizeof(text), "Entire hunt    /    %lu %s", (unsigned long)run.findings,
+                 run.findings == 1 ? "finding" : "findings");
+        label(x, row + h / 2, text, g_pal.text_primary, BM_FONT_24);
+        button(box(x + 376, row, 296, h), "Delete hunt", Action::DeleteHunt);
+        button(bar, "Cancel", Action::Cancel, 0, Primary);
+        return;
+    }
+    const int top = y + (port ? 182 : 150);
+    if (!whole) {
+        stamp(time, deletion.at, true);
+        label(x, top, "Finding", g_pal.text_muted, BM_FONT_24);
+        label(x + 672, top, time, g_pal.text_primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
+    }
+    snprintf(text, sizeof(text), "%lu %s     /     %lu %s", (unsigned long)deletion.findings,
+             deletion.findings == 1 ? "finding" : "findings", (unsigned long)deletion.files,
+             deletion.files == 1 ? "file" : "files");
+    center(top + 60, text, g_pal.text_primary, bm_text_width(text, BM_FONT_40) <= 672 ? BM_FONT_40 : BM_FONT_24);
+    center(top + 124, whole ? "This deletes the hunt log and all its files." :
+                      deletion.files ? "This deletes the finding and its files." :
+                      "This removes the finding from the list.", g_pal.text_primary);
+    center(top + 164, whole ? "Other hunts stay on the card." :
+                            "All sensor readings and other findings stay.", g_pal.text_muted);
+    center(top + (port ? 248 : 216), "You cannot undo this change.", g_pal.alert);
+    button(column(bar, 0, 2), "Cancel", Action::Cancel, 0, Primary);
+    button(column(bar, 1, 2), whole ? "Delete hunt" : "Delete finding", Action::Confirm, 0,
+           confirmReady ? Warning : Disabled);
 }
 
 void detailTitle(const char* title, uint32_t at, bool back = false) {
@@ -1114,6 +1240,23 @@ bool activate(const Target& item, int x) {
                                item.action == Action::Position || item.action == Action::Pause;
     if (!replayControl && (item.action != Action::Star || filter == Starred)) stopMedia();
     switch (item.action) {
+        case Action::Delete:
+            if (canDelete()) view = View::Delete;
+            break;
+        case Action::DeleteFinding: previewDelete(false); break;
+        case Action::DeleteHunt: previewDelete(true); break;
+        case Action::Cancel:
+            if (view != View::Delete) capture::cancelDelete();
+            view = capture::status().loading ? View::Canceling : View::Findings;
+            break;
+        case Action::Confirm:
+            if (confirmReady && canDelete() && capture::confirmDelete(deletion.id, deletion.at)) {
+                view = View::Deleting;
+            } else {
+                capture::cancelDelete();
+                libraryError("Cannot start deletion. Tap Refresh.");
+            }
+            break;
         case Action::Play:
             if (!stop) requestMedia(value, true);
             break;
@@ -1181,6 +1324,8 @@ bool activate(const Target& item, int x) {
 } // namespace
 
 void ui_review_close() {
+    if (view == View::Preview || view == View::Confirm) capture::cancelDelete();
+    if (view == View::Deleting) memset(stars, 0, sizeof(stars));
     stopMedia();
     playing = false;
     seeking = false;
@@ -1202,7 +1347,13 @@ void ui_review_open(bool openLatest) {
 
 bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
     if (!touch || !touch->primary_down || touch->primary_just_pressed || full) seeking = false;
-    if (view == View::Scan || view == View::Open) {
+    // Reject a second tap from the choice screen. Wait until the user releases the screen.
+    if (view == View::Confirm && !confirmReady && (!touch || !touch->primary_down) &&
+        tab5_hal_millis() - confirmStart >= 500) {
+        confirmReady = true;
+        redraw = true;
+    }
+    if (view == View::Scan || view == View::Open || view == View::Deleting || view == View::Canceling) {
         pollCard();
     } else if (seeking) {
         seek(touch->primary_x);
@@ -1216,6 +1367,8 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         }
     }
 
+    // Process Cancel even if the card worker finished during the same frame.
+    if (view == View::Preview && !redraw) pollCard();
     pollMotion();
     pollMedia();
 
@@ -1227,6 +1380,14 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         const UiRect body = box(0, UI_TOPBAR_H, g_fb_w, g_fb_h - UI_TOPBAR_H);
         fill(body, g_pal.bg_ink);
         switch (view) {
+            case View::Delete:
+            case View::Confirm: drawDelete(); break;
+            case View::Preview:
+                center(g_fb_h / 2, "Counting files...", g_pal.primary);
+                button(footer(), "Cancel", Action::Cancel, 0, Primary);
+                break;
+            case View::Canceling: center(g_fb_h / 2, "Canceling...", g_pal.primary); break;
+            case View::Deleting: center(g_fb_h / 2, "Deleting files...", g_pal.primary); break;
             case View::Scan: center(g_fb_h / 2, "Reading the session list...", g_pal.primary); break;
             case View::Open: center(g_fb_h / 2, "Reading the session...", g_pal.primary); break;
             case View::Library: drawLibrary(); break;
@@ -1258,8 +1419,32 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
 }
 
 const char* ui_review_help(int page) {
-    if (page < 0 || page > 2) return nullptr;
+    if (page < 0 || page > 3) return nullptr;
+    if (view == View::Findings && page == 3 && canDelete()) {
+        return "Tap Delete to see the choices.\n"
+               "Delete finding keeps all sensor readings.\n"
+               "Delete hunt removes the log and all its files.\n"
+               "Check the time and counts before you confirm.\n"
+               "Tap Cancel to keep everything.\n"
+               "You cannot undo a deletion.";
+    }
+    if (page > 2) return nullptr;
     switch (view) {
+        case View::Delete:
+        case View::Preview:
+        case View::Confirm:
+            if (page) return nullptr;
+            return "Delete finding removes one finding and its files.\n"
+                   "The sensor readings stay in the hunt log.\n"
+                   "Delete hunt removes the log and all its files.\n"
+                   "Check the date, time, and counts.\n"
+                   "Tap Cancel to keep everything.\n"
+                   "To confirm, tap the same delete option again.";
+        case View::Deleting:
+        case View::Canceling:
+            if (page) return nullptr;
+            return "Wait for the tablet to finish.\n"
+                   "Keep the card in the tablet.";
         case View::Scan:
         case View::Open:
         case View::Library:

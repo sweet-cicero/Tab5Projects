@@ -107,6 +107,16 @@ bool requestMedia(uint32_t at, bool audio);
 ReplayState pollMedia(Media &out);
 void cancelMedia();
 
+constexpr uint32_t WholeSession = UINT32_MAX;
+struct DeletePreview {
+    uint32_t id, at, files, findings;
+};
+// Wait for status().loading to clear before you read the preview or the result.
+bool previewDelete(uint32_t id, uint32_t at);
+bool deletePreview(DeletePreview &out);
+bool confirmDelete(uint32_t id, uint32_t at);
+void cancelDelete();
+
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);
 void acceleration(float x, float y, float z);

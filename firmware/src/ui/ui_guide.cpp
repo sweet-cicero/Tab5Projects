@@ -124,6 +124,7 @@ struct Example {
 
     void home() const;
     void camera(bool motion) const;
+    void tripod(int cx, int top) const;
     void motionReplay() const;
     void thermal() const;
     void spectrum() const;
@@ -159,6 +160,55 @@ void Example::home() const {
     text(447, 315, "Card ready", g_pal.secondary, BM_FONT_24, BM_ALIGN_MID_CENTER);
 }
 
+void Example::tripod(int cx, int top) const {
+    const auto black = BM_RGB565(8, 11, 16), rim = BM_RGB565(108, 122, 136);
+    const auto cyan = BM_RGB565(87, 222, 243), red = BM_RGB565(242, 67, 63);
+    const auto screen = BM_RGB565(4, 20, 33), panel = BM_RGB565(21, 56, 77);
+    // The front foot is below the other feet in the camera view.
+    constexpr int sides[] = {-1, 1, 0};
+    for (int side : sides) {
+        const int foot = cx + side * 59, base = top + (side ? 191 : 205);
+        bm_draw_thick_line(cx, top + 137, foot, base, 4, black);
+        for (int i = 0; i < 8; ++i) {
+            const int a = cx + side * (10 + i * 6);
+            const int b = top + 141 + i * (side ? 6 : 8);
+            bm_fill_circle(a, b, 6, rim);
+            bm_fill_circle(a, b + 1, 5, black);
+            bm_hline(a - 3, b - 2, 5, rim);
+        }
+        bm_fill_circle(foot, base, 7, black);
+        bm_fill_circle(foot, base + 1, 6, cyan);
+        bm_hline(foot - 3, base - 1, 5, 0xffff);
+    }
+    bm_fill_rect(cx - 12, top + 111, 24, 6, black);
+    bm_fill_circle(cx, top + 126, 11, rim);
+    bm_fill_circle(cx, top + 127, 10, black);
+    bm_fill_round_rect(cx - 19, top + 120, 9, 13, 3, rim);
+    bm_fill_rect(cx - 12, top + 134, 24, 3, red);
+
+    bm_fill_round_rect(cx - 84, top + 8, 168, 104, 5, 0xffff);
+    bm_fill_round_rect(cx - 81, top + 11, 162, 98, 3, black);
+    bm_fill_rect(cx - 69, top + 21, 138, 78, screen);
+    bm_fill_circle(cx + 75, top + 60, 5, rim);
+    bm_fill_circle(cx + 75, top + 60, 3, black);
+    bm_fill_circle(cx + 74, top + 59, 1, 0xffff);
+    for (int i = 0; i < 7; ++i)
+        bm_fill_rect(cx - 66 + i * 15, top + 24, 8, 4, i == 6 ? red : g_pal.text_muted);
+    const uint16_t colors[] = {g_pal.secondary, g_pal.amber, cyan, BM_RGB565(202, 147, 250)};
+    for (int i = 0; i < 4; ++i) {
+        const int y = top + 42 + 16 * i;
+        bm_draw_rect(cx - 67, y - 10, 99, 14, panel);
+        bm_fill_rect(cx + 36, y - 10, 29, 14, i == 3 ? cyan : panel);
+        bm_fill_circle(cx + 50, y - 3, 3, i == 3 ? black : cyan);
+        bm_hline(cx - 64, y, 43, colors[i]);
+        bm_draw_line(cx - 21, y, cx - 17, y - 8, colors[i]);
+        bm_hline(cx - 17, y - 8, i == 3 ? 29 : 2, colors[i]);
+        const int end = i == 3 ? cx + 12 : cx - 15;
+        bm_draw_line(end, y - 8, end + 4, y, colors[i]);
+        bm_hline(end + 4, y, cx + 25 - end, colors[i]);
+    }
+}
+
 void Example::camera(bool motion) const {
     button(0, 0, 268, motion ? "Motion glow" : "Trap Cam", motion);
     button(282, 0, 268, motion ? "Arm trap" : "Live view", !motion);
@@ -167,13 +217,14 @@ void Example::camera(bool motion) const {
     bm_fill_rect(left, top, 546, 218, wall);
     bm_fill_rect(left, top + 172, 546, 46, g_pal.bg_inset);
     bm_hline(left, top + 172, 546, edge);
-    bm_fill_rect(left + 276, top + 19, 120, 155, g_pal.bg_topbar);
-    bm_draw_rect(left + 276, top + 19, 120, 155, edge);
-    bm_draw_rect(left + 286, top + 29, 100, 145, g_pal.line);
-    bm_fill_circle(left + 372, top + 103, 5, g_pal.amber);
+    const int door = left + (motion ? 276 : 354);
+    bm_fill_rect(door, top + 19, 120, 155, g_pal.bg_topbar);
+    bm_draw_rect(door, top + 19, 120, 155, edge);
+    bm_draw_rect(door + 10, top + 29, 100, 145, g_pal.line);
+    bm_fill_circle(door + 96, top + 103, 5, g_pal.amber);
     for (int i = 0; i < 2; ++i)
-        bm_draw_rect(left + 302, top + 42 + 63 * i, 68, 53, g_pal.line);
-    const int lamp = left + 192;
+        bm_draw_rect(door + 26, top + 42 + 63 * i, 68, 53, g_pal.line);
+    const int lamp = left + (motion ? 192 : 275);
     for (int i = 5; i > 0; --i)
         bm_fill_circle(lamp, top + 84, 12 * i, bm_blend565(g_pal.amber, wall, 74 - i * 12));
     bm_fill_rect(lamp - 2, top + 72, 5, 106, edge);
@@ -198,15 +249,7 @@ void Example::camera(bool motion) const {
         ui_draw_gauge_bar(x + 185, y + 339, 192, 10, 0.20f, g_pal.amber);
         text(width, 344, "Photo", g_pal.primary, BM_FONT_24, BM_ALIGN_MID_RIGHT);
     } else {
-        const int leg = left + 83;
-        for (int i = -1; i <= 1; ++i)
-            bm_draw_thick_line(leg, top + 130, leg + i * 52, top + 192, 2, edge);
-        bm_fill_round_rect(leg - 56, top + 46, 112, 74, 7, g_pal.bg_ink);
-        bm_stroke_round_rect2(leg - 56, top + 46, 112, 74, 7, g_pal.primary);
-        bm_fill_circle(leg + 44, top + 83, 5, g_pal.amber);
-        bm_draw_rect(leg - 20, top + 59, 33, 48, edge);
-        bm_fill_circle(leg + 5, top + 84, 3, g_pal.amber);
-        bm_fill_rect(leg - 2, top + 120, 5, 13, edge);
+        tripod(left + 123, top);
         icon(Icon::Camera, 20, 344);
         text(46, 344, "Live camera");
         text(width, 344, "Manual", g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_RIGHT);

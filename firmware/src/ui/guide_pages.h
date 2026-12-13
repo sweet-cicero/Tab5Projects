@@ -27,14 +27,14 @@ constexpr const char* firstHunt[] = {
     "We measure sound in decibels (dB).\n"
     "Our knock took Sound from 36 to 69 dB.",
 
-    "Give it a good view\n"
-    "Let's watch a door for one minute.\n"
+    "Aim at a well-lit door\n"
     "Ask everyone before you record.\n"
-    "Pick a quiet spot with a grown-up.\n"
-    "Set the tripod on a steady table.\n"
-    "In Trap Cam, tap Live view to aim.\n"
-    "Keep a lamp on so the camera can see.\n"
-    "The door should fill most of the view.",
+    "Set the flexible black tripod on a table.\n"
+    "Ask an adult to support the tablet\n"
+    "while they attach the tripod screw.\n"
+    "The adult spreads all three blue feet.\n"
+    "The adult checks that the Tab5 is steady.\n"
+    "In Trap Cam, tap Live view to aim.",
 
     "Plan a short hunt\n"
     "Home is the screen with four lines.\n"
@@ -49,10 +49,10 @@ constexpr const char* firstHunt[] = {
     "Ask everyone before you record.\n"
     "Tap Options on Home.\n"
     "Save motion frames starts ON.\n"
-    "It keeps up to 4 seconds of pictures.\n"
-    "To hear the knock, turn sound clips ON.\n"
-    "Tap Apply. Check your choices on Home.\n"
-    "With clips OFF, you get the level only.",
+    "Clips start up to 2 seconds before motion.\n"
+    "They end after about 2 seconds without\n"
+    "motion or when Capture ends.\n"
+    "Turn on Save sound clips. Tap Apply.",
 
     "Start watching\n"
     "Back on Home, find Card ready.\n"
@@ -222,12 +222,12 @@ constexpr const char* ghostLore[] = {
 
     "An invisible field\n"
     "If you have a magnetic sensor,\n"
-    "open the electromagnetic field (EMF)\n"
-    "meter on Port A. Some hunters think\n"
-    "a ghost can change a magnetic field.\n"
-    "Keep the sensor away from the magnet.\n"
+    "connect it to Port A.\n"
+    "Keep it away from magnets.\n"
+    "Some hunters think a ghost can change\n"
+    "the electromagnetic field (EMF).\n"
     "Read the change in milligauss (mG).\n"
-    "Turning the sensor can change it too.",
+    "Turning the sensor can change the reading.",
 
     "A cold spot\n"
     "Some hunters think ghosts draw heat\n"
@@ -270,13 +270,13 @@ constexpr const char* guidePages[] = {
     "Card ready means you can save a hunt.",
 
     "Aim the camera\n"
-    "Ask everyone before you record.\n"
-    "Pick a quiet room with a grown-up.\n"
-    "Open all three legs on a steady table.\n"
-    "Have a grown-up check the magnet.\n"
+    "Have an adult hold the Tab5 in landscape.\n"
+    "Find the brass threaded socket on the\n"
+    "bottom edge beside the card slot.\n"
+    "The adult fits the tripod screw there.\n"
+    "Check that all three blue feet are steady.\n"
     "Tap Trap Cam. Tap Live view.\n"
-    "Aim the small lens beside the screen.\n"
-    "A lamp makes the door easy to see.",
+    "Aim the small lens beside the screen.",
 
     "Check the card\n"
     "Tap Home. Find the Capture panel.\n"
@@ -351,13 +351,13 @@ constexpr const char* guidePages[] = {
     "At 19:31:10, 24% of the view changed.",
 
     "Follow the motion\n"
-    "In Review, tap a row with a replay.\n"
-    "Tap Motion replay. Try Trails.\n"
+    "In Review, tap Motion replay. Try Trails.\n"
+    "Clips start up to 2 seconds before motion.\n"
+    "They end after about 2 seconds without\n"
+    "motion or when Capture ends.\n"
     "Tap Camera to hide the trails.\n"
     "Grid shows changes as bright squares.\n"
-    "Old hunts may have just a grid.\n"
-    "Tap Findings to go back.\n"
-    "A wave or shadow can leave a path.",
+    "Old hunts may have just a grid.",
 
     "One tap, two clues\n"
     "In Review, tap 2+ sensors at the top.\n"

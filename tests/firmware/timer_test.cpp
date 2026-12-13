@@ -346,6 +346,11 @@ static void checkToolHelp() {
     tapLabel("HELP");
     tapLabel("Next");
     assert(labels.count("If you have a U016 thermal camera,"));
+    tapLabel("Next");
+    assert(labels.count("Set up the tripod"));
+    assert(labels.count("The adult fits the tripod screw there."));
+    assert(labels.count("The adult spreads all three blue feet."));
+    assert(labels.count("The adult checks that the Tab5 is steady."));
     tapLabel("Done");
 
     ui_navigate(TAB5_SCREEN_RF, false);
@@ -371,6 +376,7 @@ static void checkPortHelp() {
     assert(labels.count("Port A sensors are optional."));
     tapLabel("Next");
     assert(labels.count("If you have a magnetic sensor,"));
+    assert(labels.count("Keep it away from magnets."));
     assert(labels.count("The electromagnetic field (EMF) meter"));
     tapLabel("Next");
     assert(labels.count("If you have a U016 thermal camera,"));
@@ -414,6 +420,11 @@ static void checkLimits(bool portrait) {
     tap(plus, y + 185);
     tap(portrait ? 403 : 866, 38);
     assert(labels.count("Alert limits"));
+    tapLabel("Next");
+    assert(labels.count("Motion recordings"));
+    assert(labels.count("Clips start up to 2 seconds before motion."));
+    assert(labels.count("motion or when Capture ends."));
+    assert(labels.count("Old hunts may have just a grid."));
     tapLabel("Close");
     failSave = true;
     saveError = false;

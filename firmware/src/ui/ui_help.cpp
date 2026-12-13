@@ -30,7 +30,7 @@ constexpr const char* home[] = {
     "Options\n"
     "Ask everyone before you record.\n"
     "Save motion frames starts ON.\n"
-    "It saves up to four seconds of images.\n"
+    "It saves images while motion continues.\n"
     "Turn it off to keep just the motion grid.\n"
     "The choice lasts until the next restart.\n"
     "Photos and clips apply to one hunt.\n"
@@ -44,6 +44,15 @@ constexpr const char* home[] = {
     "Tap Defaults to see the starting limits.\n"
     "Tap Apply to save the limits.\n"
     "Tap Cancel to keep the old limits.",
+
+    "Motion recordings\n"
+    "Clips start up to 2 seconds before motion.\n"
+    "They end after about 2 seconds without\n"
+    "motion or when Capture ends.\n"
+    "In Review, tap Motion replay.\n"
+    "Tap Camera to hide the trails.\n"
+    "Grid shows changes as bright squares.\n"
+    "Old hunts may have just a grid.",
 
     "Read the lines\n"
     "Each line shows the last eight seconds.\n"
@@ -193,6 +202,15 @@ constexpr const char* camera[] = {
     "The camera still needs light.\n"
     "If you have a U016 thermal camera,\n"
     "tap Thermal to see a heat map.",
+
+    "Set up the tripod\n"
+    "Set the flexible black tripod on a table.\n"
+    "Have an adult hold the Tab5 in landscape.\n"
+    "Find the brass threaded socket on the\n"
+    "bottom edge beside the card slot.\n"
+    "The adult fits the tripod screw there.\n"
+    "The adult spreads all three blue feet.\n"
+    "The adult checks that the Tab5 is steady.",
     nullptr
 };
 
@@ -246,10 +264,10 @@ constexpr const char* port[] = {
 
     "Magnetic changes\n"
     "If you have a magnetic sensor,\n"
-    "keep it away from the tripod magnet.\n"
+    "keep it still.\n"
+    "Keep it away from magnets.\n"
     "The electromagnetic field (EMF) meter\n"
     "shows changes in the magnetic field.\n"
-    "Keep the sensor still.\n"
     "Tap Zero magnetic field.\n"
     "Read the change in milligauss (mG).",
 

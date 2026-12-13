@@ -40,19 +40,41 @@
   }
 
   function room() {
-    return chart('A tablet on a tripod faces a door with a lamp beside it.',`
-      <path d="M185 83L321 14V228L185 138Z" fill="currentColor" opacity=".1"/>
+    const legs = [-1,1,0].map(side=>{
+      const x=108+side*70, y=side?220:241;
+      const joints=Array.from({length:8},(_,i)=>`
+        <g transform="translate(${108+side*(11+7*i)} ${151+i*(side?8:11)})">
+          <circle r="7" fill="#080b10" stroke="#758595" stroke-width="1.5"/>
+          <path d="M-4 -2Q0 -4 4 -2" stroke="#758595" stroke-width="2"/>
+        </g>`).join('');
+      return `<path d="M108 143L${x} ${y}" stroke="#080b10" stroke-width="10"/>${joints}
+        <circle cx="${x}" cy="${y}" r="8" fill="#57def3" stroke="#08131c" stroke-width="2"/>`;
+    }).join('');
+    const plots=[sound,shake,motion,radio].map((data,i)=>`
+      <rect x="34" y="${34+i*17}" width="108" height="15" stroke="#214764"/>
+      ${trace(Ghost.channels[i].color,data,36,34+i*17,104,14)}
+      <rect x="148" y="${34+i*17}" width="31" height="15" fill="${i===3?'#57def3':'#15384d'}"/>
+      <circle cx="163" cy="${41+i*17}" r="3.5" fill="${i===3?'#08131c':'#57def3'}"/>`).join('');
+    return chart('The Tab5 sits on a black tripod with three blue feet. The camera faces a door beside a lamp.',`
+      <path d="M187 62L321 14V228L187 71Z" fill="currentColor" opacity=".1"/>
       <g stroke="currentColor" stroke-width="5">
-        <path d="M12 240H465M299 240V19H412V240M312 239V32H400V239"/>
-        <circle cx="382" cy="136" r="6" fill="currentColor"/>
-        <rect x="32" y="58" width="155" height="102" rx="11" fill="#0d2138"/>
-        <rect x="44" y="69" width="121" height="80" rx="3"/>
-        <path d="M85 149V78H127V149M118 112v4M106 160V181M47 239L106 181L163 239M106 181V239"/>
-        <circle cx="106" cy="181" r="8" fill="#0d2138"/>
+        <path d="M12 212H465M308 212V19H430V212M321 211V32H418V211"/>
+        <circle cx="399" cy="126" r="6" fill="currentColor"/>
       </g>
-      <circle cx="176" cy="110" r="6" fill="#ffcb70"/>
-      <g stroke="#ffcb70" stroke-width="5"><path d="M245 127V239M225 239H265M215 127H275L262 80H228Z" fill="#ffcb70"/>
-      <path d="M213 79L204 68M245 65V51M276 79L285 68"/></g>`,255);
+      <g stroke="#ffcb70" stroke-width="5"><path d="M245 127V211M225 211H265M215 127H275L262 80H228Z" fill="#ffcb70"/>
+      <path d="M213 79L204 68M245 65V51M276 79L285 68"/></g>
+      ${legs}
+      <rect x="94" y="115" width="28" height="8" fill="#758595"/>
+      <circle cx="108" cy="133" r="12" fill="#15181d" stroke="#758595" stroke-width="2"/>
+      <rect x="87" y="127" width="9" height="13" rx="3" fill="#758595"/>
+      <path d="M94 144H122" stroke="#f2433f" stroke-width="3"/>
+      <rect x="18" y="8" width="180" height="108" rx="5" fill="#080b10" stroke="white" stroke-width="4"/>
+      <circle cx="188" cy="62" r="5" stroke="#a7b6c2" stroke-width="2"/>
+      <circle cx="187" cy="61" r="1.5" fill="white"/>
+      <rect x="32" y="20" width="148" height="84" fill="#041421"/>
+      <path d="M37 26h6m10 0h6m10 0h6m10 0h6m10 0h6m10 0h6" stroke="#a7b6c2" stroke-width="4"/>
+      <path d="M133 26h6" stroke="#f2433f" stroke-width="4"/>
+      ${plots}`,255);
   }
 
   function experiment() {

@@ -38,6 +38,28 @@ test('Each lesson explains its sensor names before using short forms.', () => {
   assert.deepEqual([...seen].sort(), Object.keys(terms).sort());
 });
 
+test('The tripod uses a screw. The magnetic sensor is optional.', () => {
+  for (const page of [firstHunt[3], guidePages[1]]) {
+    assert.match(page, /adult/);
+    assert.match(page, /tripod screw/);
+    assert.match(page, /three blue feet/);
+    assert.match(page, /Live view/);
+    assert.doesNotMatch(page, /magnet/i);
+  }
+  assert.match(guidePages[1], /brass threaded socket on the\s+bottom edge beside the card slot/);
+  assert.match(ghostLore[8], /If you have a magnetic sensor,/);
+  assert.match(ghostLore[8], /Keep it away from magnets\./);
+});
+
+test('The guide explains the motion clip length and older grid replays.', () => {
+  for (const lesson of [firstHunt[5], guidePages[10]]) {
+    const text = lesson.replace(/\s+/g, ' ');
+    assert.match(text, /up to 2 seconds before motion/);
+    assert.match(text, /about 2 seconds without motion or when Capture ends/);
+  }
+  assert.match(guidePages[10], /Old hunts may have just a grid/);
+});
+
 test('First hunt opens before Topics and returns to Home without a Capture action.', () => {
   const guide = createGuide();
   assert.equal(firstHunt.length, 16);

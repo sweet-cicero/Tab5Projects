@@ -1,8 +1,8 @@
 # Ghost Trap print edition
 
-[Open the field guide](../../output/pdf/Ghost-Trap-Field-Guide.pdf). Print at actual size on US Letter paper. For two-sided printing, flip on the long edge. Page 40 is a blank hunt log.
+[Open the field guide](../../output/pdf/Ghost-Trap-Field-Guide.pdf). Print at actual size on US Letter paper. For two-sided printing, flip on the long edge. Page 44 is a blank hunt log.
 
-The first five pages introduce a mystery, the sensors and a comparison test. Page 6 links to the instructions. Pages 25 through 28 compare ghost stories with observations and repeatable tests. The computer instructions start on page 29.
+Pages 2 through 5 introduce ghost hunting. They connect ghost stories with sensor readings and a test for a shadow in a hallway. Pages 6 through 9 introduce the first practice hunt. Page 10 links to the instructions. Pages 29 through 32 explore the ghost stories in more detail. The computer instructions start on page 33.
 
 ## Build and check
 
@@ -24,4 +24,4 @@ Inspect the rendered pages after a change to the text, screen captures, fonts or
 - The images in `screens` use the native [Trace View renderer](../../firmware/src/ui) with simulated readings. They contain no personal recordings.
 - [Photo sources](photos.tsv) lists each product image and its original URL. The PDF uses page clipping to show the connectors and the tripod. The product photo shows a phone. Verify the grip on the Tab5 before each use.
 - The [hardware guide](../ghosttrap-hardware.md) lists the sensor limits. The [computer guide](../ghosttrap-computer-review.md) explains the log columns.
-- Page 39 links to the research on ghost-hunting beliefs, sound perception and ordinary causes. The project has no validated method to identify ghosts.
+- Page 43 links to the research on ghost-hunting beliefs, sound perception and ordinary causes. The project has no validated method to identify ghosts.

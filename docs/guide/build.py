@@ -24,13 +24,14 @@ for name, file in {
 c = Canvas(str(OUT), pagesize=(612, 792), invariant=1, pageCompression=1, lang="en-US")
 c.setTitle("Ghost Trap | Field guide for the M5Stack Tab5")
 c.setAuthor("Official DON-tech")
-c.setSubject("Capture, Review, Port A, Windows and Linux")
+c.setSubject("How ghost hunting works, ghost stories, sensor tests, Capture, Review, Windows and Linux")
 c.setViewerPreference("Duplex", "DuplexFlipLongEdge")
 navy, ink, teal = "#092B43", "#16394D", "#006E71"
 slate, line, ice = "#446172", "#BAD3D8", "#E8F6F4"
 gold, wheat, white, red = "#995000", "#FFF2D6", "#FFFFFF", "#B0372B"
 n = 0
 X, W = 42, 528
+PAGE_COUNT, CONTENTS = 44, 10
 
 
 def width(s, f, size):
@@ -175,13 +176,13 @@ def page(title, section, sub):
         return
     pulse(42, 44, .8)
     tag(92, 48, "Ghost Trap   /   "+section)
-    label(570, 48, f"{n:02d}   /   40", 10.8, "M", slate, "right")
+    label(570, 48, f"{n:02d}   /   {PAGE_COUNT}", 10.8, "M", slate, "right")
     label(41, 89, title, 30, "X", navy, limit=W)
     label(42, 115, sub, 13, "B", teal, limit=W)
     rule(42, 735, 570, 735)
     label(42, 752, "Official DON-tech     /     M5Stack Tab5", 9.6, "B", slate)
-    label(570, 752, "CONTENTS   06", 9.6, "M", teal, "right")
-    c.linkRect("", "p6", (471, 36, 571, 57), relative=0, thickness=0)
+    label(570, 752, f"CONTENTS   {CONTENTS:02d}", 9.6, "M", teal, "right")
+    c.linkRect("", f"p{CONTENTS}", (471, 36, 571, 57), relative=0, thickness=0)
 
 
 def pair(y, title, body, right=False, size=13.1, lines=5):
@@ -219,6 +220,90 @@ label(43, 625, "Catch a change. Follow the clues.", 24, "X", navy)
 para(44, 655, 506, "Start with a wave and a tap. Then use the times on your screen to find out what the tablet caught.", 15, 22)
 tag(44, 734, "Prepared for")
 label(151, 735, "Donald Lloyd Massey III", 14, "B", navy)
+
+
+page("How ghost hunting works", "Introduction", "Every evening at seven, a shadow slides across the hall. Who’s there?")
+art("visitors", 40, 138, 246, 243, 1)
+tag(307, 165, "The hallway mystery", gold)
+para(307, 198, 263, "Your friend thinks a ghost walks through the doorway. You think a light outside might be moving.", 14.3, 21, "B", navy, 5)
+para(307, 286, 263, "Ghost hunters visit the place where a story happened. They look for clues, write down the time and test their ideas. Here’s how you can do it.", 13.7, 19.6, lines=5)
+rule(42, 402, 570, 402)
+for i, (title, text) in enumerate([
+    ("Make a guess", "If someone walks through the door, you might hear a footstep. A shadow alone won’t make a sound."),
+    ("Watch and listen", "Ask first. Set the trap by the door before seven. Its sensors check the room for changes. The trap saves the times."),
+    ("Try it again", "Cast a shadow. Then move a book through the doorway. Compare both tests with the clues from seven o’clock."),
+]):
+    x = X+181*i
+    num(x, 437, i+1)
+    h(x+30, 437, title, 15.5)
+    para(x, 468, 161, text, 13.15, 18.6, lines=8)
+note("What can you catch?", "Ghost Trap catches clues. It can tell you when the picture changed or the room got louder. No sensor can tell you for sure that a ghost was there.", 612)
+
+
+page("Signs of a visitor", "Introduction", "What clues would you expect if a ghost tried to get your attention?")
+for i, (image, scene, heading, theory, observation) in enumerate([
+    ("visitors", 0, "A whisper or a knock",
+     "Some hunters believe a ghost can leave a message too soft to hear at first.",
+     "The microphones pick up sounds. If you saved a clip, tap Play sound in Review. A knock can shake the table too. Look for Sound and Vibration at the same time."),
+    ("activities", 0, "A flash or a shadow",
+     "Some stories describe a ghost as a shape made of light or shadow.",
+     "The camera checks which parts of the picture change. Motion shows how much changed. Brightness tells you how light the picture was. A passing car can make both numbers jump."),
+    ("sensors", 1, "A step through the door",
+     "A hunter who spots a shadow might wonder if something crossed the doorway.",
+     "The optional U172 doorway sensor measures distance. A book in its path gives a shorter distance. A shadow can change the picture while the distance stays the same."),
+]):
+    top = 144+158*i
+    if i:
+        rule(42, top-10, 570, top-10)
+    art(image, 41, top+1, 137, 133, scene)
+    h(195, top+16, heading, 16.5)
+    para(195, top+39, 375, theory, 12.7, 17.6, "B", teal, 2)
+    para(195, top+80, 375, observation, 12.55, 17.3, lines=4)
+note("Why the PKE Meter lights up", "In ghost stories, a meter can go wild when a visitor gets close. Your PKE score combines several readings. Look for the line that made the score rise.", 619, True, 12.9)
+
+
+page("Where did the energy go?", "Introduction", "One ghost-hunting theory says a spirit needs energy to make a sound or move.")
+art("visitors", 333, 136, 237, 226, 2)
+tag(42, 158, "The cold spot theory", gold)
+para(42, 191, 275, "Some hunters think a ghost could borrow heat from nearby objects. If that happened, a patch of wall might cool down just as a knock sounded.", 13.9, 20.2, lines=6)
+para(42, 318, 275, "A cold window can cool a wall too. Check the same spot on a quiet night.", 13, 18.8, "B", teal, 3)
+rule(42, 379, 570, 379)
+pair(411, "Heat on a surface", "The U016 thermal camera maps warm and cool spots. The U028 thermometer checks one patch. Try one of these extra sensors on a book before and after you touch it.", False, 12.9, 7)
+pair(411, "Power in a battery", "Some stories say a spirit borrows battery power. Power drain shows how much power the Tab5 uses. Chip temperature tells you how warm the tablet gets inside as it works.", True, 12.9, 7)
+rule(42, 566, 570, 566)
+h(42, 596, "Signals you can’t see", 17)
+para(42, 625, W, "Some hunters think a visitor could disturb radio signals or a magnetic field. Radio checks Wi-Fi and Bluetooth signals. Moving a phone can change them.", 13.3, 19, lines=3)
+para(42, 684, W, "The EMF meter needs an extra magnetic sensor. Even the magnet on your tripod can change its reading.", 13.3, 19, lines=2)
+
+
+page("A shadow at seven", "Introduction", "Here’s how one hunt might go. These are example readings.")
+tag(42, 155, "Before the shadow")
+para(42, 182, W, "The camera faces the doorway. The U172 points across it. The far side is 900 millimeters away. On the screen, that looks like 900 mm. If you only have the tablet, you can still try the curtain test below.", 13.6, 20, lines=3)
+box(42, 243, W, 32, navy, 4)
+for x, name in [(55, "What happened"), (254, "Motion"), (395, "Distance")]:
+    label(x, 264, name, 12.7, "B", white)
+for i, (name, when, motion, distance) in enumerate([
+    ("Quiet hallway", "Just before seven", 0, 900),
+    ("Mystery shadow", "Seven o’clock", 24, 900),
+    ("Book in the doorway", "Our test a minute later", 24, 450),
+]):
+    top = 275+66*i
+    if i == 1:
+        box(42, top, W, 66, wheat)
+    label(55, top+26, name, 13.1, "B", navy, limit=191)
+    label(55, top+46, when, 11.5, "R", slate)
+    for x, span, value, fraction, color in [
+        (254, 105, f"{motion}%", motion/100, teal),
+        (395, 145, f"{distance} mm", distance/900, navy),
+    ]:
+        label(x, top+28, value, 14.5, "M", color)
+        box(x, top+40, span, 6, line, 3)
+        if fraction:
+            box(x, top+40, span*fraction, 6, color, 3)
+    rule(42, top+66, 570, top+66)
+h(42, 509, "Same picture change, different clues", 18)
+para(42, 539, W, "Both times, about a quarter of the picture changed. Only the book made the distance drop. At seven, the sensor still saw the far side. A moving light could explain the shadow.", 13.65, 20, lines=4)
+note("The next evening", "Close the curtains before seven. Keep the tablet in the same spot. If the shadow disappears, you’ve found a good reason to check the lights outside.", 621)
 
 
 page("The knock in the empty room", "First hunt", "Imagine you hear a knock. You look inside. Nobody’s there.")
@@ -263,7 +348,7 @@ para(397, 353, 166, "dB is short for decibels. Here it tells us the sound level.
 h(42, 457, "A finding gets a time")
 para(42, 488, W, "The knock was 33 dB above the quiet room. The trap was set to mark a jump of 15 dB. That’s called an alert limit. Our knock went past it.", 13.8, 20.5, lines=4)
 para(42, 566, W, "The time 19:31:30 means 7:31 in the evening, plus 30 seconds. If we began at 19:31:00, the knock came half a minute into the hunt.", 13.5, 19, lines=3)
-note("A number and a sound are different clues", "The number tells you how loud the knock was. To hear it later, save sound clips. Get permission first. Page 10 shows the switches.", 627, True)
+note("A number and a sound are different clues", "The number tells you how loud the knock was. To hear it later, save sound clips. Get permission first. Page 14 shows the switches.", 627, True)
 
 
 page("Solve it with a second test", "First hunt", "A good test changes one thing. Keep the tablet and the light in place.")
@@ -275,21 +360,24 @@ para(42, 568, W, "That’s a useful difference. If a mystery knock looks like th
 note("If the cause is still a mystery", "Keep the time and your best guess. Try again tomorrow. A clue can’t prove there’s a ghost, but it can give you a great reason to keep looking.", 631)
 
 
-page("Find your way", "Start here", "For your first hunt, follow pages 7 to 15. Keep a pencil nearby.")
+page("Find your way", "Contents", "Start with the story on page 2. For your first hands-on hunt, turn to page 11.")
+assert n == CONTENTS
 for i, (dest, title) in enumerate([
-    (7, "Find the card and ports"), (8, "Set up the tripod"), (9, "Find the controls on Home"),
-    (10, "Set the timer and files"), (11, "Try a one-minute hunt"), (12, "Open a finding"),
-    (13, "Play sound and view photos"), (14, "Follow a moving hand"), (15, "Read two clues together"),
-    (16, "Plan a longer hunt"), (17, "Try the extra tools"), (20, "Connect a Port A sensor"),
-    (21, "See heat with the U016"), (22, "Check a door with the U172"), (23, "Test a book with the U028"),
-    (24, "Read a Port A finding"), (25, "Explore ghost lore"), (29, "Get the card ready"),
-    (31, "Copy a hunt in Windows"), (33, "Copy a hunt in Linux"), (35, "Play a file on a computer"),
-    (36, "Read the log"), (38, "Fix a problem"), (40, "Write in the hunt log"),
+    (2, "How ghost hunting works"), (3, "Signs of a visitor"),
+    (4, "Where did the energy go?"), (5, "A shadow at seven"),
+    (11, "Find the card and ports"), (12, "Set up the tripod"), (13, "Find the controls on Home"),
+    (14, "Set the timer and files"), (15, "Try a one-minute hunt"), (16, "Open a finding"),
+    (17, "Play sound and view photos"), (18, "Follow a moving hand"), (19, "Read two clues together"),
+    (20, "Plan a longer hunt"), (21, "Try the extra tools"), (24, "Connect a Port A sensor"),
+    (25, "See heat with the U016"), (26, "Check a door with the U172"), (27, "Test a book with the U028"),
+    (28, "Read a Port A finding"), (29, "Explore ghost lore"), (33, "Get the card ready"),
+    (35, "Copy a hunt in Windows"), (37, "Copy a hunt in Linux"), (39, "Play a file on a computer"),
+    (40, "Read the log"), (42, "Fix a problem"), (44, "Write in the hunt log"),
 ]):
-    xx, yy = X+274*(i//12), 154+26*(i % 12)
+    xx, yy = X+274*(i//14), 146+23*(i % 14)
     label(xx, yy, f"{dest:02d}", 11.6, "M", teal)
     label(xx+29, yy, title, 12.4, "B", ink, limit=225)
-    c.linkRect("", "p"+str(dest), (xx, 784-yy, xx+252, 808-yy), thickness=0)
+    c.linkRect("", "p"+str(dest), (xx, 786-yy, xx+252, 808-yy), thickness=0)
 rule(42, 467, 570, 467)
 screen("first-hunt", 43, 498, 279)
 h(343, 509, "On the tablet", 18)
@@ -306,7 +394,7 @@ for a, title in [(346, "Power"), (472, "USB-A"), (619, "USB-C"), (745, "Headphon
     rule(px, 266, px, 298, color, 1.3)
     dot(px, 266, 3, color)
     label(px, 315, title, 11.2, "B", color, "center")
-para(42, 354, W, "Ask a grown-up to check the power before a long hunt. The red Port A socket takes one extra sensor. See page 20.", lines=2)
+para(42, 354, W, "Ask a grown-up to check the power before a long hunt. The red Port A socket takes one extra sensor. See page 24.", lines=2)
 rule(42, 403, 570, 403)
 tag(42, 437, "Edge with the card slot")
 x, y, k = pic("photos/C145_11.webp", 42, 459, 528, 71, (88, 534, 1091, 668))
@@ -406,7 +494,7 @@ steps(472, ["Tap Findings. Tap 2+ sensors. Pick the tap at 19:31:30. Tap All rea
             "Sound rose to 69 dB. Vibration reached 99 mg. Motion stayed at 0%. A single table tap can make both lines jump.",
             "Try a clap away from the table. Keep your hands out of the view. Compare the shake from the clap with the shake from the tap."],
       size=13, lead=18.4, bottom=608)
-note("A clue worth keeping", "If the clap makes a loud sound with little shake, you found a way to tell two sounds apart. Write the difference on page 40.", 623)
+note("A clue worth keeping", "If the clap makes a loud sound with little shake, you found a way to tell two sounds apart. Write the difference on page 44.", 623)
 
 
 page("Plan a longer hunt", "Capture", "Keep the tablet still. Use steady light. Let a grown-up check the power.")
@@ -572,7 +660,7 @@ story("A shadow in the doorway", "If the picture changes, see whether the distan
     ("Brightness   /   A mysterious flash",
      "Some stories describe floating lights. Brightness tells you how light the picture is. A passing car can light up a wall. Close the curtains and try again. A flash can make many motion squares light up together."),
     ("Tripwire   /   An unseen visitor",
-     "The U172 sends out light and times its return. A closer object sends the light back sooner. Try the book test on page 22. A change from 1250 to 550 mm means the sensor found something closer. Check the door too."),
+     "The U172 sends out light and times its return. A closer object sends the light back sooner. Try the book test on page 26. A change from 1250 to 550 mm means the sensor found something closer. Check the door too."),
 ])
 
 
@@ -581,7 +669,7 @@ story("Where did the heat go?", "A cold patch, a warm mark and a hot chip tell t
     ("Thermal camera   /   A cold spot",
      "The U016 makes a map of surface temperatures. Compare the wall near a window with the wall farther away. A cool patch that stays beside the glass may be a cold part of the wall. The map doesn’t show a puff of cold air."),
     ("NCIR thermometer   /   A warm touch",
-     "Some hunters look for heat where a ghost might have touched an object. A hand can leave a warm mark, too. The U028 checks one area. Try page 23. See how long the book takes to cool after you lift your hand."),
+     "Some hunters look for heat where a ghost might have touched an object. A hand can leave a warm mark, too. The U028 checks one area. Try page 27. See how long the book takes to cool after you lift your hand."),
     ("Chip temperature   /   A warm tablet",
      "A hunter who suspects a warm spot needs to know where the heat came from. The chip is the tiny computer inside the tablet. Compare its reading at startup and later. A busy chip can warm up in a cool room."),
 ])
@@ -672,11 +760,11 @@ computer("Find the Windows copy", "Windows 11   /   2 of 2",
          ("Ctrl", "V", "Paste the folder you copied."), [
     "In Hunt 01, double-click GT. Open the folder for your session. For session 3, double-click 00000003.",
     "On the File Explorer toolbar, click View. Choose Show. Select File name extensions. Look for LOG.CSV.",
-    "If you saved a clip, open the M folder from page 30. Look for the WAV file. Check that the file size is more than zero.",
+    "If you saved a clip, open the M folder from page 34. Look for the WAV file. Check that the file size is more than zero.",
     "Close any windows that show the card. Wait for all copy progress bars to finish.",
     "Near the clock, click the up arrow if needed. Right-click Safely Remove Hardware and Eject Media.",
     "Select Eject for your card reader. Wait for the safe removal message. Then unplug the reader.",
-    "Open your copy of Hunt 01 again. Continue on page 35 to hear a clip or see a photo.",
+    "Open your copy of Hunt 01 again. Continue on page 39 to hear a clip or see a photo.",
 ], "If you cannot find the eject control",
     "In File Explorer, open This PC. Right-click the card. If Eject appears, select it. If Windows says the card is busy, leave the reader connected.", 8)
 
@@ -699,12 +787,12 @@ computer("Check the Linux copy", "Linux   /   2 of 2",
          "Find your copy under Home. Then disconnect the card safely.",
          ("Ctrl", "L", "Show the location in the file manager."), [
     "Press Ctrl and L together. Check that the location points to your Hunt 01 folder. Press Esc to return to the files.",
-    "For the sample tap, open GT, then 00000003, then M00. Find 00030.WAV. For your hunt, use the path from page 29.",
+    "For the sample tap, open GT, then 00000003, then M00. Find 00030.WAV. For your hunt, use the path from page 33.",
     "Right-click the file. Choose Properties. Check that the file has data. Close Properties.",
     "Close any files or windows that use the card. Wait for the copy to finish.",
     "In Files, click the eject icon beside the card. In Dolphin or Thunar, right-click the card. Choose Safely Remove, Eject or Unmount.",
     "Wait for the computer to say you can remove the card or for the card to disconnect. Then unplug the reader.",
-    "Return to Hunt 01 under Home. Open your copy of GT. Continue on page 35.",
+    "Return to Hunt 01 under Home. Open your copy of GT. Continue on page 39.",
 ], "If Linux says the card is busy",
     "Cancel the request. Close any app that has a file open on the card. Try again. Leave the card connected until the computer releases it.", 8)
 
@@ -733,7 +821,7 @@ h(42, 398, "Easier to read in a grid", 18)
 steps(430, [
     "If you have LibreOffice Calc, open it. Choose File, then Open. Select the copy of LOG.CSV. Wait for Text Import.",
     "Set From row to 2. Select Separated by. Check Comma only. Leave Merge delimiters off. Choose Text for the last column.",
-    "Check the preview. The first box should say elapsed_s. Click OK. Find 30 in column A. Use page 37 to read across.",
+    "Check the preview. The first box should say elapsed_s. Click OK. Find 30 in column A. Use page 41 to read across.",
 ], gap=10, size=13, lead=18.5, bottom=587)
 note("Check the time, not the row number", "In a complete log, time starts at zero. The row number also counts the headings. Use elapsed_s to match the reading to a file.", 620)
 
@@ -842,6 +930,6 @@ rule(42, 627, 570, 627, slate, .8)
 h(42, 669, "One thing I’ll change next time", 16)
 rule(42, 708, 570, 708, slate, .8)
 
-assert n == 40
+assert n == PAGE_COUNT
 c.save()
 print(f"{n} pages in {OUT.name}")

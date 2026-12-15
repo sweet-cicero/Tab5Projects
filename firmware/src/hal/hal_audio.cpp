@@ -4,7 +4,8 @@
  *  - ES7210 Dual-Mic Stereo Capture, Dual-Mic Left/Right Sound Origin Compass (lr_balance -1..+1),
  *    128-Point Radix-2 FFT -> 32 Spectrum Bands (for 60 FPS EVP Frequency Waterfall), dB Anomaly Delta
  *  - Real 16 kHz 16-bit PSRAM EVP Recorder (up to 8s), Timestamped MicroSD RIFF/WAVE (.WAV) Auto-Save,
- *    and Live 1x Normal, 0.5x Eerie Half-Speed, and Sample-Accurate Reverse EVP Playback
+ *    Saved /sdcard/EVP_*.WAV Clip Browser, and Live 1x, 0.5x Half-Speed, and Sample-Accurate Reverse Playback
+ *  - True 3.5mm Headphone Speaker Mute (PI4IOE1 P1 NS4150B SPK_EN off on PI4IOE1 P7 HP_DET) & Headphone Boost
  *  - Non-blocking Core-0 Ghost Audio Synth: Accelerated Geiger Clicks, Haunted Music-Box Chime Melody,
  *    Ovilus/Spirit-Box FM Radio-Sweep Static Bursts, and Hallway Laser Tripwire Breach Klaxon
  */
@@ -13,7 +14,10 @@
 #include "tab5_capture.h"
 #include "ui_common.h"
 #include <Arduino.h>
+#include <algorithm>
 #include <atomic>
+#include <ctype.h>
+#include <dirent.h>
 #include <errno.h>
 #include <esp_heap_caps.h>
 #include <fcntl.h>
@@ -23,13 +27,20 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
-static constexpr uint32_t EVP_SAMPLE_RATE = 16000u;
-static constexpr uint32_t EVP_MAX_SEC     = 8u;
-static constexpr uint32_t EVP_MAX_SAMPLES = EVP_SAMPLE_RATE * EVP_MAX_SEC; /* 128,000 samples = 256 KB PSRAM */
-static constexpr int      REC_BLOCK_FRAMES = 512;  /* 32 ms stereo DMA block */
-static constexpr int      PLAY_CHUNK_LEN   = 1024; /* 64 ms mono playback block */
+static constexpr uint32_t EVP_SAMPLE_RATE         = 16000u;
+static constexpr uint32_t EVP_MAX_SEC             = 8u;
+static constexpr uint32_t EVP_MAX_SAMPLES         = EVP_SAMPLE_RATE * EVP_MAX_SEC; /* 128,000 samples = 256 KB PSRAM */
+static constexpr uint32_t REVIEW_CLIP_MAX_SAMPLES = EVP_SAMPLE_RATE * 600u;        /* 10 min @ 16 kHz = 9.6M samples */
+static constexpr int      REC_BLOCK_FRAMES        = 512;  /* 32 ms stereo DMA block */
+static constexpr int      PLAY_CHUNK_LEN          = 1024; /* 64 ms mono playback block */
+static constexpr int      REVIEW_CHUNK_LEN        = 4096; /* 256 ms Review clip double-buffer block */
+static constexpr int      EVP_MAX_SAVED_LIST = 64;
+static constexpr uint8_t  HP_VOL_NORMAL      = 185u;
+static constexpr uint8_t  HP_VOL_BOOSTED     = 245u;
+static constexpr uint8_t  PI4IOE1_I2C_ADDR   = 0x43u;
 
 // PlatformIO links the mono samples from generate_boot_audio.js into flash.
 extern const int16_t boot_pcm[] asm("_binary_src_hal_boot_pcm_start");
@@ -45,6 +56,7 @@ typedef enum {
     ACMD_EVP_RECORD,
     ACMD_EVP_PLAY,
     ACMD_EVP_STOP,
+    ACMD_EVP_LOAD_SAVED,
     ACMD_REVIEW_CLIP
 } audio_cmd_type_t;
 
@@ -53,6 +65,7 @@ typedef struct {
     uint16_t         freq_hz;
     uint16_t         duration_ms;
     uint8_t          level;
+    int16_t          saved_index;
     tab5_sfx_t       sfx;
     tab5_evp_mode_t  evp_mode;
     int16_t*         samples;
@@ -66,10 +79,20 @@ static QueueHandle_t      s_audio_queue = nullptr;
 enum class ClipState { Idle, Playing, Stopping, Failed };
 static std::atomic<ClipState> s_clip_state{ClipState::Idle};
 
-static int16_t*           s_evp_pcm        = nullptr; /* PSRAM 16 kHz mono recording buffer */
-static uint32_t           s_evp_clip_len   = 0;
+static int16_t*           s_evp_pcm         = nullptr; /* PSRAM active 16 kHz mono playback/record buffer */
+static uint32_t           s_evp_clip_len    = 0;
+static int16_t*           s_evp_latest_pcm  = nullptr; /* PSRAM latest in-session recording (-1) */
+static uint32_t           s_evp_latest_len  = 0;
+static char               s_evp_latest_name[40];
+
+static char               s_saved_evp_names[EVP_MAX_SAVED_LIST][40];
+static int                s_saved_evp_count = 0;
+static int                s_selected_evp_idx = -1;
+static portMUX_TYPE       s_evp_mux         = portMUX_INITIALIZER_UNLOCKED;
+
 static int16_t            s_rec_pp[2][REC_BLOCK_FRAMES * 2];
 static int16_t            s_play_pp[2][PLAY_CHUNK_LEN];
+static int16_t            s_review_pp[2][REVIEW_CHUNK_LEN];
 static int16_t            s_synth_pp[2][2560];
 static float              s_hann_win[TAB5_AUDIO_WAVEFORM_SAMPLES];
 
@@ -77,6 +100,7 @@ static uint8_t            s_target_volume    = 190;
 static volatile bool      s_volume_dirty     = false;
 static volatile bool      s_evp_abort        = false;
 static volatile bool      s_geiger_queued    = false;
+static volatile bool      s_spk_hw_active    = false;
 static uint32_t           s_last_clap_ms     = 0;
 static uint32_t           s_clap_hold_until  = 0;
 static uint32_t           s_last_hp_poll_ms  = 0;
@@ -100,6 +124,35 @@ static inline float next_white_noise(void) {
     x ^= x << 5;
     s_prng_state = x;
     return ((float)(int32_t)(x & 0xFFFFu) - 32768.0f) / 32768.0f;
+}
+
+static uint8_t compute_output_volume(bool evp_playback) {
+    if (s_audio.headphones_inserted) {
+        return s_evp.live_hp_monitor ? HP_VOL_BOOSTED : HP_VOL_NORMAL;
+    }
+    if (evp_playback) {
+        return (s_target_volume < 220u) ? 220u : s_target_volume;
+    }
+    return s_target_volume;
+}
+
+/* Gate PI4IOE1 P1 (NS4150B 1W speaker amp SPK_EN) OFF whenever 3.5mm headphones (PI4IOE1 P7) are inserted.
+ * Caller MUST hold hal_i2c_lock(). Synchronizes both M5.getIOExpander(0) shadow state and 0x43 reg 0x05 bit 1. */
+static void apply_speaker_amp_gate_locked(bool spk_running) {
+    const bool hp = M5.getIOExpander(0).digitalRead(7);
+    s_audio.headphones_inserted = hp;
+    if (!hp && s_evp.live_hp_monitor) {
+        s_evp.live_hp_monitor = false;
+        s_volume_dirty = true;
+    }
+    const bool amp_on = spk_running && !hp;
+    M5.getIOExpander(0).digitalWrite(1, amp_on);
+    if (amp_on) {
+        M5.In_I2C.bitOn(PI4IOE1_I2C_ADDR, 0x05, 0b00000010, 400000);
+    } else {
+        M5.In_I2C.bitOff(PI4IOE1_I2C_ADDR, 0x05, 0b00000010, 400000);
+    }
+    s_audio.speaker_amp_enabled = amp_on;
 }
 
 /* In-place 128-point Radix-2 Cooley-Tukey FFT */
@@ -216,7 +269,8 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
     }
 }
 
-/* Analyze ES7210 interleaved stereo block -> L/R Sound Origin Compass + 128-pt waveform & FFT */
+/* Analyze ES7210 interleaved stereo block -> L/R Sound Origin Compass + 128-pt waveform & FFT.
+ * Never scales mic_db by live_hp_monitor so PKE & Sound Rise remain 100% honest! */
 static void ingest_stereo_mic_frames(const int16_t* stereo_interleaved, int frames) {
     if (!stereo_interleaved || frames <= 0) return;
     capture::microphone(stereo_interleaved, frames);
@@ -250,14 +304,10 @@ static void ingest_stereo_mic_frames(const int16_t* stereo_interleaved, int fram
     }
 
     int start = (frames >= TAB5_AUDIO_WAVEFORM_SAMPLES) ? (frames - TAB5_AUDIO_WAVEFORM_SAMPLES) : 0;
-    int gain_q8 = s_evp.live_hp_monitor ? 540 : 320; /* Boosted whisper preamp when HP monitor active */
-
     for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
         int idx = (start + i) < frames ? (start + i) : (frames - 1);
-        int32_t l = ((int32_t)stereo_interleaved[idx * 2 + 0] * gain_q8) >> 8;
-        int32_t r = ((int32_t)stereo_interleaved[idx * 2 + 1] * gain_q8) >> 8;
-        int16_t cl = clamp_i16(l);
-        int16_t cr = clamp_i16(r);
+        int16_t cl = stereo_interleaved[idx * 2 + 0];
+        int16_t cr = stereo_interleaved[idx * 2 + 1];
         s_audio.waveform_left[i]  = cl;
         s_audio.waveform_right[i] = cr;
         s_audio.waveform_mono[i]  = (int16_t)(((int32_t)cl + (int32_t)cr) >> 1);
@@ -301,7 +351,7 @@ static void ensure_mic_stopped(bool* io_mic_running) {
     }
 }
 
-static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running) {
+static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running, bool evp_playback = false) {
     ensure_mic_stopped(io_mic_running);
     if (!*io_spk_running) {
         hal_i2c_lock();
@@ -309,13 +359,18 @@ static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running) {
         s_audio.speaker_available = ok;
         if (ok) {
             *io_spk_running = true;
-            s_audio.speaker_amp_enabled = true;
-            uint8_t vol = s_audio.volume;
-            if (s_evp.live_hp_monitor && s_audio.headphones_inserted && vol < 225) {
-                vol = 225;
-            }
-            M5.Speaker.setVolume(vol);
+            s_spk_hw_active = true;
+            apply_speaker_amp_gate_locked(true);
+            M5.Speaker.setVolume(compute_output_volume(evp_playback));
+        } else {
+            s_spk_hw_active = false;
+            apply_speaker_amp_gate_locked(false);
         }
+        hal_i2c_unlock();
+    } else {
+        hal_i2c_lock();
+        apply_speaker_amp_gate_locked(true);
+        M5.Speaker.setVolume(compute_output_volume(evp_playback));
         hal_i2c_unlock();
     }
 }
@@ -327,6 +382,8 @@ static void ensure_speaker_stopped(bool* io_spk_running) {
             vTaskDelay(pdMS_TO_TICKS(3));
         }
         hal_i2c_lock();
+        s_spk_hw_active = false;
+        apply_speaker_amp_gate_locked(false);
         M5.Speaker.stop();
         M5.Speaker.end();
         hal_i2c_unlock();
@@ -520,9 +577,224 @@ static void play_tripwire_alarm_pcm(void) {
     }
 }
 
+static bool is_evp_wav_filename(const char* name) {
+    if (!name) return false;
+    const size_t len = strlen(name);
+    if (len < 9 || len >= 40) return false;
+    if (strncmp(name, "EVP_", 4) != 0 && strncmp(name, "evp_", 4) != 0) return false;
+    const char* ext = name + len - 4;
+    return ext[0] == '.' &&
+           toupper((unsigned char)ext[1]) == 'W' &&
+           toupper((unsigned char)ext[2]) == 'A' &&
+           toupper((unsigned char)ext[3]) == 'V';
+}
+
+static void scan_saved_evp_clips_on_core0(void) {
+    char found[EVP_MAX_SAVED_LIST][40];
+    int count = 0;
+    uint32_t total_found = 0;
+
+    DIR* dir = opendir("/sdcard");
+    if (dir) {
+        while (dirent* entry = readdir(dir)) {
+            const char* nm = entry->d_name;
+            if (!is_evp_wav_filename(nm)) continue;
+            total_found++;
+            /* Keep newest (lexicographically largest) filenames sorted descending */
+            int pos = count;
+            while (pos > 0 && strcmp(found[pos - 1], nm) < 0) {
+                if (pos < EVP_MAX_SAVED_LIST) {
+                    memcpy(found[pos], found[pos - 1], 40);
+                }
+                --pos;
+            }
+            if (pos < EVP_MAX_SAVED_LIST) {
+                memset(found[pos], 0, 40);
+                strncpy(found[pos], nm, 39);
+            }
+            if (count < EVP_MAX_SAVED_LIST) {
+                ++count;
+            }
+        }
+        closedir(dir);
+    }
+
+    portENTER_CRITICAL(&s_evp_mux);
+    s_saved_evp_count = count;
+    for (int i = 0; i < count; ++i) {
+        memcpy(s_saved_evp_names[i], found[i], 40);
+    }
+    if (s_selected_evp_idx >= count) {
+        s_selected_evp_idx = -1;
+    }
+    s_evp.saved_wav_count = total_found;
+    portEXIT_CRITICAL(&s_evp_mux);
+}
+
+static bool load_evp_wav_into_psram_on_core0(int index) {
+    if (!s_evp_pcm || capture::active()) return false;
+
+    if (index < 0) {
+        if (!s_evp_latest_pcm || s_evp_latest_len < 512u) return false;
+        memcpy(s_evp_pcm, s_evp_latest_pcm, s_evp_latest_len * sizeof(int16_t));
+        s_evp_clip_len     = s_evp_latest_len;
+        s_evp.has_clip     = true;
+        s_evp.progress_0_1 = 1.0f;
+        portENTER_CRITICAL(&s_evp_mux);
+        s_selected_evp_idx = -1;
+        memcpy(s_evp.last_wav_name, s_evp_latest_name, sizeof(s_evp.last_wav_name));
+        portEXIT_CRITICAL(&s_evp_mux);
+        feed_mono_visualizer(s_evp_pcm, (int)std::min<uint32_t>(s_evp_clip_len, TAB5_AUDIO_WAVEFORM_SAMPLES));
+        return true;
+    }
+
+    char name[40] = {};
+    portENTER_CRITICAL(&s_evp_mux);
+    if (index >= 0 && index < s_saved_evp_count) {
+        memcpy(name, s_saved_evp_names[index], sizeof(name));
+    }
+    portEXIT_CRITICAL(&s_evp_mux);
+    if (!name[0]) return false;
+
+    char path[56];
+    snprintf(path, sizeof(path), "/sdcard/%s", name);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        if (errno != ENOENT) hal_storage_mark_unmounted();
+        return false;
+    }
+
+    uint8_t riff[12];
+    if (read(fd, riff, 12) != 12 || memcmp(riff, "RIFF", 4) != 0 || memcmp(riff + 8, "WAVE", 4) != 0) {
+        close(fd);
+        return false;
+    }
+
+    uint16_t audio_fmt = 0, channels = 0, bits_ps = 0;
+    uint32_t srate = 0, data_bytes = 0;
+    bool got_fmt = false, got_data = false;
+
+    while (!got_data) {
+        uint8_t chdr[8];
+        if (read(fd, chdr, 8) != 8) break;
+        uint32_t csz = 0;
+        memcpy(&csz, chdr + 4, 4);
+        if (memcmp(chdr, "fmt ", 4) == 0 && csz >= 16u && csz <= 256u) {
+            uint8_t fmt[16];
+            if (read(fd, fmt, 16) != 16) break;
+            memcpy(&audio_fmt, fmt + 0, 2);
+            memcpy(&channels,  fmt + 2, 2);
+            memcpy(&srate,     fmt + 4, 4);
+            memcpy(&bits_ps,   fmt + 14, 2);
+            if (csz > 16u && lseek(fd, (off_t)(csz - 16u + (csz & 1u)), SEEK_CUR) < 0) break;
+            got_fmt = true;
+        } else if (memcmp(chdr, "data", 4) == 0) {
+            data_bytes = csz;
+            got_data = true;
+        } else {
+            if (lseek(fd, (off_t)(csz + (csz & 1u)), SEEK_CUR) < 0) break;
+        }
+    }
+
+    if (!got_fmt || !got_data || audio_fmt != 1u || (channels != 1u && channels != 2u) ||
+        bits_ps != 16u || srate < 8000u || srate > 48000u || data_bytes < 1024u) {
+        close(fd);
+        return false;
+    }
+
+    uint32_t loaded = 0;
+    bool io_ok = true;
+    if (channels == 1u && srate == EVP_SAMPLE_RATE) {
+        uint32_t want_samples = data_bytes / sizeof(int16_t);
+        if (want_samples > EVP_MAX_SAMPLES) want_samples = EVP_MAX_SAMPLES;
+        uint32_t want_bytes = want_samples * sizeof(int16_t);
+        uint8_t* dst = (uint8_t*)s_evp_pcm;
+        uint32_t got_bytes = 0;
+        while (got_bytes < want_bytes && !capture::active()) {
+            uint32_t chunk = std::min<uint32_t>(4096u, want_bytes - got_bytes);
+            ssize_t r = read(fd, dst + got_bytes, chunk);
+            if (r <= 0) {
+                io_ok = (r == 0);
+                break;
+            }
+            got_bytes += (uint32_t)r;
+        }
+        loaded = got_bytes / sizeof(int16_t);
+    } else {
+        int16_t frame_buf[512];
+        const uint32_t frame_bytes = channels * sizeof(int16_t);
+        uint32_t frames_left = data_bytes / frame_bytes;
+        uint64_t src_index = 0;
+        while (frames_left > 0 && loaded < EVP_MAX_SAMPLES && !capture::active()) {
+            uint32_t batch = std::min<uint32_t>(256u, frames_left);
+            ssize_t r = read(fd, frame_buf, batch * frame_bytes);
+            if (r <= 0) {
+                io_ok = (r == 0);
+                break;
+            }
+            uint32_t got_frames = (uint32_t)r / frame_bytes;
+            frames_left -= got_frames;
+            for (uint32_t i = 0; i < got_frames && loaded < EVP_MAX_SAMPLES; ++i) {
+                int16_t mono = (channels == 2u)
+                    ? (int16_t)(((int32_t)frame_buf[i * 2] + frame_buf[i * 2 + 1]) >> 1)
+                    : frame_buf[i];
+                uint64_t next_out = ((src_index + 1u) * EVP_SAMPLE_RATE) / srate;
+                while (loaded < next_out && loaded < EVP_MAX_SAMPLES) {
+                    s_evp_pcm[loaded++] = mono;
+                }
+                ++src_index;
+            }
+        }
+    }
+    close(fd);
+
+    if (!io_ok) {
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    if (loaded < 512u) return false;
+
+    s_evp_clip_len     = loaded;
+    s_evp.has_clip     = true;
+    s_evp.progress_0_1 = 1.0f;
+    portENTER_CRITICAL(&s_evp_mux);
+    s_selected_evp_idx = index;
+    strncpy(s_evp.last_wav_name, name, sizeof(s_evp.last_wav_name) - 1);
+    s_evp.last_wav_name[sizeof(s_evp.last_wav_name) - 1] = '\0';
+    portEXIT_CRITICAL(&s_evp_mux);
+    feed_mono_visualizer(s_evp_pcm, (int)std::min<uint32_t>(loaded, TAB5_AUDIO_WAVEFORM_SAMPLES));
+    return true;
+}
+
+void hal_evp_on_sd_mounted(void) {
+    scan_saved_evp_clips_on_core0();
+    int count = 0;
+    portENTER_CRITICAL(&s_evp_mux);
+    count = s_saved_evp_count;
+    portEXIT_CRITICAL(&s_evp_mux);
+
+    if (!s_evp.has_clip && count > 0 && s_audio_queue && !capture::active()) {
+        audio_cmd_t cmd = {};
+        cmd.type = ACMD_EVP_LOAD_SAVED;
+        cmd.saved_index = 0;
+        xQueueSend(s_audio_queue, &cmd, 0);
+    }
+}
+
+void hal_evp_on_sd_unmounted(void) {
+    portENTER_CRITICAL(&s_evp_mux);
+    s_saved_evp_count = 0;
+    s_evp.saved_wav_count = 0;
+    if (s_selected_evp_idx >= 0) {
+        s_selected_evp_idx = -1;
+    }
+    portEXIT_CRITICAL(&s_evp_mux);
+}
+
 /* Save recorded 16 kHz 16-bit mono EVP clip as standard RIFF/WAVE (.WAV) on MicroSD */
 static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     strcpy(s_evp.last_wav_name, "RAM:");
+    strcpy(s_evp_latest_name, "RAM:");
     const tab5_storage_state_t* st = tab5_storage_get_state();
     if (!st || !st->sd_mounted || !s_evp_pcm || num_samples == 0) return;
 
@@ -537,7 +809,10 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
                  (unsigned)rtc->hour, (unsigned)rtc->minute, (unsigned)rtc->second);
         snprintf(sd_path, sizeof(sd_path), "/sdcard/%s", base_name);
         fd = open(sd_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (fd < 0 && errno != EEXIST) return;
+        if (fd < 0 && errno != EEXIST) {
+            hal_storage_mark_unmounted();
+            return;
+        }
     }
 
     // A clock reset or an unavailable clock must not cause a file overwrite.
@@ -546,7 +821,10 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
         snprintf(base_name, sizeof(base_name), "EVP_CLIP_%03u.WAV", (unsigned)next_clip++);
         snprintf(sd_path, sizeof(sd_path), "/sdcard/%s", base_name);
         fd = open(sd_path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-        if (fd < 0 && errno != EEXIST) return;
+        if (fd < 0 && errno != EEXIST) {
+            hal_storage_mark_unmounted();
+            return;
+        }
     }
 
     uint32_t data_bytes = num_samples * sizeof(int16_t);
@@ -587,12 +865,15 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     ok = ok && fsync(fd) == 0;
     if (close(fd) != 0 || !ok) {
         unlink(sd_path);
+        if (!capture::active()) hal_storage_mark_unmounted();
         return;
     }
 
-    s_evp.saved_wav_count++;
     strncpy(s_evp.last_wav_name, base_name, sizeof(s_evp.last_wav_name) - 1);
     s_evp.last_wav_name[sizeof(s_evp.last_wav_name) - 1] = '\0';
+    memcpy(s_evp_latest_name, s_evp.last_wav_name, sizeof(s_evp_latest_name));
+    scan_saved_evp_clips_on_core0();
+    hal_storage_notify_snapshot();
     Serial.printf("[TAB5-EVP] Saved %u-sample WAV to /sdcard/%s\n", (unsigned)num_samples, base_name);
 }
 
@@ -658,6 +939,13 @@ static void run_evp_record_job(uint16_t duration_sec, bool* io_mic_running, bool
     const uint32_t written = stream_microphone(io_mic_running, duration_sec * EVP_SAMPLE_RATE);
     if (written >= 1600u && !capture::active()) {
         s_evp_clip_len = written;
+        if (s_evp_latest_pcm) {
+            memcpy(s_evp_latest_pcm, s_evp_pcm, written * sizeof(int16_t));
+            s_evp_latest_len = written;
+        }
+        portENTER_CRITICAL(&s_evp_mux);
+        s_selected_evp_idx = -1;
+        portEXIT_CRITICAL(&s_evp_mux);
         s_evp.has_clip = true;
         s_evp.progress_0_1 = 1.0f;
         save_evp_wav_if_sd_mounted(written);
@@ -672,17 +960,11 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
         return;
     }
 
-    ensure_speaker_started(io_spk_running, io_mic_running);
+    ensure_speaker_started(io_spk_running, io_mic_running, true);
     if (!*io_spk_running) {
         s_evp.mode = TAB5_EVP_IDLE;
         return;
     }
-
-    /* Boost speaker/HP output during EVP playback so subtle whispers stand out clearly */
-    uint8_t boost_vol = (s_audio.volume < 220) ? 220 : s_audio.volume;
-    hal_i2c_lock();
-    M5.Speaker.setVolume(boost_vol);
-    hal_i2c_unlock();
 
     s_evp_abort          = false;
     s_evp.mode           = play_mode;
@@ -694,6 +976,14 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
     int slot = 0;
 
     while (src_pos < total && !audio_cancelled()) {
+        if (s_volume_dirty) {
+            s_volume_dirty = false;
+            s_audio.volume = s_target_volume;
+            hal_i2c_lock();
+            apply_speaker_amp_gate_locked(true);
+            M5.Speaker.setVolume(compute_output_volume(true));
+            hal_i2c_unlock();
+        }
         // Channel 0 can hold both buffers. Wait until the speaker releases the older buffer.
         const uint32_t started = millis();
         while (M5.Speaker.isPlaying(0) > 1 && !audio_cancelled()) {
@@ -756,10 +1046,6 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
         s_evp.progress_0_1 = 1.0f;
     }
 
-    /* Restore user master volume and return I2S_NUM_0 to ES7210 Dual-Mic capture */
-    hal_i2c_lock();
-    M5.Speaker.setVolume(s_audio.volume);
-    hal_i2c_unlock();
     ensure_speaker_stopped(io_spk_running);
     ensure_mic_started(io_mic_running, io_spk_running);
     s_evp.mode = TAB5_EVP_IDLE;
@@ -774,23 +1060,121 @@ static bool clip_cancelled() {
 static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk_running) {
     bool failed = false;
     if (!clip_cancelled()) {
-        ensure_speaker_started(spk_running, mic_running);
+        ensure_speaker_started(spk_running, mic_running, false);
         failed = !*spk_running;
     }
     if (*spk_running && !clip_cancelled()) {
         s_audio.playing_tone = true;
-        failed = !M5.Speaker.playRaw(cmd.samples, cmd.count, EVP_SAMPLE_RATE, false, 1, 0, true);
-        const uint32_t started = millis();
-        const uint32_t duration = (cmd.count * 1000u + EVP_SAMPLE_RATE - 1) / EVP_SAMPLE_RATE;
-        while (!failed && !clip_cancelled()) {
-            // The speaker can release the input before DMA sends the last samples.
-            const uint32_t elapsed = millis() - started;
-            if (elapsed >= duration + 20u && !M5.Speaker.isPlaying()) break;
-            if (elapsed >= duration + 250u) {
+        const tab5_evp_mode_t play_mode = cmd.evp_mode;
+        const uint32_t total = cmd.count;
+        uint32_t src_pos = 0;
+        int slot = 0;
+        int last_out_samples = 0;
+
+        while (src_pos < total && !failed && !clip_cancelled()) {
+            if (s_volume_dirty) {
+                s_volume_dirty = false;
+                s_audio.volume = s_target_volume;
+                hal_i2c_lock();
+                apply_speaker_amp_gate_locked(true);
+                M5.Speaker.setVolume(compute_output_volume(false));
+                hal_i2c_unlock();
+            }
+            const uint32_t wait_t0 = millis();
+            while (M5.Speaker.isPlaying(0) > 1 && !clip_cancelled()) {
+                if (s_volume_dirty) {
+                    s_volume_dirty = false;
+                    s_audio.volume = s_target_volume;
+                    hal_i2c_lock();
+                    apply_speaker_amp_gate_locked(true);
+                    M5.Speaker.setVolume(compute_output_volume(false));
+                    hal_i2c_unlock();
+                }
+                if (millis() - wait_t0 >= 550u) {
+                    failed = true;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(4));
+            }
+            if (failed || clip_cancelled()) break;
+
+            int16_t* out = s_review_pp[slot & 1];
+            int out_samples = 0;
+            if (play_mode == TAB5_EVP_PLAY_HALF_SPEED) {
+                /* 0.5x Half-Speed: 2x linear interpolation played at 16 kHz */
+                uint32_t step_in = REVIEW_CHUNK_LEN / 2;
+                if (src_pos + step_in > total) step_in = total - src_pos;
+                for (uint32_t i = 0; i < step_in; ++i) {
+                    const int16_t s0 = cmd.samples[src_pos + i];
+                    const int16_t s1 = (src_pos + i + 1u < total) ? cmd.samples[src_pos + i + 1u] : s0;
+                    out[i * 2 + 0] = s0;
+                    out[i * 2 + 1] = (int16_t)(((int32_t)s0 + (int32_t)s1) >> 1);
+                }
+                out_samples = (int)(step_in * 2u);
+                src_pos += step_in;
+            } else if (play_mode == TAB5_EVP_PLAY_REVERSE) {
+                /* Sample-accurate Reverse playback */
+                uint32_t step_in = REVIEW_CHUNK_LEN;
+                if (src_pos + step_in > total) step_in = total - src_pos;
+                for (uint32_t i = 0; i < step_in; ++i) {
+                    out[i] = cmd.samples[total - 1u - (src_pos + i)];
+                }
+                out_samples = (int)step_in;
+                src_pos += step_in;
+            } else {
+                /* 1.0x Normal playback */
+                uint32_t step_in = REVIEW_CHUNK_LEN;
+                if (src_pos + step_in > total) step_in = total - src_pos;
+                memcpy(out, cmd.samples + src_pos, step_in * sizeof(int16_t));
+                out_samples = (int)step_in;
+                src_pos += step_in;
+            }
+            if (out_samples <= 0 || clip_cancelled()) break;
+
+            if (!M5.Speaker.playRaw(out, (size_t)out_samples, EVP_SAMPLE_RATE, false, 1, 0, slot == 0)) {
                 failed = true;
                 break;
             }
-            vTaskDelay(pdMS_TO_TICKS(5));
+            feed_mono_visualizer(out, out_samples);
+            last_out_samples = out_samples;
+            ++slot;
+        }
+
+        if (!failed && !clip_cancelled() && slot > 0) {
+            const uint32_t drain_t0 = millis();
+            const uint32_t max_queued_samples = (slot == 1)
+                ? (uint32_t)last_out_samples
+                : (uint32_t)(REVIEW_CHUNK_LEN + last_out_samples);
+            const uint32_t tail_ms = (max_queued_samples * 1000u + EVP_SAMPLE_RATE - 1) / EVP_SAMPLE_RATE;
+            while (!clip_cancelled()) {
+                if (s_volume_dirty) {
+                    s_volume_dirty = false;
+                    s_audio.volume = s_target_volume;
+                    hal_i2c_lock();
+                    apply_speaker_amp_gate_locked(true);
+                    M5.Speaker.setVolume(compute_output_volume(false));
+                    hal_i2c_unlock();
+                }
+                const uint32_t elapsed = millis() - drain_t0;
+                if (!M5.Speaker.isPlaying()) {
+                    // The speaker can release the slot before DMA clocks out the last ~16 ms block.
+                    if (slot == 1 && elapsed < tail_ms + 20u) {
+                        vTaskDelay(pdMS_TO_TICKS(5));
+                        continue;
+                    }
+                    break;
+                }
+                if (elapsed >= tail_ms + 250u) {
+                    failed = true;
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(5));
+            }
+            if (!failed && !clip_cancelled() && slot > 1) {
+                for (int d = 0; d < 4 && !clip_cancelled(); ++d) {
+                    vTaskDelay(pdMS_TO_TICKS(5));
+                }
+            }
         }
     }
     if (*spk_running && (failed || clip_cancelled())) {
@@ -811,7 +1195,7 @@ static void audio_worker_task(void* arg) {
     int   geiger_pp  = 0;
 
     // Prepare the speaker during HAL startup. The first frame starts the boot sound.
-    ensure_speaker_started(&spk_running, &mic_running);
+    ensure_speaker_started(&spk_running, &mic_running, false);
     audio_cmd_t cmd;
     if (xQueuePeek(s_audio_queue, &cmd, pdMS_TO_TICKS(3000)) != pdTRUE) {
         ensure_mic_started(&mic_running, &spk_running);
@@ -823,7 +1207,8 @@ static void audio_worker_task(void* arg) {
             s_audio.volume = s_target_volume;
             if (spk_running) {
                 hal_i2c_lock();
-                M5.Speaker.setVolume(s_target_volume);
+                apply_speaker_amp_gate_locked(true);
+                M5.Speaker.setVolume(compute_output_volume(false));
                 hal_i2c_unlock();
             }
         }
@@ -841,6 +1226,13 @@ static void audio_worker_task(void* arg) {
                 vTaskDelay(pdMS_TO_TICKS(5));
                 continue;
             }
+            if (cmd.type == ACMD_EVP_LOAD_SAVED) {
+                s_evp_abort = false;
+                s_evp.mode  = TAB5_EVP_IDLE;
+                load_evp_wav_into_psram_on_core0(cmd.saved_index);
+                ensure_mic_started(&mic_running, &spk_running);
+                continue;
+            }
             if (cmd.type == ACMD_EVP_RECORD) {
                 run_evp_record_job(cmd.duration_ms, &mic_running, &spk_running);
                 ensure_mic_started(&mic_running, &spk_running);
@@ -855,7 +1247,7 @@ static void audio_worker_task(void* arg) {
 
             /* Synth / Geiger / Music-Box / Spirit-Sweep / Tripwire commands */
             s_evp_abort = false;
-            ensure_speaker_started(&spk_running, &mic_running);
+            ensure_speaker_started(&spk_running, &mic_running, false);
             if (spk_running) {
                 s_audio.playing_tone = true;
                 do {
@@ -881,10 +1273,10 @@ static void audio_worker_task(void* arg) {
                     if (audio_cancelled() || xQueuePeek(s_audio_queue, &cmd, pdMS_TO_TICKS(hold_ms)) != pdTRUE) {
                         break;
                     }
-                    // Leave recording and playback requests in the queue.
-                    // If the queue fills, a second send could lose the clip buffer.
+                    // Leave recording, clip loading, and playback requests in the queue.
                     if (cmd.type == ACMD_EVP_RECORD || cmd.type == ACMD_EVP_PLAY ||
-                        cmd.type == ACMD_EVP_STOP || cmd.type == ACMD_REVIEW_CLIP) break;
+                        cmd.type == ACMD_EVP_STOP || cmd.type == ACMD_EVP_LOAD_SAVED ||
+                        cmd.type == ACMD_REVIEW_CLIP) break;
                     if (xQueueReceive(s_audio_queue, &cmd, 0) != pdTRUE) break;
                 } while (true);
 
@@ -912,6 +1304,8 @@ void hal_audio_init(void) {
     M5.Speaker.config(speaker);
     memset(&s_audio, 0, sizeof(s_audio));
     memset(&s_evp,   0, sizeof(s_evp));
+    memset(s_saved_evp_names, 0, sizeof(s_saved_evp_names));
+    memset(s_evp_latest_name, 0, sizeof(s_evp_latest_name));
 
     for (int i = 0; i < TAB5_AUDIO_WAVEFORM_SAMPLES; ++i) {
         s_hann_win[i] = 0.5f * (1.0f - cosf(2.0f * (float)M_PI * (float)i / (float)(TAB5_AUDIO_WAVEFORM_SAMPLES - 1)));
@@ -921,6 +1315,10 @@ void hal_audio_init(void) {
     if (s_evp_pcm) {
         memset(s_evp_pcm, 0, EVP_MAX_SAMPLES * sizeof(int16_t));
     }
+    s_evp_latest_pcm = (int16_t*)heap_caps_malloc(EVP_MAX_SAMPLES * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (s_evp_latest_pcm) {
+        memset(s_evp_latest_pcm, 0, EVP_MAX_SAMPLES * sizeof(int16_t));
+    }
 
     s_audio.volume            = s_target_volume;
     s_audio.mic_db            = 32.0f;
@@ -928,12 +1326,15 @@ void hal_audio_init(void) {
     s_evp.mode            = TAB5_EVP_IDLE;
     s_evp.has_clip        = false;
     s_evp.live_hp_monitor = false;
+    s_selected_evp_idx    = -1;
     strncpy(s_evp.last_wav_name, "Ready (5s 16kHz EVP)", sizeof(s_evp.last_wav_name) - 1);
 
-    /* Check PI4IOE1 P7 (HP_DET: 1 = 3.5mm headphones inserted) */
-    s_audio.headphones_inserted = M5.getIOExpander(0).digitalRead(7);
+    /* Check PI4IOE1 P7 (HP_DET: 1 = 3.5mm headphones inserted) and ensure SPK_EN starts gated */
+    hal_i2c_lock();
+    apply_speaker_amp_gate_locked(false);
+    hal_i2c_unlock();
 
-    s_audio_queue = xQueueCreate(12, sizeof(audio_cmd_t));
+    s_audio_queue = xQueueCreate(16, sizeof(audio_cmd_t));
     if (!s_audio_queue ||
         xTaskCreatePinnedToCore(audio_worker_task, "tab5_audio", 8192, nullptr, 2, nullptr, 0) != pdPASS) {
         if (s_audio_queue) vQueueDelete(s_audio_queue);
@@ -947,11 +1348,22 @@ void hal_audio_init(void) {
                   s_audio.headphones_inserted ? "INSERTED" : "SPEAKER");
 }
 
+/* Called on Core 0 from input_poll_task under hal_i2c_lock() */
 void hal_audio_update(void) {
     uint32_t now = millis();
-    if ((now - s_last_hp_poll_ms) >= 500u) {
+    if ((now - s_last_hp_poll_ms) >= 250u) {
         s_last_hp_poll_ms = now;
-        s_audio.headphones_inserted = M5.getIOExpander(0).digitalRead(7);
+        const bool prev_hp = s_audio.headphones_inserted;
+        const bool hp = M5.getIOExpander(0).digitalRead(7);
+        s_audio.headphones_inserted = hp;
+        if (!hp && s_evp.live_hp_monitor) {
+            s_evp.live_hp_monitor = false;
+            s_volume_dirty = true;
+        }
+        if (hp != prev_hp) {
+            apply_speaker_amp_gate_locked(s_spk_hw_active);
+            s_volume_dirty = true;
+        }
     }
 }
 
@@ -959,15 +1371,21 @@ extern "C" const tab5_audio_state_t* tab5_audio_get_state(void) {
     return &s_audio;
 }
 
-extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
-    if (!samples || !count || count > EVP_SAMPLE_RATE * 5u || !s_audio_queue ||
+extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode) {
+    if (!samples || !count || count > REVIEW_CLIP_MAX_SAMPLES || !s_audio_queue ||
         capture::active() || s_evp.mode != TAB5_EVP_IDLE) return false;
+    if (mode != TAB5_EVP_PLAY_NORMAL &&
+        mode != TAB5_EVP_PLAY_HALF_SPEED &&
+        mode != TAB5_EVP_PLAY_REVERSE) {
+        return false;
+    }
     ClipState state = s_clip_state.load();
     if (state == ClipState::Playing || state == ClipState::Stopping ||
         !s_clip_state.compare_exchange_strong(state, ClipState::Playing)) return false;
 
     audio_cmd_t cmd = {};
     cmd.type = ACMD_REVIEW_CLIP;
+    cmd.evp_mode = mode;
     cmd.count = count;
     const size_t bytes = count * sizeof(*samples);
     cmd.samples = static_cast<int16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -978,6 +1396,10 @@ extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
     }
     s_clip_state.store(ClipState::Failed);
     return false;
+}
+
+extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
+    return tab5_audio_play_clip_mode(samples, count, TAB5_EVP_PLAY_NORMAL);
 }
 
 extern "C" void tab5_audio_stop_clip(void) {
@@ -1034,7 +1456,7 @@ extern "C" void tab5_audio_reset_claps(void) {
 }
 
 /* ==========================================================================
- * EVP Recorder, Dual-Mic Compass & Reverse / Half-Speed Playback C APIs
+ * EVP Recorder, Saved Clip Browser & Reverse / Half-Speed Playback C APIs
  * ========================================================================== */
 
 extern "C" const tab5_evp_state_t* tab5_evp_get_state(void) {
@@ -1075,8 +1497,72 @@ extern "C" void tab5_evp_stop(void) {
 }
 
 extern "C" void tab5_evp_set_hp_monitor(bool enabled) {
-    s_evp.live_hp_monitor = enabled;
+    s_evp.live_hp_monitor = enabled && s_audio.headphones_inserted;
     s_volume_dirty = true;
+}
+
+extern "C" int tab5_evp_saved_count(void) {
+    int count = 0;
+    portENTER_CRITICAL(&s_evp_mux);
+    count = s_saved_evp_count;
+    portEXIT_CRITICAL(&s_evp_mux);
+    return count;
+}
+
+extern "C" bool tab5_evp_saved_name(int index, char out_name[40]) {
+    if (out_name) out_name[0] = '\0';
+    if (!out_name || index < 0) return false;
+    bool ok = false;
+    portENTER_CRITICAL(&s_evp_mux);
+    if (index < s_saved_evp_count) {
+        memcpy(out_name, s_saved_evp_names[index], 40);
+        ok = true;
+    }
+    portEXIT_CRITICAL(&s_evp_mux);
+    return ok;
+}
+
+extern "C" int tab5_evp_selected_index(void) {
+    int idx = -1;
+    portENTER_CRITICAL(&s_evp_mux);
+    idx = s_selected_evp_idx;
+    portEXIT_CRITICAL(&s_evp_mux);
+    return idx;
+}
+
+extern "C" bool tab5_evp_select_saved(int index) {
+    if (audio_busy() || s_evp.mode == TAB5_EVP_RECORDING || !s_evp_pcm) return false;
+    if (index < -1) return false;
+
+    char preview_name[40] = {};
+    portENTER_CRITICAL(&s_evp_mux);
+    const bool valid = (index == -1)
+        ? (s_evp_latest_pcm != nullptr && s_evp_latest_len >= 512u)
+        : (index < s_saved_evp_count);
+    if (valid) {
+        s_selected_evp_idx = index;
+        if (index == -1) {
+            memcpy(preview_name, s_evp_latest_name, 40);
+        } else {
+            memcpy(preview_name, s_saved_evp_names[index], 40);
+        }
+    }
+    portEXIT_CRITICAL(&s_evp_mux);
+    if (!valid) return false;
+
+    s_evp_abort = true;
+    audio_cmd_t cmd = {};
+    cmd.type        = ACMD_EVP_LOAD_SAVED;
+    cmd.saved_index = (int16_t)index;
+    if (xQueueSend(s_audio_queue, &cmd, 0) != pdTRUE) {
+        return false;
+    }
+    if (preview_name[0]) {
+        strncpy(s_evp.last_wav_name, preview_name, sizeof(s_evp.last_wav_name) - 1);
+        s_evp.last_wav_name[sizeof(s_evp.last_wav_name) - 1] = '\0';
+    }
+    s_evp.has_clip = true;
+    return true;
 }
 
 /* ==========================================================================

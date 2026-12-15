@@ -31,7 +31,7 @@
 
   function home() {
     const tools=['home','pke','evp','music','camera','rf','port'];
-    const names=['Home','Score','Voice','Music','Camera','Radio','Port A'];
+    const names=['Home','PKE','EVP','Music','Cam','RF','Port A'];
     const strip=tools.map((tool,i)=>`<span>${icon(tool)}${names[i]}</span>`).join('');
     const lines=[sound,shake,motion,radio].map((data,i)=>trace(Ghost.channels[i].color,data,0,i*44,480,40)).join('');
     return row(key('How to use','','on')+key('Review','folder')+key('Help','help'),true)+
@@ -232,12 +232,12 @@
       row(key('Port A','port','on')+key('Bench sim')+'<b>OFF</b>')+port()+row(icon('tick')+'<b>Sensor connected</b>')),
     () => example('Optional U016 camera','port',
       row(key('Thermal sensor','temp','on'))+hand(true)+row(icon('temp')+'<b>Lowest temperature</b>20.9 C')),
-    () => example('U172 doorway sensor','port',
+    () => example('Optional U172 sensor','port',
       row(key('Tripwire','mark','on')+key('Arm tripwire'))+distance()+
       row(icon('mark')+'<b>Base</b>1250 mm')+row(icon('motion')+'<b>Crossing detected</b>550 mm')),
-    () => example('Optional thermometer','port',
+    () => example('Optional U028 sensor','port',
       row(key('Thermal sensor','temp','on')+'<b>U028 NCIR</b>')+number('Object temperature','26.7 C')+value('Ambient','22.4 C','temp')),
-    () => example('Review','folder',
+    () => example('Optional Port A clue','folder',
       row(key('All')+key('Port A','port','on')+key('2+ sensors'),true)+
       value('ToF','550 mm','port')+value('Motion','24%','motion')+row(key('Arm all sensors','rec','filled'))),
   ];
@@ -311,7 +311,7 @@
         trace('#61eac1',[14,19,21,28,35,41,45,49,52,54,60,62,66,70]),100,true)+
       row('<small>At startup</small><small>Later</small>')),
     examples[14],
-    () => example('Magnetic sensor','port',
+    () => example('Optional magnetic sensor','port',
       row(key('Port A','port')+key('EMF meter','','on'))+number('Magnetic field change','10.4 mG')+
       row(key('Zero magnetic field','zero','filled'))),
     examples[20], examples[22], examples[21],

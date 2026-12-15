@@ -7,15 +7,24 @@
   const forgetFrames = run => run.events.forEach(event => color.delete(event));
   globalThis.addEventListener?.('pagehide', () => color.clear());
 
+  const setMotionFrames = (event, frames) => {
+    if (frames) color.set(event, frames);
+    else color.delete(event);
+  };
   const grids = new WeakMap();
   function replayFrames(event) {
     if (color.has(event)) return color.get(event);
+    if (event?.streamFrames) return event.streamFrames;
+    if (!event?.trail) return [];
     if (!grids.has(event)) {
       const frames = [];
+      const fast = event.trail.length === 60;
+      const center = fast ? 30 : 7;
       event.trail.forEach((grid, i) => {
         if (!grid) return;
         const [level, light, ...cells] = grid;
-        frames.push({ ms: (i - 7) * 250, reading: { level, light, cells } });
+        const ms = fast ? Math.round((i - center) * 1000 / 15) : (i - center) * 250;
+        frames.push({ ms, reading: { level, light, cells } });
       });
       grids.set(event, frames);
     }
@@ -50,15 +59,16 @@
     }
   }
 
-  function cameraLog(run, limit = run.duration || 28800, snapshot = null) {
-    const before = Array(7).fill(null);
-    const recent = [];
+  function cameraLog(run, limit = run.duration || 28800, snapshot = null, carry = null) {
+    const before = carry?.before ? carry.before.slice() : Array(7).fill(null);
+    const recent = carry?.recent ? carry.recent.slice() : [];
     let clock = 0, next = 0, lastTrigger = -Infinity;
     let pending = null, toFill = 0, high = false, clip = null;
+    let continuing = Boolean(carry?.continuing);
     let peak = null, previous = null, lastGrid = null;
 
     function mark(frame, at, manual, image, reading) {
-      if (!frame || at < lastTrigger + 8 || at >= limit) return;
+      if (!frame || at < lastTrigger + 8 || at >= limit) return false;
       const event = {
         at, sources: ['motion'], peak: frame[0], saved: manual, test: false, clip: false, frame: false,
       };
@@ -67,16 +77,18 @@
       if (run.events.length < 100) {
         const after = Array(image && !manual ? 8 : 7).fill(null);
         event.trail = [...before,frame,...after];
-        if (image && !manual) {
-          clip = { start: clock, end: clock + 2000, frames: [], stride: 1, count: 0 };
-          color.set(event, clip.frames);
-          for (const sample of recent) append(clip, sample);
-        }
         pending = { trail: event.trail, trigger: reading };
         toFill = 8;
       }
+      if (image && !manual) {
+        clip = { start: clock, end: clock + 2000, frames: [], stride: 1, count: 0 };
+        color.set(event, clip.frames);
+        for (const sample of recent) append(clip, sample);
+      }
       run.events.push(event);
       lastTrigger = at;
+      continuing = false;
+      return true;
     }
 
     function grid(frame, reading) {
@@ -114,10 +126,15 @@
         const image = fresh && snapshot ? snapshot(reading) : null;
         if (!peak || frame[0] > peak[0]) peak = frame;
         while (recent.length && clock - recent[0].at > 2000) recent.shift();
-        const active = frame[0] >= run.threshold;
+        const active = frame[0] >= run.threshold || (continuing && at === 0 && frame[0] >= run.threshold / 2);
+        if (at >= 1) continuing = false;
         if (clip && clock > clip.end) clip = null;
-        if (manual || (active && !high && !clip)) mark(frame,at,manual,image,reading);
-        high = active;
+        if (manual) mark(frame, at, true, image, reading);
+        else if (active && (!high || at >= lastTrigger + 8) && !clip) {
+          if (mark(frame, at, false, image, reading)) high = true;
+        } else if (!active) {
+          high = false;
+        }
         // Match the tablet. After the trigger, half the threshold keeps the recording open.
         if (clip && frame[0] >= run.threshold / 2) clip.end = clock + 2000;
         if (image) {
@@ -139,13 +156,19 @@
 
     function stop() {
       if (peak || run.events.at(-1)?.at === run.elapsed) flush();
+      const carryState = {
+        before: before.slice(),
+        recent: recent.map(item => ({ ...item, at: item.at - clock })),
+        continuing: Boolean(clip),
+      };
       recent.length = 0;
-      clip = null;
+      clip = pending = null;
       previous = lastGrid = null;
+      return carryState;
     }
 
     return { advance, stop };
   }
 
-  Object.assign(Ghost, { cameraLog, motionFrames, forgetFrames, replayFrames, replayIndex });
+  Object.assign(Ghost, { cameraLog, motionFrames, setMotionFrames, forgetFrames, replayFrames, replayIndex });
 })();

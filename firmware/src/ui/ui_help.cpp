@@ -11,200 +11,201 @@ namespace {
 // The first line names the topic. Keep each line short for portrait mode.
 constexpr const char* home[] = {
     "Start a capture\n"
-    "Put the tablet on a steady surface.\n"
-    "Point the camera at a place with light.\n"
-    "Check the battery and the memory card.\n"
-    "Choose a time.\n"
-    "Tap Arm all sensors to start.\n"
-    "Check Options before you record.",
+    "All 4 main sensors are built right in!\n"
+    "Set your Tab5 steady on a table or tripod.\n"
+    "Leave a steady lamp on for the camera.\n"
+    "Check battery power and Card ready.\n"
+    "Pick Until I stop or Set timer.\n"
+    "Check Options and ask everyone first.\n"
+    "Tap Arm all sensors and tiptoe away!",
 
     "Set timer\n"
-    "Tap Set timer.\n"
-    "Tap + or - to change the hours or minutes.\n"
-    "You can also choose a time in minutes.\n"
-    "Tap Use timer to keep the time.\n"
-    "Tap Cancel to keep the old time.\n"
-    "The timer starts when you arm the sensors.\n"
-    "To run without a timer, tap Until I stop.",
+    "Tap Set timer on Home.\n"
+    "Pick a quick time or tap + and - buttons\n"
+    "to change Hours or Minutes (up to 24 h).\n"
+    "Tap Use timer to lock in your time.\n"
+    "Tap Cancel to keep your previous time.\n"
+    "Countdown begins when you arm sensors.\n"
+    "For an open stakeout, tap Until I stop!",
 
     "Options\n"
-    "Ask everyone before you record.\n"
-    "All three options start ON.\n"
-    "Tap a switch to turn it ON or OFF.\n"
-    "For readings without pictures or sound,\n"
-    "turn all three switches OFF.\n"
+    "Always ask everyone before you record!\n"
+    "All three switches start ON.\n"
+    "Tap any switch to turn it ON or OFF.\n"
+    "Want numbers only, with no pics or sound?\n"
+    "Turn all three switches OFF!\n"
     "Tap Apply to save your choices.\n"
     "Your choices stay until you change them.",
 
     "Alert limits\n"
-    "For fewer alerts from a sensor, tap +.\n"
-    "To find smaller changes, tap -.\n"
-    "Hold + or - to change the number faster.\n"
-    "Wait time sets the gap between findings.\n"
-    "Tap Defaults to see the starting limits.\n"
-    "Tap Apply to save the limits.\n"
-    "Tap Cancel to keep the old limits.",
+    "Getting too many fan alerts? Tap +!\n"
+    "Want to catch softer tiptoes? Tap -!\n"
+    "Hold + or - to change a number faster.\n"
+    "Wait time spaces out findings in seconds.\n"
+    "Tap Defaults to restore starting limits.\n"
+    "Tap Apply to save, or Cancel to go back.",
 
     "Motion recordings\n"
+    "Your Motion Trap is a 2-s time machine!\n"
     "Clips start up to 2 seconds before motion.\n"
     "They end after about 2 seconds without\n"
     "motion or when Capture ends.\n"
-    "In Review, tap Motion replay.\n"
-    "Tap Camera to hide the trails.\n"
-    "Grid shows changes as bright squares.\n"
+    "In Review, tap Motion replay!\n"
+    "Switch Trails, Camera, and Grid views.\n"
     "Old hunts may have just a grid.",
 
-    "Read the lines\n"
-    "Each line shows the last eight seconds.\n"
-    "Read from left to right.\n"
-    "Sound shows the level in decibels (dB).\n"
-    "Vibration rises when the tablet shakes.\n"
-    "Motion shows how much the picture changed.\n"
-    "Radio shows signal changes in decibels.",
+    "Read the 4 sensor lines\n"
+    "Each line graphs the last 8 seconds.\n"
+    "New readings scroll in on the right!\n"
+    "Sound measures room noise in decibels (dB).\n"
+    "Vibration jumps in milli-g (mg) on knocks.\n"
+    "Motion shows % of the camera view moving.\n"
+    "Radio tracks wireless changes in dB.",
 
-    "Check a capture\n"
-    "Tap Last capture to see the latest session.\n"
-    "Tap Review to find an older session.\n"
-    "Choose a time to see which lines changed.\n"
-    "A change does not tell you the cause.\n"
-    "For example, a light can change the picture.",
+    "Solve a mystery clue\n"
+    "Tap Last capture for your newest hunt.\n"
+    "Tap Review at the top for older hunts.\n"
+    "Tap 2+ sensors to find your best clues!\n"
+    "One knock makes Sound AND Vibration jump.\n"
+    "Test ordinary suspects like fans or lights\n"
+    "one at a time like a real Ghost Detective!",
 
-    "Test without a card\n"
-    "If the card fails, tap 1 min test on Home.\n"
-    "Move your hand in front of the camera.\n"
-    "To finish early, tap End test.\n"
-    "Review shows the readings once.\n"
-    "The test does not save files.\n"
-    "To check a card, open Review from Home.",
+    "Practice with 1 min test\n"
+    "No microSD card in yet? No problem!\n"
+    "Tap 1 min test at the bottom of Home.\n"
+    "Wave at the lens, then knock on the table!\n"
+    "Tap End test anytime to finish early.\n"
+    "Inspect your clues before leaving Review.\n"
+    "1 min test runs in memory with no files.",
 
-    "Screen controls\n"
-    "Tap a tool to open its controls.\n"
-    "Tap Help to learn about the tool.\n"
-    "Tap Home to return to the four lines.\n"
-    "Tap the lock to stop the screen from turning.\n"
-    "Tap the lock again to let the screen turn.\n"
-    "Tap the moon for a red screen.",
+    "Top bar & secret buttons\n"
+    "Tap any of the 7 tabs to switch tools.\n"
+    "Tap How to use for stories and tutorials!\n"
+    "Tap the moon icon for Red Night-Watch mode\n"
+    "so dark hallways don't dazzle your eyes.\n"
+    "Tap the padlock to lock screen rotation\n"
+    "before laying your Tab5 flat on a floor!",
     nullptr
 };
 
 constexpr const char* test[] = {
-    "One-minute test\n"
-    "Keep the tablet still.\n"
-    "Move a hand in front of the camera.\n"
-    "Check the Motion line.\n"
-    "To finish early, tap End test.\n"
-    "Check the findings before you leave Review.\n"
-    "The test does not save files.",
+    "One-minute practice hunt\n"
+    "Keep your Tab5 super still!\n"
+    "Wave a hand across the camera view,\n"
+    "then tap the table out of sight!\n"
+    "Watch the live sensor count and timer.\n"
+    "Tap End test anytime to finish early.\n"
+    "Check your clues before leaving Review -\n"
+    "this practice test saves no card files!",
     nullptr
 };
 
 constexpr const char* armed[] = {
-    "Capture in progress\n"
-    "Keep the tablet still.\n"
-    "After 30 seconds, the screen gets dim.\n"
-    "The timer and readings stay current.\n"
-    "Tap once to brighten the screen.\n"
-    "To finish early, tap Stop and save.\n"
-    "Wait for the tablet to finish saving.",
+    "Stakeout in progress!\n"
+    "Keep your Tab5 super still!\n"
+    "The speaker stays 100% silent on hunts.\n"
+    "After 30 seconds, the screen dims dark\n"
+    "while all sensors keep watching!\n"
+    "Tap the dim screen once to peek at time.\n"
+    "Tap Stop and save to finish early.",
 
-    "Check for changes\n"
-    "When time runs out, the capture stops.\n"
-    "If you chose Until I stop, tap Stop and save.\n"
-    "After the capture, open Review.\n"
-    "Look for changes that happened together.\n"
-    "A tap can raise sound and vibration at once.",
+    "What happens next\n"
+    "Timed hunts stop and save at 00:00:00.\n"
+    "On Until I stop, tap Stop and save\n"
+    "whenever your stakeout is finished.\n"
+    "Wait for Review to open before touching\n"
+    "the power button or microSD card!\n"
+    "Tap 2+ sensors to spot your top clues!",
     nullptr
 };
 
 constexpr const char* pke[] = {
     "Read the score\n"
     "Psychokinetic energy (PKE) is a term\n"
-    "from ghost stories.\n"
-    "The PKE Meter scores sensor changes.\n"
-    "The score goes from 0 to 100.\n"
-    "Peak shows the highest score.\n"
-    "Tap Hold to keep the readings on screen.\n"
-    "Tap Resume to see new readings.",
+    "from ghost-hunting stories!\n"
+    "PKE Meter blends your 4 built-in sensors\n"
+    "into one 0 to 100 score and 5 light bars.\n"
+    "No Port A add-on is needed to sweep!\n"
+    "Tap Hold to freeze a spike, or Resume.",
 
-    "Test the meter\n"
-    "Keep the tablet still.\n"
-    "Tap Zero to set a new starting level.\n"
-    "Zero also clears the peak.\n"
-    "Tap a sensor row to open its tool.\n"
-    "Tap Geiger to turn the clicks on or off.\n"
-    "A higher score makes the clicks faster.\n"
-    "Tap Test spike to try a simulated change.",
+    "Sweep like a detective\n"
+    "Hold your Tab5 steady and tap Zero.\n"
+    "Zero sets a calm baseline and clears Peak.\n"
+    "Turn Geiger on for fast detective clicks!\n"
+    "Tap any sensor row to jump to its lab.\n"
+    "Tap Test spike for a safe practice burst.\n"
+    "A score of 75 means big sensor changes -\n"
+    "check which row jumped to find the cause!",
     nullptr
 };
 
 constexpr const char* evp[] = {
     "Listen for voices\n"
     "An electronic voice phenomenon (EVP)\n"
-    "is a sound in a recording that someone\n"
-    "thinks is a voice.\n"
-    "The EVP Lab shows sounds as marks.\n"
-    "Try a low note and a high note.\n"
-    "High notes appear near the top.\n"
-    "Louder sounds make brighter marks.",
+    "is a mystery whisper heard on a recording!\n"
+    "EVP Lab paints sound pitches in color.\n"
+    "High whistles glow near the top,\n"
+    "and low hums glow near the bottom.\n"
+    "Try whistling to paint the waterfall!",
 
-    "Find the sound\n"
-    "The tablet has two microphones.\n"
-    "The marker moves toward the louder microphone.\n"
-    "Try speaking near one side of the tablet.",
+    "Left & Right sound compass\n"
+    "Your Tab5 has two built-in microphones!\n"
+    "The glowing dot slides toward whichever\n"
+    "side of the room made a louder sound.\n"
+    "Snap your fingers on the left, then right,\n"
+    "and watch the compass track your sound!",
 
-    "Record a sound\n"
-    "Ask everyone before you record.\n"
-    "Tap Record 5 s to record five seconds.\n"
-    "Tap Play 1x to hear the last clip.\n"
-    "Tap Play 0.5x to hear the clip slowly.\n"
-    "Tap Reverse to hear the clip backward.\n"
-    "Tap Stop to end recording or playback.\n"
-    "Headphone boost makes the sound louder.",
+    "Record & play backward\n"
+    "Always ask everyone before you record!\n"
+    "Tap Record 5 s to save a 5-second WAV.\n"
+    "Browse clips with Prev clip and Next clip.\n"
+    "Test Play 1x, Play 0.5x slow, and Reverse!\n"
+    "Plug in 3.5 mm headphones to mute the\n"
+    "speaker and unlock Headphone boost!",
     nullptr
 };
 
 constexpr const char* music[] = {
-    "Music Box\n"
-    "Set the tablet on a steady surface.\n"
-    "Tap Light to sense small taps.\n"
-    "Choose Medium or Heavy for stronger taps.\n"
-    "Tap Arm music box.\n"
-    "Wait three seconds.\n"
-    "A strong tap near the tablet starts a chime.\n"
-    "The tablet also tries to take a photo.",
+    "Haunted Music Box\n"
+    "Lock the top padlock before floor tests!\n"
+    "Set your Tab5 steady on a table or step.\n"
+    "Pick Light, Medium, or Heavy sensitivity.\n"
+    "Ask everyone first - triggers snap a photo!\n"
+    "Tap Arm music box and wait 3 seconds.\n"
+    "Any footstep or knock past your line\n"
+    "plays the spooky chime and saves a photo!",
 
-    "Read the vibration level\n"
-    "Now shows how much the tablet shakes.\n"
-    "Peak shows the highest reading.\n"
-    "Triggers counts changes above the limit.\n"
-    "Reset peak clears the peak and the count.\n"
-    "Tap Test chime to hear the sound.\n"
-    "Tap Cancel to stop the countdown.\n"
-    "Tap Disarm to stop the test.",
+    "Read your shake clues\n"
+    "We measure floor shakes in milli-g (mg).\n"
+    "Now shows live shakes; Peak keeps the max.\n"
+    "Triggers counts every chime alert!\n"
+    "Tap Test chime to hear the spooky song.\n"
+    "Tap Reset peak to clear Peak and count.\n"
+    "Tap Cancel or Disarm whenever you finish.",
     nullptr
 };
 
 constexpr const char* camera[] = {
-    "Trap Cam\n"
-    "Ask everyone before you take a photo.\n"
-    "Hold the tablet still.\n"
-    "Tap Take photo to save a picture.\n"
-    "Tap Arm trap to take a photo at 20% motion.\n"
-    "Keep Trap Cam open for this test.\n"
-    "Tap Disarm to stop the test.\n"
-    "The screen shows the last four photos.",
+    "Trap Cam photo trap\n"
+    "Always ask everyone before taking photos!\n"
+    "Set your Tab5 steady on a table or tripod.\n"
+    "Tap Take photo to snap a picture right now.\n"
+    "Tap Arm trap to auto-snap at 20% motion!\n"
+    "Keep Trap Cam open while armed, or Disarm.\n"
+    "Tap any of the 4 bottom thumbnails\n"
+    "to zoom in big on your clue photos!",
 
-    "Camera views\n"
-    "Live view shows the camera picture.\n"
-    "Motion glow adds trails to the live view.\n"
-    "Motion only hides the rest of the picture.\n"
-    "Red night adds red marks in dim light.\n"
-    "The camera still needs light.\n"
-    "If you have a U016 thermal camera,\n"
-    "tap Thermal to see a heat map.",
+    "5 detective vision modes\n"
+    "Motion glow paints bright trails on moves.\n"
+    "Motion only hides the still background!\n"
+    "Red night & Live view need a room lamp on.\n"
+    "Want to try Thermal? Turn on Bench sim\n"
+    "in Port A for a practice heat map!\n"
+    "If you have an optional U016 thermal camera,\n"
+    "tap Thermal to overlay real heat colors.",
 
     "Set up the tripod\n"
-    "Set the flexible black tripod on a table.\n"
+    "Spread the bendy black tripod on a table.\n"
     "Have an adult hold the Tab5 in landscape.\n"
     "Find the brass threaded socket on the\n"
     "bottom edge beside the card slot.\n"
@@ -215,86 +216,85 @@ constexpr const char* camera[] = {
 };
 
 constexpr const char* radio[] = {
-    "Radio signals\n"
+    "Invisible radio waves\n"
     "Radio frequency (RF) tells you how fast\n"
-    "a radio wave repeats.\n"
-    "RF & Drain shows two counts.\n"
-    "Wi-Fi counts nearby networks.\n"
+    "a radio wave wiggles through the air!\n"
+    "Wi-Fi counts nearby wireless routers.\n"
     "Bluetooth Low Energy (BLE) lets nearby\n"
-    "devices send wireless signals.\n"
-    "BLE counts these devices.",
+    "gadgets send tiny wireless beacons.\n"
+    "All RF & Drain sensors are built right in!",
 
-    "Check the signal\n"
+    "Traces, Wi-Fi & BLE tabs\n"
     "Gigahertz (GHz) measure radio frequency.\n"
-    "Tap Rescan 2.4 GHz to update the counts.\n"
-    "Tap Lock baseline to set a starting level.\n"
+    "Switch Traces, Wi-Fi, or BLE tabs on top!\n"
+    "Tap Lock baseline to set your calm level!\n"
     "Watch the strongest Wi-Fi signal change.\n"
-    "Read the change in decibels (dB).\n"
-    "Tap Reset baseline to start again.",
+    "Check signed dB shifts and NEW devices,\n"
+    "or tap Rescan 2.4 GHz to sweep both!",
 
-    "Compare the graphs\n"
-    "Some hunters think a ghost can change\n"
-    "a radio signal or borrow battery power.\n"
-    "Power drain shows power in milliwatts (mW).\n"
-    "Watch Power drain during a scan.\n"
+    "Test the battery-drain tale\n"
+    "Ghost stories claim spirits drain batteries!\n"
+    "Power drain measures real tablet power\n"
+    "in milliwatts (mW) every second.\n"
+    "Tap Rescan 2.4 GHz and watch the graph.\n"
     "The scan itself can use more power.\n"
-    "Move a phone and scan again.\n"
-    "Compare the graphs with your first scan.",
+    "Try Red night mode - power drops right down!",
 
     "Antenna and power\n"
-    "Internal uses the antenna in the tablet.\n"
-    "If you have a separate antenna,\n"
-    "connect it before you select External.\n"
-    "After a change, set the baseline again.\n"
-    "Power drain shows how much power you use.\n"
-    "The temperature comes from inside the tablet.\n"
-    "The room can be cooler.",
+    "Internal 3D uses the built-in antenna!\n"
+    "Only switch to External MMCX if an adult\n"
+    "snaps on an optional external antenna.\n"
+    "Lock a fresh baseline after any change.\n"
+    "Chip temperature reads the warm computer\n"
+    "brain inside your Tab5 - not room air!",
     nullptr
 };
 
 constexpr const char* port[] = {
-    "Port A\n"
+    "Optional Port A lab\n"
     "Port A sensors are optional.\n"
-    "If you have a sensor, ask a grown-up\n"
-    "to connect it to the red socket.\n"
-    "For live readings, turn off Bench sim.\n"
-    "Look for Sensor connected.\n"
-    "For simulated readings, turn on Bench sim.\n"
-    "Tap Test spike to make a test change.",
+    "Your Tab5 already has 4 built-in sensors -\n"
+    "no Port A add-ons are needed to hunt!\n"
+    "Tap Bench sim right now to try all 3 tools\n"
+    "and tap Test spike for a practice jump!\n"
+    "Got an optional add-on? Ask an adult to plug\n"
+    "ONE in while powered OFF (Bench sim OFF).",
 
-    "Magnetic changes\n"
-    "If you have a magnetic sensor,\n"
-    "keep it still.\n"
-    "Keep it away from magnets.\n"
+    "Optional EMF compass\n"
     "The electromagnetic field (EMF) meter\n"
-    "shows changes in the magnetic field.\n"
-    "Tap Zero magnetic field.\n"
-    "Read the change in milligauss (mG).",
+    "tracks magnetic changes in milligauss (mG).\n"
+    "Try it in Bench sim, or with an optional\n"
+    "Port A magnetic add-on!\n"
+    "Keep the sensor still and away from metal.\n"
+    "Tap Zero magnetic field, then test near\n"
+    "a magnet, speaker, or spinning fan!",
 
-    "See a heat map\n"
-    "If you have a U016 thermal camera,\n"
-    "use Thermal sensor to see a heat map.\n"
+    "Optional heat map (U016)\n"
+    "Turn on Bench sim to preview a heat map!\n"
+    "If you have an optional U016 thermal camera,\n"
+    "tap Thermal sensor for real heat colors.\n"
     "A heat map shows warm and cool spots.\n"
-    "Aim the camera at a wall.\n"
-    "Move a hand in front of the wall.\n"
-    "Tap Overlay to add colors to Trap Cam.",
+    "Warm hands glow gold; cool air turns blue!\n"
+    "Tap Overlay on to show it inside Trap Cam.\n"
+    "(Use Unit Thermal U016, never Thermal2!)",
 
-    "Check one spot\n"
-    "If you have a U028 non-contact infrared (NCIR)\n"
-    "thermometer, use Thermal sensor\n"
+    "Optional spot pointer (U028)\n"
+    "If you have an optional U028 non-contact\n"
+    "infrared (NCIR) thermometer on Port A,\n"
+    "use Thermal sensor to check one spot!\n"
+    "Aim the silver ring at a book cover\n"
     "to check the temperature of one spot.\n"
-    "Aim the silver ring at a book.\n"
-    "Read Object temperature.\n"
-    "Ambient shows the sensor temperature.",
+    "Press your warm hand on the book for 1 min,\n"
+    "lift away, and spot your warm handprint!",
 
-    "Watch a doorway\n"
-    "If you have a U172 doorway sensor,\n"
-    "use Tripwire to detect a crossing.\n"
+    "Optional doorway beam (U172)\n"
+    "Try Tripwire anytime with Bench sim!\n"
+    "If you have an optional U172 doorway sensor,\n"
+    "aim it at a wall at least 400 mm away.\n"
     "It measures the time of flight (ToF) of light.\n"
-    "Aim at a wall at least 400 millimeters away.\n"
-    "Ask first. The tablet can take a photo.\n"
-    "Tap Arm tripwire.\n"
-    "Tap Disarm tripwire to stop.",
+    "Ask everyone first - crossings snap a photo!\n"
+    "Tap Arm tripwire to watch the doorway,\n"
+    "and tap Disarm tripwire when done.",
     nullptr
 };
 
@@ -449,7 +449,7 @@ bool guideFrame(const tab5_touch_state_t* touch, bool full) {
     redraw = false;
     const bool tutorial = pages == firstHunt;
     const bool story = pages == ghostLore;
-    const bool compact = portrait && (tutorial || page == indexPage);
+    const bool compact = portrait;
     if (tutorial) huntStep = page;
     bm_fill_rect(0, 0, g_fb_w, g_fb_h, g_pal.bg_ink);
     bm_fill_rect(0, 0, g_fb_w, 88, g_pal.bg_topbar);
@@ -466,7 +466,7 @@ bool guideFrame(const tab5_touch_state_t* touch, bool full) {
     } else {
         char progress[32];
         snprintf(progress, sizeof progress, "%d / %d", page + 1, pageCount);
-        bm_draw_string(compact ? 190 : 352, 44, progress, g_pal.primary, g_pal.bg_topbar,
+        bm_draw_string(compact ? 204 : 352, 44, progress, g_pal.primary, g_pal.bg_topbar,
                        BM_FONT_24, BM_ALIGN_MID_LEFT);
         if (tutorial && page > 0) ui_draw_pill(action, "Restart", g_pal.primary, false, BM_FONT_24);
         if (story) ui_draw_pill(action, "Topics", g_pal.primary, false, BM_FONT_24);
@@ -479,10 +479,10 @@ bool guideFrame(const tab5_touch_state_t* touch, bool full) {
         if (page > 0)
             ui_draw_pill(back, "Back", g_pal.primary, false, BM_FONT_24);
         else
-            ui_draw_button(back, "Back", g_pal.bg_panel, g_pal.text_muted, false, BM_FONT_24);
+            ui_draw_button(back, "Back", g_pal.bg_panel, g_pal.text_muted, BM_FONT_24);
         ui_draw_pill(index, story ? "First hunt" : "Topics", g_pal.primary, false, BM_FONT_24);
         const char* last = tutorial ? "Go to Home" : "Done";
-        ui_draw_button(next, page + 1 < pageCount ? "Next" : last, g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_button(next, page + 1 < pageCount ? "Next" : last, g_pal.primary, g_pal.text_dark, BM_FONT_24);
     }
     tab5_fb_mark_all_dirty();
     return false;
@@ -513,6 +513,10 @@ void drawTopic(const UiRect& panel, const char* text) {
 
 void ui_help_open_guide() {
     openGuide(firstHunt, huntStep);
+}
+
+bool ui_help_is_guide() {
+    return pages == firstHunt || pages == ghostLore || pages == guidePages;
 }
 
 void ui_help_open(Tab5ScreenId screen, bool review, bool running, int startPage) {
@@ -569,10 +573,10 @@ bool ui_help_frame(const tab5_touch_state_t* touch, bool full) {
     if (page > 0) {
         ui_draw_pill(back, "Back", g_pal.primary, false, BM_FONT_24);
     } else {
-        ui_draw_button(back, "Back", g_pal.bg_inset, g_pal.text_muted, false, BM_FONT_24);
+        ui_draw_button(back, "Back", g_pal.bg_inset, g_pal.text_muted, BM_FONT_24);
     }
     ui_draw_button(next, page + 1 < pageCount ? "Next" : "Done",
-                   g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+                   g_pal.primary, g_pal.text_dark, BM_FONT_24);
     ui_mark_rect_dirty(area);
     return false;
 }

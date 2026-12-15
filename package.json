@@ -1,0 +1,22 @@
+{
+  "name": "donnies-tab5-ghosttrap",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GhostTrap paranormal investigation field kit, browser simulator, SD reader, and print guide for the M5Stack Tab5",
+  "scripts": {
+    "test": "node --test tests/ghosttrap*.test.js",
+    "test:firmware": "python3 -B tests/firmware/run.py",
+    "export:html": "python3 mockups/export.py",
+    "generate:guide": "python3 firmware/generate_guide.py",
+    "generate:ice": "node firmware/generate_ice.js",
+    "generate:boot-audio": "node firmware/generate_boot_audio.js",
+    "build:pdf": "python3 docs/guide/build.py",
+    "check:pdf": "python3 docs/guide/check.py"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.50.0"
+  },
+  "notes": {
+    "generators": "Unit tests (`npm test`) use built-in Node.js modules only. Asset generators (`generate:ice` and `generate:boot-audio`) require `playwright` and Chromium (`CHROMIUM_PATH=/usr/bin/chromium` if needed)."
+  }
+}

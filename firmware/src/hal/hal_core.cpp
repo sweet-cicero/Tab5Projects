@@ -16,6 +16,7 @@
  */
 
 #include "hal_internal.h"
+#include "orientation_logic.h"
 #include "ui_common.h"
 #include <Arduino.h>
 #include <esp_heap_caps.h>
@@ -33,10 +34,10 @@ static SemaphoreHandle_t  s_i2c_mutex        = nullptr;
 static uint16_t*          s_work_fb          = nullptr; /* 1,843,200 B RGB565 (1280x720 or 720x1280, zero realloc!) */
 static uint16_t*          s_dsi_fb           = nullptr; /* 720x1280 Panel_ST7123 DPI scanout FB */
 static uint8_t            s_dsi_off_rot      = 0;
-static volatile uint8_t   s_dsi_ir           = 1;
+static volatile uint8_t   s_dsi_ir           = (uint8_t)tab5_orient::kBootDefault;
 static volatile uint16_t  s_fb_w             = TAB5_SCREEN_W; /* 1280 in Landscape, 720 in Portrait */
 static volatile uint16_t  s_fb_h             = TAB5_SCREEN_H; /* 720 in Landscape, 1280 in Portrait */
-static volatile tab5_orientation_t s_orient  = TAB5_ORIENT_LANDSCAPE;
+static volatile tab5_orientation_t s_orient  = tab5_orient::kBootDefault;
 static volatile bool      s_orient_locked    = false;
 static volatile int8_t    s_pending_auto_rot = -1;
 static uint8_t            s_brightness       = 235;
@@ -47,7 +48,6 @@ static bool               s_compat_ready     = false;
 
 uint32_t g_prof_hal_us     = 0;
 uint32_t g_prof_pres_us    = 0;
-uint32_t g_prof_pres_c0_us = 0;
 
 void hal_i2c_lock(void) {
     if (s_i2c_mutex) {
@@ -126,9 +126,7 @@ extern "C" void IRAM_ATTR tab5_fb_mark_all_dirty(void) {
 }
 
 extern "C" void tab5_display_set_orientation(tab5_orientation_t orient) {
-    if ((int)orient < 0 || (int)orient > 3) {
-        orient = TAB5_ORIENT_LANDSCAPE;
-    }
+    orient = tab5_orient::sanitize_orientation((int)orient);
     s_pending_auto_rot = -1;
     if (orient == s_orient &&
         ((orient & 1) ? (s_fb_w == 1280 && s_fb_h == 720) : (s_fb_w == 720 && s_fb_h == 1280))) {
@@ -483,8 +481,7 @@ extern "C" void IRAM_ATTR tab5_fb_present_dirty(void) {
 
     flush_dsi_dirty_bands(dsi_fb, dirty_py_bands);
     uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
-    g_prof_pres_us    = us;
-    g_prof_pres_c0_us = 0;
+    g_prof_pres_us = us;
 }
 
 extern "C" void tab5_display_present(void) {
@@ -700,80 +697,21 @@ static void consume_latched_touch_for_ui_frame(void) {
 }
 
 /* 4-Way BMI270 Gravity Auto-Rotation with Flat-Desk Deadzone & 350 ms Hysteresis
- * Verified against M5GFX tab5.svg + official M5Stack IMU-Tab5.jpg + M5Tab5-UserDemo:
- *   - Flat on desk/floor: az ~ -0.99g (|az| > 0.78g or planar < 0.44g) -> HOLD current orientation!
- *   - Upright PORTRAIT (rot=0, Camera at TOP):            ay > +0.48g
- *   - Upright LANDSCAPE (rot=1, Cam LEFT, USB-C RIGHT):   ax < -0.48g
- *   - Upright PORTRAIT_INV (rot=2, USB-C at TOP):         ay < -0.48g
- *   - Upright LANDSCAPE_INV (rot=3, Cam RIGHT, CE TOP):   ax > +0.48g */
-static float              s_rot_lp_ax     = 0.0f;
-static float              s_rot_lp_ay     = 0.0f;
-static float              s_rot_lp_az     = -1.0f;
-static bool               s_rot_lp_seeded = false;
-static tab5_orientation_t s_cand_orient   = TAB5_ORIENT_LANDSCAPE;
-static uint32_t           s_cand_since_ms = 0;
+ * (implemented in host-tested firmware/src/hal/orientation_logic.h) */
+static tab5_orient::AutoRotator s_autorot;
 
 static void evaluate_bmi270_autorotation(uint32_t now_ms) {
-    if (s_orient_locked) {
-        s_cand_orient   = s_orient;
-        s_cand_since_ms = now_ms;
-        return;
-    }
     const tab5_imu_state_t* imu = tab5_imu_get_state();
-    if (!imu || !imu->available) {
-        return;
-    }
-
-    if (!s_rot_lp_seeded) {
-        s_rot_lp_ax     = imu->accel_x;
-        s_rot_lp_ay     = imu->accel_y;
-        s_rot_lp_az     = imu->accel_z;
-        s_rot_lp_seeded = true;
-    } else {
-        s_rot_lp_ax = s_rot_lp_ax * 0.75f + imu->accel_x * 0.25f;
-        s_rot_lp_ay = s_rot_lp_ay * 0.75f + imu->accel_y * 0.25f;
-        s_rot_lp_az = s_rot_lp_az * 0.75f + imu->accel_z * 0.25f;
-    }
-
-    const float ax = s_rot_lp_ax;
-    const float ay = s_rot_lp_ay;
-    const float az = s_rot_lp_az;
-    const float planar_g = sqrtf(ax * ax + ay * ay);
-
-    /* Flat-desk / floor seismograph deadzone: keep existing orientation untouched */
-    if (fabsf(az) > 0.78f || planar_g < 0.48f) {
-        s_cand_orient   = s_orient;
-        s_cand_since_ms = now_ms;
-        return;
-    }
-
-    const float abs_x = fabsf(ax);
-    const float abs_y = fabsf(ay);
-    tab5_orientation_t det = s_orient;
-
-    if (abs_y > abs_x * 1.35f) {
-        det = (ay > 0.0f) ? TAB5_ORIENT_PORTRAIT : TAB5_ORIENT_PORTRAIT_INV;
-    } else if (abs_x > abs_y * 1.35f) {
-        det = (ax < 0.0f) ? TAB5_ORIENT_LANDSCAPE : TAB5_ORIENT_LANDSCAPE_INV;
-    } else {
-        /* 45-degree diagonal hysteresis deadband */
-        s_cand_orient   = s_orient;
-        s_cand_since_ms = now_ms;
-        return;
-    }
-
-    if (det == s_orient) {
-        s_cand_orient   = s_orient;
-        s_cand_since_ms = now_ms;
-        return;
-    }
-
-    if (det != s_cand_orient) {
-        s_cand_orient   = det;
-        s_cand_since_ms = now_ms;
-    } else if ((now_ms - s_cand_since_ms) >= 350u) {
-        s_pending_auto_rot = (int8_t)det;
-        s_cand_since_ms    = now_ms;
+    tab5_orientation_t next_orient = s_orient;
+    if (s_autorot.update(s_orient_locked,
+                         imu && imu->available,
+                         imu ? imu->accel_x : 0.0f,
+                         imu ? imu->accel_y : 0.0f,
+                         imu ? imu->accel_z : -1.0f,
+                         s_orient,
+                         now_ms,
+                         &next_orient)) {
+        s_pending_auto_rot = (int8_t)next_orient;
     }
 }
 
@@ -835,9 +773,10 @@ extern "C" bool tab5_hal_init(void) {
     /* Re-assert non-blocking HWCDC TX after M5.begin() */
     Serial.setTxTimeoutMs(0);
 
-    /* Default boot orientation when lying flat: TAB5_ORIENT_LANDSCAPE (1 = 1280x720) */
-    M5.Display.setRotation((uint8_t)TAB5_ORIENT_LANDSCAPE);
-    s_orient        = TAB5_ORIENT_LANDSCAPE;
+    /* Default boot orientation when lying flat or tilted in deadzone:
+     * TAB5_ORIENT_LANDSCAPE_INV (3 = 1280x720, 1/4"-20 tripod socket & microSD on BOTTOM). */
+    M5.Display.setRotation((uint8_t)tab5_orient::kBootDefault);
+    s_orient        = tab5_orient::kBootDefault;
     s_orient_locked = false;
     s_fb_w          = 1280u;
     s_fb_h          = 720u;
@@ -880,7 +819,24 @@ extern "C" bool tab5_hal_init(void) {
     s_last_frame_us = esp_timer_get_time();
 
     /* Initialize all onboard M5Stack Tab5 hardware subsystems + Ghost-Hunter Sensor Fusion */
-    hal_imu_init();
+    const bool imu_ready = hal_imu_init();
+    /* Seed initial orientation from BMI270 gravity before camera, touch, input task, and
+     * ui_boot_run() frame 0 so there is zero upside-down boot flash and zero hysteresis bounce. */
+    const tab5_imu_state_t* boot_imu = tab5_imu_get_state();
+    const tab5_orientation_t boot_orient = s_autorot.seed_boot(
+        imu_ready && boot_imu && boot_imu->available,
+        boot_imu ? boot_imu->accel_x : 0.0f,
+        boot_imu ? boot_imu->accel_y : 0.0f,
+        boot_imu ? boot_imu->accel_z : -1.0f,
+        millis());
+    tab5_display_set_orientation(boot_orient);
+    Serial.printf("[TAB5-HAL] Boot orientation=%d (%ux%u, ir=%u, imu_ready=%d, g=%.2f,%.2f,%.2f)\n",
+                  (int)s_orient, (unsigned)s_fb_w, (unsigned)s_fb_h, (unsigned)s_dsi_ir,
+                  (int)imu_ready,
+                  boot_imu ? boot_imu->accel_x : 0.0f,
+                  boot_imu ? boot_imu->accel_y : 0.0f,
+                  boot_imu ? boot_imu->accel_z : -1.0f);
+
     hal_power_storage_init();
     hal_audio_init();
     hal_camera_init();

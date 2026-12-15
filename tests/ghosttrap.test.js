@@ -189,10 +189,13 @@ test('Trap Cam keeps the last four photos and the thermal capture time.', () => 
 test('An antenna change clears the radio baseline. A rescan updates the counts.', () => {
   const { s, press, advance } = simulation();
   press('tool', 'rf');
+  assert.equal(s.rfTab, 'traces');
   press('baseline');
   assert.equal(s.rfState, 'Locked');
+  assert.equal(s.baseline, true);
   press('spike');
   assert.equal(s.rfState, 'RF change');
+  assert.ok(Number(s.bleChange) > 0);
   press('antenna');
   assert.equal(s.baseline, false);
   const count = s.wifi;
@@ -200,6 +203,48 @@ test('An antenna change clears the radio baseline. A rescan updates the counts.'
   assert.equal(s.rfState, 'Scanning');
   advance(1600);
   assert.notEqual(s.wifi, count);
+});
+
+test('RF & Drain tabs switch Traces, Wi-Fi, and BLE views with locked deltas and NEW badges.', () => {
+  const { s, press, advance, api } = simulation();
+  const root = {
+    className: '', dataset: {}, innerHTML: '',
+    style: { setProperty() {} }, classList: { toggle() {} },
+    querySelector: () => null, querySelectorAll: () => [],
+  };
+  press('tool', 'rf');
+  api.render(root, s);
+  assert.match(root.innerHTML, /data-plot="rf"/);
+  assert.match(root.innerHTML, /data-plot="ble"/);
+  assert.match(root.innerHTML, /data-act="rfTab" data-value="wifi"/);
+  assert.match(root.innerHTML, /data-act="rfTab" data-value="ble"/);
+
+  press('baseline');
+  assert.equal(s.baseline, true);
+  press('rfTab', 'wifi');
+  s.wifiList = [{ id: 'w9', ssid: '<Hidden Network>', ch: 6, auth: 'WPA2', rssi: -62, delta: -4, isNew: false }, ...s.wifiList.slice(1)];
+  api.render(root, s);
+  assert.match(root.innerHTML, /data-rf-list="wifi"/);
+  assert.match(root.innerHTML, /&lt;Hidden Network&gt;/);
+  assert.doesNotMatch(root.innerHTML, /<strong><Hidden Network><\/strong>/);
+  assert.match(root.innerHTML, /Ch \d+/);
+  assert.match(root.innerHTML, /dBm/);
+  assert.match(root.innerHTML, /rf-badge/);
+
+  press('rfTab', 'ble');
+  api.render(root, s);
+  assert.match(root.innerHTML, /data-rf-list="ble"/);
+  assert.match(root.innerHTML, /Apple 3F:1A/);
+  assert.match(root.innerHTML, /~\d/);
+
+  // Rescanning after baseline lock brings in new devices marked NEW; Reset baseline clears them.
+  press('rescan');
+  advance(1600);
+  assert.ok(s.wifiList.some(ap => ap.isNew) || s.bleList.some(d => d.isNew));
+  press('baseline');
+  assert.equal(s.baseline, false);
+  assert.equal(s.wifiNew, 0);
+  assert.equal(s.bleNew, 0);
 });
 
 test('Port A shares the thermal overlay and keeps the tripwire active across tools.', () => {
@@ -568,4 +613,200 @@ test('A compact checkpoint can store missing camera readings without a false zer
   const copy=simulation(storage);
   assert.equal(copy.s.run.rows[50],null);
   assert.equal(copy.s.run.rows[51].join(','),'15,50');
+});
+
+test('addRow anchors last.at at initial trigger and attaches a motion trail when motion joins a grouped finding.', () => {
+  const { api } = simulation(store());
+  const run = {
+    id: 1, start: 1000, offset: 0, duration: 60, elapsed: 0, status: 'complete',
+    demo: false, audio: false, frames: false, port: 'none', rows: [], events: [],
+  };
+  // t=0: Sound only (no motion, frames=false -> trail starts undefined).
+  api.addRow(run, [65, 70, 5, 2, 1, 28, 2400, 5, 2, 0]);
+  assert.equal(run.events.length, 1);
+  assert.equal(run.events[0].at, 0);
+  assert.equal(run.events[0].trail, undefined);
+
+  // t=5: Higher peak WITH Motion joins the 8 s window -> last.at stays 0, and last.trail is attached!
+  api.addRow(run, [88, 75, 10, 32, 1, 28, 2400, 5, 2, 0]);
+  assert.equal(run.events.length, 1);
+  assert.equal(run.events[0].at, 0);
+  assert.equal(run.events[0].peak, 88);
+  assert.deepEqual(Array.from(run.events[0].sources), ['sound', 'motion']);
+  assert.equal(run.events[0].trail.length, 15);
+  assert.ok(run.events[0].trail[7][0] >= 20);
+
+  // t=9 would only be 9th row if we padded t=1..7! Let's advance elapsed to t=8 before adding 2nd hit.
+  while (run.elapsed < 8) api.addRow(run, null);
+  // At t=8 (>= 8 s from initial trigger t=0, even though only 3 s after the t=5 peak at row 1!), MUST create 2nd finding!
+  api.addRow(run, [92, 78, 10, 30, 1, 28, 2400, 5, 2, 0]);
+  assert.equal(run.events.length, 2);
+  assert.equal(run.events[1].at, 8);
+});
+
+test('Quota-full toggle back to ON removes stale false key, and deleting a session restores s.storage.', () => {
+  const data = new Map();
+  let quotaFull = false;
+  const quotaStore = {
+    get length() { return data.size; },
+    key: n => [...data.keys()][n],
+    getItem: k => data.get(k) || null,
+    setItem: (k, v) => {
+      if (quotaFull) throw Error('QuotaExceededError');
+      data.set(k, v);
+    },
+    removeItem: k => data.delete(k),
+  };
+  const first = simulation(quotaStore);
+  first.press('setup');
+  first.press('audio');
+  assert.equal(first.s.saveAudio, false);
+  first.press('demo');
+  assert.equal(first.s.storage, true);
+
+  // Now simulate full quota: toggling saveAudio back ON uses removeItem (succeeds!), while new session hits quota.
+  quotaFull = true;
+  first.press('setup');
+  first.press('audio');
+  assert.equal(first.s.saveAudio, true);
+  assert.equal(simulation(quotaStore).s.saveAudio, true);
+
+  first.press('demo');
+  assert.equal(first.s.storage, false);
+  // Deleting an old session frees space and restores s.storage = true!
+  first.press('remove');
+  first.press('confirm');
+  assert.equal(first.s.storage, true);
+});
+
+test('Status toast (.feedback) survives full tablet render() calls, and Lesson 1 & Guide Topics arrows work.', () => {
+  const { s, api } = simulation(store());
+  const cvPath = join(__dirname, '..', 'mockups', 'ghosttrap', 'capture-views.js');
+  vm.runInNewContext(readFileSync(cvPath, 'utf8'), { Ghost: api, window: { Ghost: api } }, { filename: cvPath });
+  const toastNode = { className: 'feedback', hidden: false, textContent: 'Marked the current time.' };
+  let appended = null;
+  const root = {
+    className: '',
+    dataset: {},
+    innerHTML: '',
+    style: { setProperty() {} },
+    classList: { toggle() {} },
+    querySelector: sel => sel === '.feedback' ? toastNode : null,
+    querySelectorAll: () => [],
+    append: node => { appended = node; },
+  };
+  api.render(root, s);
+  assert.equal(appended, toastNode);
+  assert.equal(toastNode.hidden, false);
+  assert.equal(toastNode.textContent, 'Marked the current time.');
+
+  // Verify Lesson 1 Home diagram tab names in guide.js.
+  const guideScope = vm.createContext({ Ghost: api });
+  guideScope.window = guideScope;
+  for (const name of ['guide-pages', 'guide', 'help']) {
+    const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
+    vm.runInContext(readFileSync(file, 'utf8'), guideScope, { filename: file });
+  }
+  const homeExample = api.guideExample(0);
+  for (const tab of ['Home', 'PKE', 'EVP', 'Music', 'Cam', 'RF', 'Port A']) {
+    assert.ok(homeExample.includes(tab), 'Missing Lesson 1 tab ' + tab);
+  }
+  for (const stale of ['Score', 'Voice', 'Radio']) {
+    assert.ok(!homeExample.includes('>' + stale + '<'), 'Found stale Lesson 1 tab ' + stale);
+  }
+
+  // Verify Guide Topics header buttons handle ArrowDown / ArrowRight without swallowing on NaN.
+  let focused = null;
+  const headerBtns = [0, 1, 2].map(i => ({
+    hasAttribute: () => false,
+    dataset: {},
+    focus() { focused = 'head-' + i; },
+  }));
+  const topicBtns = Array.from({ length: 24 }, (_, i) => ({
+    hasAttribute: k => k === 'data-page',
+    dataset: { page: String(i) },
+    focus() { focused = 'topic-' + i; },
+  }));
+  const popupEl = {
+    className: '',
+    innerHTML: '',
+    isConnected: true,
+    setAttribute() {},
+    remove() {},
+    addEventListener() {},
+    querySelector: sel => sel.includes('header button') ? headerBtns[0] : topicBtns[0],
+    querySelectorAll: sel => sel === '[data-page]' ? topicBtns : sel.includes('header button') ? headerBtns : [...headerBtns, ...topicBtns],
+  };
+  const helpRoot = {
+    offsetWidth: 1280,
+    offsetHeight: 720,
+    querySelector: () => ({ inert: false, querySelector: () => null }),
+    append() {},
+  };
+  const docMock = { createElement: () => popupEl, activeElement: headerBtns[0] };
+  vm.runInContext('var document = this.__doc;', Object.assign(guideScope, { __doc: docMock }));
+  const help = guideScope.Ghost.createHelp(helpRoot, s, () => {});
+  help.showGuide();
+  // Switch guide to topics mode by invoking keydown/move via internal render:
+  // Re-open topics and test ArrowRight on headerBtns[0] and ArrowDown into topicBtns!
+  s.helpOpen = true;
+  // Simulate clicking Topics via popup click listener:
+  let clickHandler;
+  popupEl.addEventListener = (ev, fn) => { if (ev === 'click') clickHandler = fn; };
+  const help2 = guideScope.Ghost.createHelp(helpRoot, s, () => {});
+  help2.showGuide();
+  clickHandler({
+    stopPropagation() {},
+    target: { closest: () => ({ dataset: { tip: 'topics' } }) },
+  });
+  help2.keydown({ key: 'ArrowRight', target: headerBtns[0], preventDefault() {} });
+  assert.equal(focused, 'head-1');
+  help2.keydown({ key: 'ArrowDown', target: headerBtns[1], preventDefault() {} });
+  assert.equal(focused, 'topic-0');
+});
+
+test('dist/GhostTrap.html matches mockups/export.py build() byte-for-byte.', () => {
+  const { execFileSync } = require('node:child_process');
+  const script = [
+    'import sys; sys.dont_write_bytecode = True',
+    'import importlib.util, pathlib',
+    'root = pathlib.Path("mockups")',
+    'spec = importlib.util.spec_from_file_location("export", root / "export.py")',
+    'mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)',
+    'built = mod.build()',
+    'disk = (root / "dist" / "GhostTrap.html").read_text(encoding="utf-8")',
+    'assert built == disk, f"Mismatch: built={len(built)} vs disk={len(disk)}"',
+  ].join('; ');
+  execFileSync('python3', ['-B', '-c', script], { cwd: join(__dirname, '..') });
+});
+
+test('Webcam 8 h rollover finalizes Part 1 cleanly and boot gallery sound at 3.000 s does not report failure.', async () => {
+  const { api } = simulation(store());
+  const part1 = { elapsed: 0, duration: 10, threshold: 10, events: [], rows: [] };
+  const part2 = { elapsed: 0, duration: 10, threshold: 10, events: [], rows: [] };
+  let step = 0;
+  const cam1 = api.cameraLog(part1, 10, () => ({ frame: step }));
+  for (; step < 40; step++) {
+    const moving = step >= 36; // Motion active across the rollover boundary!
+    cam1.advance(250, { kind: moving ? 'motion' : 'still', level: moving ? 25 : 0, light: 50, cells: Array(336).fill(step) });
+  }
+  const carry = cam1.stop();
+  assert.equal(carry.continuing, true);
+  assert.ok(carry.recent.length > 0);
+  const cam2 = api.cameraLog(part2, 10, () => ({ frame: step }), carry);
+  cam2.advance(250, { kind: 'motion', level: 8, light: 50, cells: Array(336).fill(41) });
+  cam2.stop();
+  assert.equal(part2.events.length, 1);
+  assert.ok(api.motionFrames(part2.events[0]).some(f => f.ms < 0));
+
+  // Verify boots/sound.js returns true at ms >= 3000 instead of falsely reporting audio unavailable.
+  const bootScope = vm.createContext({
+    URL,
+    document: { currentScript: { src: 'http://localhost/boots/sound.js' } },
+    Audio: class { pause() {} async play() {} },
+  });
+  bootScope.window = bootScope;
+  const bootSoundPath = join(__dirname, '..', 'mockups', 'boots', 'sound.js');
+  vm.runInContext(readFileSync(bootSoundPath, 'utf8'), bootScope, { filename: bootSoundPath });
+  assert.equal(await bootScope.bootAudio.play(3000), true);
 });

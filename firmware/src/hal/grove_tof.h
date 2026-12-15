@@ -137,7 +137,7 @@ private:
         uint8_t data[15];
         if (!read16(0x0089, data, sizeof(data)) || !write16(0x0086, 1)) return false;
         const uint16_t mm = be16(data + 13);
-        mm_ = (data[0] & 0x1f) == 9 && mm >= 40 && mm <= 4000 ? mm : 0;
+        mm_ = (data[0] & 0x1f) == 9 && mm <= 4000 ? (mm < 40 ? 40 : mm) : 0;
         return true;
     }
 
@@ -198,7 +198,7 @@ private:
         uint8_t data[12];
         if (!bus_.readRegister(Address, 0x14, data, sizeof(data), hz_) || !write8(0x0b, 1)) return false;
         const uint16_t mm = be16(data + 10);
-        mm_ = ((data[0] >> 3) & 15) == 11 && mm >= 30 && mm <= 2000 ? mm : 0;
+        mm_ = ((data[0] >> 3) & 15) == 11 && mm <= 2000 ? (mm < 30 ? 30 : mm) : 0;
         return true;
     }
 };

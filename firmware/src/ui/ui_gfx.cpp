@@ -590,45 +590,6 @@ void IRAM_ATTR bm_blit_rgb565(int16_t dst_x, int16_t dst_y, int16_t src_w, int16
     }
 }
 
-void IRAM_ATTR bm_blit_waterfall_2x(int16_t dst_x, int16_t dst_y,
-                                    int16_t grid_w, int16_t grid_h,
-                                    int16_t head_row,
-                                    const uint8_t* ring_idx,
-                                    const uint16_t lut256[256]) {
-    if (!s_fb || !ring_idx || !lut256 || grid_w <= 0 || grid_h <= 0) return;
-    if (dst_x < 0 || dst_y < 0 || (dst_x + grid_w * 2) > g_fb_w || (dst_y + grid_h * 2) > g_fb_h) {
-        return;
-    }
-
-    uint16_t* drow0 = s_fb + (size_t)dst_y * g_fb_w + dst_x;
-    for (int16_t ry = 0; ry < grid_h; ++ry) {
-        int16_t ring_y = head_row + ry;
-        if (ring_y >= grid_h) ring_y -= grid_h;
-        const uint8_t* srow = ring_idx + (size_t)ring_y * grid_w;
-        uint16_t* drow1 = drow0 + g_fb_w;
-
-        if (((uintptr_t)drow0 & 2u) == 0u) {
-            uint32_t* d32_0 = (uint32_t*)drow0;
-            uint32_t* d32_1 = (uint32_t*)drow1;
-            for (int16_t rx = 0; rx < grid_w; ++rx) {
-                uint16_t c = lut256[srow[rx]];
-                uint32_t pair = (uint32_t)c | ((uint32_t)c << 16);
-                d32_0[rx] = pair;
-                d32_1[rx] = pair;
-            }
-        } else {
-            for (int16_t rx = 0; rx < grid_w; ++rx) {
-                uint16_t c = lut256[srow[rx]];
-                drow0[rx * 2]     = c;
-                drow0[rx * 2 + 1] = c;
-                drow1[rx * 2]     = c;
-                drow1[rx * 2 + 1] = c;
-            }
-        }
-        drow0 += g_fb_w * 2;
-    }
-}
-
 void bm_draw_lock_icon(int16_t cx, int16_t cy, bool locked, uint16_t fg_col, uint16_t bg_col) {
     /* Shackle */
     int16_t sy = locked ? (cy - 5) : (cy - 8);
@@ -646,22 +607,6 @@ void bm_draw_lock_icon(int16_t cx, int16_t cy, bool locked, uint16_t fg_col, uin
     /* Keyhole */
     bm_fill_circle(cx, cy + 4, 2, bg_col);
     bm_fill_rect(cx - 1, cy + 5, 3, 4, bg_col);
-}
-
-void bm_draw_house_icon(int16_t cx, int16_t cy, int16_t size, uint16_t fg_col, uint16_t door_col) {
-    int16_t half = size / 2;
-    /* Pitched Roof Triangle */
-    bm_fill_triangle(cx, cy - half, cx - half - 2, cy - 1, cx + half + 2, cy - 1, fg_col);
-    /* Chimney */
-    bm_fill_rect(cx + half / 2 - 1, cy - half + 2, 5, half / 2 + 2, fg_col);
-    /* House Walls */
-    int16_t bw = (size * 3) / 4;
-    int16_t bh = half + 2;
-    bm_fill_round_rect(cx - bw / 2, cy - 2, bw, bh, 2, fg_col);
-    /* Open Doorway */
-    int16_t dw = size / 4 + 2;
-    int16_t dh = (bh * 3) / 5;
-    bm_fill_round_rect(cx - dw / 2, cy - 2 + bh - dh, dw, dh, 2, door_col);
 }
 
 int16_t bm_text_width(const char* str, BmFontId font_id) {
@@ -682,7 +627,7 @@ int16_t bm_font_ascent(BmFontId font_id) {
 }
 
 void IRAM_ATTR bm_draw_string(int16_t x, int16_t y, const char* str,
-                              uint16_t fg_565, uint16_t bg_565,
+                              uint16_t fg_565, uint32_t bg_565,
                               BmFontId font_id, BmTextAlign align) {
     if (!s_fb || !str || !*str) return;
     const BmFontBank& bank = s_fonts[(int)font_id % BM_FONT_COUNT];
@@ -704,11 +649,12 @@ void IRAM_ATTR bm_draw_string(int16_t x, int16_t y, const char* str,
         case BM_ALIGN_BOT_CENTER: cur_x -= tw / 2; base_y = y; break;
     }
 
-    const bool transparent = (bg_565 == BM_TRANSPARENT_BG);
+    const bool transparent = (bg_565 >= BM_TRANSPARENT_BG);
+    const uint16_t bg16 = (uint16_t)(bg_565 & 0xFFFFu);
     uint16_t lut[4];
-    lut[0] = bg_565;
-    lut[1] = transparent ? fg_565 : bm_blend565(fg_565, bg_565, 84);
-    lut[2] = transparent ? fg_565 : bm_blend565(fg_565, bg_565, 176);
+    lut[0] = bg16;
+    lut[1] = transparent ? fg_565 : bm_blend565(fg_565, bg16, 84);
+    lut[2] = transparent ? fg_565 : bm_blend565(fg_565, bg16, 176);
     lut[3] = fg_565;
 
     while (*str) {
@@ -739,7 +685,9 @@ void IRAM_ATTR bm_draw_string(int16_t x, int16_t y, const char* str,
                         for (int32_t xx = xx_start; xx < xx_end; ++xx) {
                             uint8_t b = mrow[xx >> 2];
                             uint8_t a = (b >> ((3 - (xx & 3)) << 1)) & 3u;
-                            if (a >= 2u) drow[xx] = fg_565;
+                            if (a == 3u) drow[xx] = fg_565;
+                            else if (a == 2u) drow[xx] = bm_blend565(fg_565, drow[xx], 176);
+                            else if (a == 1u) drow[xx] = bm_blend565(fg_565, drow[xx], 84);
                         }
                     }
                 }

@@ -30,7 +30,7 @@ I reviewed the picture and sound together. Times are approximate and start at th
 
 ## Design decisions
 
-The [field manual](kid-coding-guide.md) describes six tools. Each design adds Home, Capture, and Review. The default is [Trace View](../mockups/index.html#night/home). The [Tab5 display](tab5-spec.md) uses 1280 × 720 pixels in landscape mode and 720 × 1280 pixels in portrait mode.
+The [field guide](ghosttrap-field-guide.md) describes the six investigation tools alongside Home, Capture, and Review. The default interface is [Trace View](../mockups/index.html#night/home). The [Tab5 display](tab5-spec.md) uses 1280 × 720 pixels in landscape mode and 720 × 1280 pixels in portrait mode.
 
 | Design | Main display | Purpose |
 | --- | --- | --- |
@@ -51,7 +51,7 @@ Press **B** in the browser to replay the animation with sound. The device plays 
 
 ## Earlier prototype timing and sound
 
-The [33-second walkthrough](ghosttrap-preview.mp4) shows the earlier Trace View prototype. The following controls and times apply to the video.
+An earlier 33-second Trace View prototype walkthrough tested the initial cue timing below before `How to use`, `Delete`, and `GTC2` motion clips were added (see [ghosttrap-boot.mp4](ghosttrap-boot.mp4) for the current startup animation and sound).
 
 | Time | Action |
 | --- | --- |

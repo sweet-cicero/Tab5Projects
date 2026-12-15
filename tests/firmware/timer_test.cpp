@@ -53,6 +53,11 @@ const tab5_storage_state_t *tab5_storage_get_state() {
     static tab5_storage_state_t p{};
     return &p;
 }
+const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
+    static tab5_grove_ghost_state_t g{};
+    return &g;
+}
+void tab5_grove_ghost_arm_tripwire(bool) {}
 void tab5_audio_play_sfx(tab5_sfx_t) {}
 void tab5_audio_play_tone(uint16_t, uint16_t) {}
 // Only a transfer that covers the timer can change its visible value.
@@ -84,13 +89,14 @@ void bm_vline(int16_t, int16_t, int16_t, uint16_t) {}
 int32_t bm_sin_q14(int) { return 0; }
 int32_t bm_cos_q14(int) { return 0; }
 int16_t bm_text_width(const char *, BmFontId) { return 0; }
-void bm_draw_string(int16_t x, int16_t y, const char *str, uint16_t color, uint16_t, BmFontId font, BmTextAlign) {
+void bm_draw_string(int16_t x, int16_t y, const char *str, uint16_t color, uint32_t, BmFontId font, BmTextAlign) {
     labels[str] = {x, y, color};
     if (font == BM_FONT_40 && strchr(str, ':'))
         snprintf(timer, sizeof(timer), "%s", str);
     if (strstr(str, "could not save the limits")) saveError = true;
 }
 const char *ui_review_help(int) { return nullptr; }
+bool ui_review_busy() { return false; }
 bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
 void ui_review_open(bool) {}
 void ui_review_close() {}
@@ -130,6 +136,7 @@ bool setThresholds(const Thresholds &limits) {
     return true;
 }
 void stop() { ++stops; }
+void refresh() {}
 int sessionCount() { return 0; }
 bool session(int, Session &) { return false; }
 bool testSensors() { return true; }
@@ -240,8 +247,10 @@ static void checkTopics() {
         assert(labels.count("How to use"));
         checkLesson(guidePages[i], i == 5);
         if (i == 0) {
-            assert(labels.count("Score") && labels.count("Voice") && labels.count("Radio"));
-            assert(!labels.count("PKE") && !labels.count("EVP") && !labels.count("RF"));
+            assert(labels.count("Home") && labels.count("PKE") && labels.count("EVP") &&
+                   labels.count("Music") && labels.count("Cam") && labels.count("RF") &&
+                   labels.count("Port A"));
+            assert(!labels.count("Score") && !labels.count("Voice") && !labels.count("Radio"));
         }
         if (i == 19) assert(labels.count("Optional sensor") && !labels.count("EMF meter"));
         if (i == 21) assert(labels.count("Optional U172 doorway sensor"));
@@ -352,7 +361,7 @@ static void checkToolHelp() {
     tab5_ui_update();
     tapLabel("HELP");
     tapLabel("Next");
-    assert(labels.count("If you have a U016 thermal camera,"));
+    assert(labels.count("If you have an optional U016 thermal camera,"));
     tapLabel("Next");
     assert(labels.count("Set up the tripod"));
     assert(labels.count("The adult fits the tripod screw there."));
@@ -382,17 +391,17 @@ static void checkPortHelp() {
     tapLabel("HELP");
     assert(labels.count("Port A sensors are optional."));
     tapLabel("Next");
-    assert(labels.count("If you have a magnetic sensor,"));
-    assert(labels.count("Keep it away from magnets."));
     assert(labels.count("The electromagnetic field (EMF) meter"));
+    assert(labels.count("Keep the sensor still and away from metal."));
+    assert(labels.count("a magnet, speaker, or spinning fan!"));
     tapLabel("Next");
-    assert(labels.count("If you have a U016 thermal camera,"));
+    assert(labels.count("If you have an optional U016 thermal camera,"));
     assert(labels.count("A heat map shows warm and cool spots."));
     tapLabel("Next");
-    assert(labels.count("If you have a U028 non-contact infrared (NCIR)"));
+    assert(labels.count("If you have an optional U028 non-contact"));
     assert(labels.count("to check the temperature of one spot."));
     tapLabel("Next");
-    assert(labels.count("If you have a U172 doorway sensor,"));
+    assert(labels.count("If you have an optional U172 doorway sensor,"));
     assert(labels.count("It measures the time of flight (ToF) of light."));
     tapLabel("Done");
     assert(ui_get_active_screen() == TAB5_SCREEN_GROVE);

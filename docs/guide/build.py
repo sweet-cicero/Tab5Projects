@@ -1,8 +1,10 @@
 """Build the US Letter edition with the original artwork and native Trace View screens."""
+import io
 import os
 from functools import lru_cache
 from pathlib import Path
 
+from PIL import Image
 from reportlab import rl_config
 from reportlab.lib.colors import HexColor
 from reportlab.lib.utils import ImageReader
@@ -16,11 +18,33 @@ rl_config.useA85 = False
 OUT = HERE.parents[1] / "output/pdf/Ghost-Trap-Field-Guide.pdf"
 OUT.parent.mkdir(exist_ok=True, parents=True)
 FONT = Path(os.getenv("GUIDE_FONTS", "/usr/share/fonts/TTF"))
+
+
+def find_font(*candidates):
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return str(candidate)
+    raise FileNotFoundError(f"Missing required guide font; checked: {[str(p) for p in candidates if p]}")
+
+
 for name, file in {
     "R": "OpenSans-Regular", "B": "OpenSans-Bold", "X": "OpenSans-ExtraBold",
-    "C": "OpenSans-CondensedExtraBold", "M": "JetBrainsMonoNerdFont-Bold",
+    "C": "OpenSans-CondensedExtraBold",
 }.items():
-    pdfmetrics.registerFont(TTFont(name, str(FONT / (file + ".ttf"))))
+    pdfmetrics.registerFont(TTFont(name, find_font(
+        FONT / (file + ".ttf"),
+        Path("/usr/share/fonts/TTF") / (file + ".ttf"),
+        Path("/usr/share/fonts/open-sans") / (file + ".ttf"),
+    )))
+
+pdfmetrics.registerFont(TTFont("M", find_font(
+    os.getenv("GUIDE_MONO_FONT"),
+    Path("/usr/share/fonts/ttf-ia-writer/iAWriterMonoS-Bold.ttf"),
+    Path("/usr/share/fonts/liberation/LiberationMono-Bold.ttf"),
+    Path("/usr/share/fonts/noto/NotoSansMono-Bold.ttf"),
+    FONT / "JetBrainsMono-Bold.ttf",
+    FONT / "JetBrainsMonoNerdFont-Bold.ttf",
+)))
 c = Canvas(str(OUT), pagesize=(612, 792), invariant=1, pageCompression=1, lang="en-US")
 c.setTitle("Ghost Trap | Field guide for the M5Stack Tab5")
 c.setAuthor("Official DON-tech")
@@ -40,7 +64,7 @@ def width(s, f, size):
 
 def label(x, y, s, size=13, f="R", color=ink, align="left", limit=None):
     if limit and width(s, f, size) > limit + .2:
-        print("Wide", n, round(width(s, f, size) - limit), s)
+        raise ValueError(f"Wide text on page {n} (+{width(s, f, size) - limit:.1f} pt): {s!r}")
     c.setFillColor(HexColor(color))
     c.setFont(f, size)
     draw = {"left": c.drawString, "center": c.drawCentredString, "right": c.drawRightString}
@@ -83,7 +107,7 @@ def para(x, y, w, s, size=13.4, leading=19.8, f="R", color=ink, lines=0):
                 row = trial
         rows.append(row)
     if lines and len(rows) > lines:
-        print("Tall", n, len(rows), lines, s[:42])
+        raise ValueError(f"Tall paragraph on page {n} ({len(rows)} > {lines} lines): {s[:60]!r}")
     for i, row in enumerate(rows):
         label(x, y+leading*i, row, size, f, color, limit=w)
     return y + len(rows)*leading
@@ -107,7 +131,7 @@ def steps(y, items, start=1, x=X, w=W, gap=10, size=13.3, lead=19, bottom=None):
         num(x, y, i+start)
         y = para(x+34, y, w-34, text, size, lead) + gap
     if bottom and y-gap-lead > bottom:
-        print("Long steps", n, round(y-gap-lead-bottom), items[0])
+        raise ValueError(f"Long steps on page {n} (+{y-gap-lead-bottom:.1f} pt): {items[0][:60]!r}")
     return y
 
 
@@ -118,12 +142,44 @@ def note(title, text, y=624, warm=False, size=13.2):
     label(X+16, y+24, title, 14.5, "X", color, limit=W-28)
     end = para(X+16, y+46, W-32, text, size, 18.5)
     if end-18.5 > 705:
-        print("Long note", n, title)
+        raise ValueError(f"Long note on page {n}: {title!r}")
+
+
+def to_rgb_jpeg_reader(img, cache_name, quality=80):
+    if img.mode != "RGB":
+        bg = Image.new("RGB", img.size, (255, 255, 255))
+        if "A" in img.getbands():
+            bg.paste(img, mask=img.getchannel("A"))
+        else:
+            bg.paste(img)
+        img = bg
+    buf = io.BytesIO()
+    buf.name = cache_name
+    img.save(buf, format="JPEG", quality=quality, optimize=True)
+    buf.seek(0)
+    reader = ImageReader(buf)
+    reader.fileName = cache_name
+    return reader
 
 
 @lru_cache(None)
 def source(name):
-    return ImageReader(str(HERE / name))
+    path = HERE / name
+    if path.suffix.lower() == ".webp":
+        with Image.open(path) as img:
+            return to_rgb_jpeg_reader(img.copy(), f"photo-{name}.jpg", quality=82)
+    return ImageReader(str(path))
+
+
+@lru_cache(None)
+def art_source(name, index):
+    with Image.open(HERE / f"art/{name}.png") as img:
+        if index is not None:
+            a, b = 627 * (index % 2), 627 * (index // 2)
+            tile = img.crop((a, b, a + 627, b + 627))
+        else:
+            tile = img.copy()
+        return to_rgb_jpeg_reader(tile, f"art-{name}-{index}.jpg", quality=78)
 
 
 def pic(name, x, y, w, ht, crop=None, outline=None):
@@ -150,11 +206,13 @@ def pic(name, x, y, w, ht, crop=None, outline=None):
 
 
 def art(name, x, y, w, ht, index=None):
-    area = None
-    if index is not None:
-        a, b = 627*(index % 2), 627*(index // 2)
-        area = (a, b, a+627, b+627)
-    return pic("art/"+name+".png", x, y, w, ht, area)
+    src = art_source(name, index)
+    sw, sh = src.getSize()
+    k = min(w / sw, ht / sh)
+    pw, ph = sw * k, sh * k
+    left, top = x + (w - pw) / 2, y + (ht - ph) / 2
+    c.drawImage(src, left, 792 - top - ph, pw, ph)
+    return left, top, k
 
 
 def screen(name, x=X, y=126, w=W, crop=None):
@@ -230,7 +288,7 @@ def sequence(y, *names):
             x += 28
         x = key(x, y, s, teal if i == len(names)-1 else navy)
     if x > 571:
-        print("Wide path", n, names)
+        raise ValueError(f"Wide sequence path on page {n}: {names!r}")
 
 
 page("Ghost Trap field guide", "", "")
@@ -280,7 +338,7 @@ for i, (image, scene, heading, theory, observation) in enumerate([
      "The camera checks which parts of the picture change. Motion shows how much changed. Brightness tells you how light the picture was. A passing car can make both numbers jump."),
     ("sensors", 1, "A step through the door",
      "A hunter who spots a shadow might wonder if something crossed the doorway.",
-     "If you have a U172 doorway sensor, aim it across the door. A book in its path gives a shorter distance. A shadow changes the picture but can leave the distance the same."),
+     "If you have an optional U172 doorway sensor, aim it across the door. A book in its path gives a shorter distance. A shadow changes the picture and leaves the distance the same."),
 ]):
     top = 144+158*i
     if i:
@@ -298,17 +356,17 @@ tag(42, 158, "The cold spot theory", gold)
 para(42, 191, 275, "Some hunters think a ghost could borrow heat from nearby objects. If that happened, a patch of wall might cool down just as a knock sounded.", 13.9, 20.2, lines=6)
 para(42, 318, 275, "A cold window can cool a wall too. Check the same spot on a quiet night.", 13, 18.8, "B", teal, 3)
 rule(42, 379, 570, 379)
-pair(411, "Heat on a surface", "If you have a U016 thermal camera, look for cool patches. If you have a U028 non-contact infrared (NCIR) thermometer, check one spot before and after you touch it.", False, 12.9, 7)
+pair(411, "Heat on a surface", "If you have an optional U016 thermal camera, look for cool patches. With an optional U028 non-contact infrared (NCIR) thermometer, check one spot before and after a touch.", False, 12.9, 7)
 pair(411, "Power in a battery", "Some stories say a spirit borrows battery power. Power drain shows how much power the Tab5 uses. Chip temperature tells you how warm the tablet gets inside as it works.", True, 12.9, 7)
 rule(42, 566, 570, 566)
 h(42, 596, "Signals you can’t see", 17)
 para(42, 625, W, "Some hunters think a visitor can disturb radio signals. Radio frequency (RF) tells how fast a wave repeats. Nearby devices can change Wi-Fi and Bluetooth Low Energy (BLE) signals.", 13.3, 19, lines=3)
-para(42, 684, W, "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Even turning the sensor can change the reading.", 13.3, 19, lines=2)
+para(42, 684, W, "With an optional magnetic sensor (or Bench sim), try the electromagnetic field (EMF) meter. Move it near a speaker or running fan to see it rise.", 13.3, 19, lines=2)
 
 
 page("A shadow at seven", "Introduction", "Here’s how one hunt might go. These are example readings.")
 tag(42, 155, "Before the shadow")
-para(42, 182, W, "Aim the camera at the door. If you have a U172 doorway sensor, aim it across the opening. Here, the far side is 900 millimeters (mm) away. You can try the curtain test with just the tablet.", 13.6, 20, lines=3)
+para(42, 182, W, "Aim the camera at the door. You can try the curtain test with just the tablet (no add-on needed!). Here an optional U172 doorway sensor also watches a 900 millimeter (mm) opening.", 13.6, 20, lines=3)
 box(42, 243, W, 32, navy, 4)
 for x, name in [(55, "What happened"), (254, "Motion"), (395, "Distance")]:
     label(x, 264, name, 12.7, "B", white)
@@ -398,9 +456,9 @@ for i, (dest, title) in enumerate([
     (11, "Find the card and ports"), (12, "Set up the tripod"), (13, "Find the controls on Home"),
     (14, "Set the timer and files"), (15, "Try a one-minute hunt"), (16, "Open or delete a finding"),
     (17, "Play sound and view photos"), (18, "Follow a motion trail"), (19, "Read two clues together"),
-    (20, "Plan a longer hunt"), (21, "Try the extra tools"), (24, "Connect a Port A sensor"),
-    (25, "If you have a thermal camera"), (26, "If you have a doorway sensor"), (27, "If you have a spot thermometer"),
-    (28, "Read a Port A finding"), (29, "Explore ghost lore"), (33, "Get the card ready"),
+    (20, "Plan a longer hunt"), (21, "Try the extra tools"), (24, "Optional Port A sensors"),
+    (25, "Optional U016 thermal camera"), (26, "Optional U172 doorway sensor"), (27, "Optional U028 thermometer"),
+    (28, "Optional Port A findings"), (29, "Explore ghost lore"), (33, "Get the card ready"),
     (35, "Copy a hunt in Windows"), (37, "Copy a hunt in Linux"), (39, "Play a file on a computer"),
     (40, "Read the log"), (42, "Fix a problem"), (44, "Write in the hunt log"),
 ]):
@@ -424,7 +482,7 @@ for a, title in [(346, "Power"), (472, "USB-A"), (619, "USB-C"), (745, "Headphon
     rule(px, 266, px, 298, color, 1.3)
     dot(px, 266, 3, color)
     label(px, 315, title, 11.2, "B", color, "center")
-para(42, 354, W, "Ask a grown-up to check the power. If you have an extra sensor, use the red Port A socket. See page 24.", lines=2)
+para(42, 354, W, "Ask a grown-up to check the power. Leave the red Port A socket empty at first—it is only for optional future add-on sensors. See page 24.", lines=2)
 rule(42, 403, 570, 403)
 tag(42, 437, "Tiny Secure Digital memory card (microSD) slot")
 x, y, k = pic("photos/C145_11.webp", 42, 459, 528, 71, (88, 534, 1091, 668))
@@ -515,7 +573,7 @@ page("Open a finding", "Review", "Our hunt began at 19:31:00. At 19:31:10, the w
 screen("review", y=140)
 steps(468, ["Tap Last capture for the newest hunt. Or tap Review and pick a start time.",
             "Tap the Motion row for your wave. Tap Timeline. A diamond marks each clue.",
-            "Tap Star. Tap Starred to see your picks. Stars clear when you switch hunts."],
+            "Tap Star to bookmark a clue. Tap Starred to see your picks. Saved hunts keep your stars on the card."],
       gap=11, size=12.7, lead=17.5, bottom=565)
 rule(42, 567, 570, 567)
 screen("delete-finding", 43, 587, 164, (273, 105, 1007, 673))
@@ -576,15 +634,15 @@ def tools(title, sub, items, tip, msg):
 
 
 tools("Watch and listen", "An electronic voice phenomenon (EVP) is a mystery voice in a recording.", [
-    ("pke-meter", "A sensor score", "In stories, psychokinetic energy (PKE) moves things. Tap PKE Meter. Tap Zero. Move a book past the lens. Tap Hold to pause. Tap Resume for new readings. Geiger clicks faster as the score rises.",
+    ("pke-meter", "A sensor score", "In stories, psychokinetic energy (PKE) moves things. Tap PKE Meter. Tap Zero. Move a book past the lens. Tap Hold to pause, or Resume for new readings. Turn Geiger off to Geiger on for faster clicks as the score rises.",
      "The score is 36 out of 100. Peak shows the highest score so far."),
-    ("evp-lab", "EVP Lab", "Ask before you record. Tap Record 5 s. Hum a low note. Then hum a high note. Tap Play 1x. Write what you hear. Try Play 0.5x. Reverse plays the sound backward.",
+    ("evp-lab", "EVP Lab", "Ask before you record. Tap Record 5 s. Hum a low note, then a high note. Try Play 1x, Play 0.5x and Reverse. Browse saved clips to replay older tests. Headphones unlock Headphone boost off and on.",
      "High notes leave marks near the top. Loud notes leave bright marks."),
 ], "Listen like a partner", "Write your answers before you share them. A word that appears only in reverse can come from the way the sound plays.")
 
 
 tools("Catch a wave or a shake", "Ask everyone first. Both tools can take a photo.", [
-    ("trap-cam", "Trap Cam", "Use Live view to aim. Motion glow marks changes. Motion only hides the room. Red night still needs light. Tap Take photo for one shot. Or tap Arm trap. Keep Trap Cam open.",
+    ("trap-cam", "Trap Cam", "Use Live view to aim. Motion glow marks changes. Motion only hides the room. Red night tints the camera view. Tap Take photo or Arm trap. Tap any of the four photo thumbnails to inspect it full-size.",
      "At 20% motion, the armed trap takes a photo. Tap Disarm to stop."),
     ("music-box", "Music Box", "Set the tablet on a steady table. Choose Medium. Tap Arm music box. Wait three seconds. Tap the table gently. A strong tap can start a chime and a photo. Tap Disarm to stop.",
      "A 102 mg peak is above the Medium limit of 45 mg."),
@@ -594,12 +652,12 @@ tools("Catch a wave or a shake", "Ask everyone first. Both tools can take a phot
 tools("Check nearby signals", "Radio frequency (RF) tells how fast radio waves repeat.", [
     ("rf-drain", "RF & Drain", "Use Internal 3D. To check signals at 2.4 gigahertz (GHz), tap Rescan 2.4 GHz. Wait for Wi-Fi. Tap Lock baseline. Scan again. Watch the power use. Move a nearby device. Try one more scan.",
      "The signal changed by 1 decibel (dB). The tablet uses 3137 milliwatts (mW)."),
-    ("port-a", "Magnetic changes", "If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Keep the sensor still. Tap Zero magnetic field. Turn the sensor to see how much a turn changes the reading.",
-     "The magnetic field changed by 10.4 milligauss (mG)."),
-], "Know which number to use", "Chip temperature tells you how warm the tablet gets inside. If you have a thermal camera or a spot thermometer, use it to check a wall.")
+    ("port-a", "Optional Port A", "Port A sensors are optional (leave Port A empty at first, or tap Bench sim to practice!). With an optional magnetic sensor, tap Zero magnetic field and move near a speaker or fan to watch the electromagnetic field (EMF) rise.",
+     "Practice or optional sensor: 10.4 milligauss (mG)."),
+], "Know which number to use", "Chip temperature tells you how warm the tablet gets inside. Optional Port A thermal add-ons (or Bench sim practice) check wall surfaces.")
 
 
-page("Connect to Port A", "Optional sensors", "If you have an extra sensor, ask a grown-up to help. Use one at a time.")
+page("Connect to Port A", "Optional sensors", "Optional future add-on sensors (not needed at first! Use one at a time).")
 tag(42, 154, "Tab5 edge")
 tag(391, 154, "Sensor end")
 pic("photos/C145_10.webp", 42, 166, 286, 124, (653, 516, 1007, 667))
@@ -616,16 +674,16 @@ steps(368, ["Turn the tablet off. Find the red socket beside the round headphone
             "Fit the other plug into the red socket on the sensor. Keep the cable loose."],
       x=291, w=279, gap=9, size=12.4, lead=17.1, bottom=534)
 rule(42, 548, 570, 548)
-for i, (model, name) in enumerate([("U016", "Thermal camera"), ("U172", "Doorway sensor"), ("U028", "Thermometer")]):
+for i, (model, name) in enumerate([("U016", "Optional thermal"), ("U172", "Optional doorway"), ("U028", "Optional spot IR")]):
     x = 46+177*i
     pic("photos/"+model+"_03.webp", x, 558, 74, 84, (120, 129, 679, 667))
     label(x+80, 594, model, 14, "M", navy)
     label(x+80, 614, name, 10, "B", teal)
-para(42, 672, W, "Turn the tablet on. Tap Port A. Turn Bench sim off. Tap the tool for your sensor. Look for Connected. If a plug resists, stop. Check the ridges.", 13.1, 19, lines=3)
+para(42, 672, W, "No add-on yet? Leave Port A empty and tap Bench sim to practice! With an optional sensor connected, keep Bench sim off, tap its tab (in portrait view, all three stack) and check Sensor connected.", 13, 18.8, lines=3)
 
 
 def sensor_page(title, sub, model, mode, shot, scenes, actions, tip, msg):
-    page(title, "Port A   /   "+model, sub)
+    page(title, "Optional Port A   /   "+model, sub)
     if model == "U016":
         pic("photos/U016_06.webp", 43, 135, 77, 79, (253, 126, 520, 419))
     else:
@@ -645,9 +703,9 @@ def sensor_page(title, sub, model, mode, shot, scenes, actions, tip, msg):
     note(tip, msg, 621)
 
 
-sensor_page("See a warm hand", "If you have a U016 thermal camera, try making a heat map.",
+sensor_page("See a warm hand", "If you have an optional U016 thermal camera, try making a heat map.",
             "U016", "Thermal sensor", "u016", [0], [
-    "Connect the camera as shown. Tap Port A. Tap Thermal sensor.",
+    "Connect the optional camera (or turn Bench sim on to practice). Tap Port A. Tap Thermal sensor.",
     "Aim at a wall. Hold up a hand. Read the temperature in degrees Celsius (°C).",
     "Move your hand slowly. Watch the yellow patch move across the heat map.",
     "For a second test, take your hand away. Watch the patch disappear.",
@@ -655,27 +713,27 @@ sensor_page("See a warm hand", "If you have a U016 thermal camera, try making a 
     "The lowest spot reads 20.9 °C. The yellow hand is warmer. Capture keeps the lowest and highest readings each second. You see the map only during the live test.")
 
 
-sensor_page("Watch a doorway", "If you have a U172 doorway sensor, try the book test.",
+sensor_page("Watch a doorway", "If you have an optional U172 doorway sensor, try the book test.",
             "U172", "Tripwire", "tripwire-crossing", [1], [
-    "Ask first. Tripwire can sound an alarm and take a photo. Have a grown-up place the tablet and cable outside the path.",
+    "Ask first. Optional Tripwire can sound an alarm and take a photo. Have a grown-up keep cables outside the path.",
     "Aim the two small windows across the doorway. Tap Port A. Tap Tripwire. Start at 400 millimeters (mm) or more.",
     "Tap Arm tripwire. Hold a book partway across the opening. Look for Crossing detected. Tap Disarm tripwire. Move the book away.",
 ], "Example   /   The book comes closer",
     "The far side was 1250 mm away. The book was 550 mm away. That is 700 mm closer. A door that swings open can make the distance change too.")
 
 
-sensor_page("Find a warm spot", "If you have a U028 non-contact infrared (NCIR) thermometer, try a book.",
+sensor_page("Find a warm spot", "If you have an optional U028 non-contact infrared thermometer, try a book.",
             "U028", "Thermal sensor", "u028", [2, 3], [
-    "Tap Port A. Tap Thermal sensor. Aim the silver end at a book. Hold the sensor close to the cover.",
+    "With the optional U028 connected, tap Port A, then Thermal sensor. Hold the silver end close to a book cover.",
     "Write down Object temperature. Rest a hand on the cover for one minute.",
     "Lift your hand. Aim at the same spot from the same distance. Write down the new number. Check again after another minute.",
 ], "Example   /   The book keeps some heat",
     "The cover reads 26.7 °C. Ambient reads 22.4 °C near the sensor. Compare the cover with its first reading. A warm spot can last after a hand moves.")
 
 
-page("Read a Port A finding", "Port A", "If you have a U172 doorway sensor, try a hunt with the alarm off.")
+page("Read a Port A finding", "Optional Port A", "If you have an optional U172 doorway sensor, try a hunt with the alarm off.")
 screen("port-findings", y=141)
-steps(473, ["Turn Bench sim off. Check for Connected. Go to Home. Tap Arm all sensors. Keep the view clear for at least three seconds.",
+steps(473, ["Keep Bench sim off and check for Sensor connected. Go to Home. Tap Arm all sensors. Keep the view clear for at least three seconds.",
             "Open Review. Tap Port A if you see it. Time of flight (ToF) tells how long light takes to go out and back. The tablet uses that time to find the distance.",
             "Tap All readings to check any second. A missing sensor name means the tablet has no reading from that sensor for that second."],
       size=12.9, lead=18, gap=10, bottom=605)
@@ -711,17 +769,17 @@ story("A shadow in the doorway", "If the picture changes, see whether the distan
      "A moving shape can leave a path on the grid. Move a book across the camera view. Then hold the book out of view and let only its shadow cross. Compare the two replays. Both can show a path."),
     ("Brightness   /   A mysterious flash",
      "Some stories describe floating lights. Brightness tells you how light the picture is. A passing car can light up a wall. Close the curtains and try again. A flash can make many motion squares light up together."),
-    ("Tripwire   /   An unseen visitor",
-     "If you have a U172 doorway sensor, try the book test on page 26. The sensor times a pulse of light. The light returns sooner when the book is closer. A door swinging open can cause the same drop."),
+    ("Optional Tripwire   /   An unseen visitor",
+     "You only need the camera for doorway hunts! If you have an optional U172 doorway sensor (or try Bench sim), see page 26. A book or swinging door makes the light pulse return sooner."),
 ])
 
 
 story("Where did the heat go?", "A cold patch, a warm mark and a hot chip tell three different stories.", 2,
       "One ghost story says a spirit borrows heat to make a sound or move. That’s why some hunters look for a cold spot just when they hear a knock.", [
-    ("Thermal camera   /   A cold spot",
-     "If you have a U016 thermal camera, compare the wall near a window with the wall farther away. A cool patch that stays beside the glass may be a cold part of the wall. The camera checks surfaces."),
-    ("Spot thermometer   /   A warm touch",
-     "Some hunters look for heat where a ghost might have touched an object. If you have a U028 non-contact infrared thermometer, try page 27. See how long the book takes to cool after you lift your hand."),
+    ("Optional thermal camera   /   A cold spot",
+     "If you have an optional U016 thermal camera (or try Bench sim), compare the wall near a window with the wall farther away. A cool patch beside the glass is an ordinary cold wall surface."),
+    ("Optional spot thermometer   /   A warm touch",
+     "Some hunters look for heat where a visitor might have touched an object. If you have an optional U028 non-contact infrared thermometer, try page 27 to time how long a handprint lasts."),
     ("Chip temperature   /   A warm tablet",
      "A hunter who suspects a warm spot needs to know where the heat came from. The chip is the tiny computer inside the tablet. Compare its reading at startup and later. A busy chip can warm up in a cool room."),
 ])
@@ -733,8 +791,8 @@ story("The curious case of the signal", "Try these tests with the tablet in the 
      "Wi-Fi and Bluetooth Low Energy (BLE) use radio waves. The counts tell you how many networks and devices a scan found. Move a nearby device. Scan again. A change in dB can mean a stronger or weaker signal."),
     ("Power drain   /   A hungry battery",
      "One idea is that a spirit takes power from a battery. The tablet shows its own power use in milliwatts, or mW. Compare readings before and after a scan. A busy tablet can use more power all by itself."),
-    ("Magnetic changes   /   An invisible field",
-     "Some hunters think a ghost can disturb a magnetic field. If you have a magnetic sensor, try the electromagnetic field (EMF) meter. Set zero. Turn the sensor. Even a turn can change the number."),
+    ("Optional EMF add-on   /   An invisible field",
+     "Some hunters think a ghost disturbs a magnetic field. With an optional Port A magnetic sensor (or Bench sim), open the electromagnetic field (EMF) meter, tap Zero magnetic field, and test near a speaker or fan."),
 ])
 
 
@@ -776,8 +834,8 @@ filetree(145)
 h(42, 389, "Follow the tap at 19:31:30")
 para(42, 418, W, "The hunt began at 19:31:00. The tap came 30 seconds later. The file name uses five digits for the seconds. The folder uses eight digits for the session.", lines=3)
 sequence(479, "GT", "00000003", "M00", "00030.WAV")
-para(42, 546, W, "The Tab5 calls the card /sdcard. Your computer shows a drive or card name instead. Skip /sdcard. The folders after it are the same.", 13, 19, lines=3)
-note("Example   /   A longer hunt", "Each M folder covers ten minutes. At 10 minutes and 10 seconds, the elapsed time is 610 seconds. Open M01. Look for 00610.WAV.", 614)
+para(42, 546, W, "The Tab5 calls the card /sdcard. Manual EVP Lab clips (/sdcard/EVP_*.WAV) and Trap Cam photos (/sdcard/EVID_*.BMP) sit at the card root outside GT.", 12.9, 18.6, lines=3)
+note("One-click folder reader or manual lookup", "GhostTrap.html and tools/motion-viewer.html open hunt folders directly. Manually, each M folder covers 10 minutes: 610 seconds is in M01 as 00610.WAV.", 614)
 
 
 def shortcut(y, a, b, meaning):
@@ -800,7 +858,7 @@ computer("Copy a hunt in Windows", "Windows 11   /   1 of 2",
     "Plug in the reader. Press the Windows key and E together. File Explorer opens.",
     "Click This PC on the left. Under Devices and drives, find the new card. Check its size with a grown-up.",
     "Double-click the card. Look for a folder named GT. If you do not see GT, check that you opened the card.",
-    "Click GT once. Press Ctrl and C together. This copies the whole folder, including sound clips and photos.",
+    "Select GT (hold Ctrl to include any EVP_*.WAV or EVID_*.BMP files at the top of the card). Press Ctrl and C together to copy them.",
     "Click Documents on the left. If Documents syncs online, ask a grown-up to choose a private folder on the computer.",
     "Click New. Select Folder. Type Hunt 01. Press Enter. If the name is in use, choose a new number.",
     "Double-click Hunt 01. Press Ctrl and V together. Let the copy finish.",
@@ -827,7 +885,7 @@ computer("Copy a hunt in Linux", "Linux   /   1 of 2",
          ("Ctrl", "C", "Copy the selected folder."), [
     "Plug in the reader. Open your file manager from the applications menu.",
     "Look in the left sidebar. In Dolphin or Thunar, look under Devices. Click the card name or size. Ask a grown-up to check the size.",
-    "Look for the GT folder. Click GT once. Press Ctrl and C together. This copies all the hunts.",
+    "Select the GT folder (plus any root EVP_*.WAV or EVID_*.BMP files you recorded outside a hunt). Press Ctrl and C together to copy them.",
     "Click Home on the left. Choose a private folder on the computer. Keep the copy out of shared folders.",
     "Right-click an empty space. Choose New Folder or Create New, then Folder. Type Hunt 01. Press Enter.",
     "Open Hunt 01. Press Ctrl and V together. Wait for the copy to finish. A folder named GT should appear.",
@@ -860,21 +918,21 @@ rule(42, 410, 570, 410)
 h(42, 447, "Photo")
 steps(478, ["For the wave, double-click 00010.BMP. If a list appears, choose Photos in Windows or an image viewer in Linux.",
             "Zoom in on the edges. Check for a hand or a shadow. Compare the picture with the Motion replay on the Tab5."], start=4, gap=11, bottom=596)
-note("Motion replay on Windows or Linux", "Open motion-viewer.html in a browser. Click Open RGB file. Select 00010.RGB and any matching hourly parts (.RG1 to .RG8) together. Click Play. Only older clips need Add GRD file for trails.", 576, size=12.8)
-viewer = "Download the offline viewer from the GhostTrap project"
-label(58, 697, viewer, 11.3, "B", teal)
-end = 58 + width(viewer, "B", 11.3)
+note("Motion replay on Windows or Linux", "Open local tools/motion-viewer.html in a browser (Ctrl+O). Click Open hunt folder, or click Open clip or GRD for a standalone .GRD grid or 00010.RGB (plus .RG1 to .RG8). Only older clips need Add GRD file.", 576, size=12.6)
+viewer = "Get tools/motion-viewer.html on GitHub (download ZIP or Save Link As)"
+label(58, 697, viewer, 11.1, "B", teal)
+end = 58 + width(viewer, "B", 11.1)
 rule(58, 700, end, 700, teal, .65)
-c.linkURL("https://github.com/sweet-cicero/Tab5Projects/raw/refs/heads/GhostTrap/tools/motion-viewer.html",
+c.linkURL("https://github.com/sweet-cicero/Tab5Projects",
           (58, 88, end, 109), relative=0, thickness=0)
 
-page("Read the log", "Computer   /   LOG.CSV", "A log is a list of readings. Use the copy inside your session folder.")
-h(42, 157, "Quick look with a grown-up", 18)
+page("Read the log", "Computer   /   LOG.CSV", "GhostTrap.html opens LOG.CSV in one click, or inspect the text directly.")
+h(42, 157, "One-click browser view or quick text look", 18)
 steps(191, [
-    "Right-click LOG.CSV. Select Open with. On Windows, choose Notepad. On Linux, choose a text editor such as Text Editor or Kate.",
-    "Find the start time on the first line. The next line names the columns. A comma separates each value from the next one.",
-    "Look at the first number on each line. That’s the number of seconds since this session started. Find 30 for the tap. Close without saving.",
-], gap=10, size=13, lead=18.5, bottom=344)
+    "For a 1-click view with zero math, open GhostTrap.html (or tools/motion-viewer.html) and select Open Tab5 SD folder or LOG.CSV.",
+    "To inspect raw text, right-click LOG.CSV and select Open with (Notepad on Windows, or Text Editor / Kate on Linux).",
+    "Line 1 shows the start time, line 2 names the columns, and the first number on each row is seconds since start. Close without saving.",
+], gap=10, size=12.9, lead=18.2, bottom=344)
 rule(42, 361, 570, 361)
 h(42, 398, "Easier to read in a grid", 18)
 steps(430, [
@@ -898,10 +956,10 @@ columns = [
     ("L", "peak", "The combined score from 0 to 100."),
     ("M / N / O", "grid / bmp / wav", "A 1 marks a saved grid, photo or sound clip."),
     ("P", "findings", "Total findings so far in this session."),
-    ("Q / R", "cool / warm", "If you have a thermal camera, divide both by 10 for °C."),
-    ("S", "spot_C10", "If you have a spot thermometer, divide by 10 for °C."),
-    ("T", "distance_mm", "If you have a doorway sensor, read millimeters here."),
-    ("U", "crc32", "A cyclic redundancy check helps spot a damaged row."),
+    ("Q / R", "cool / warm", "Optional Port A thermal camera: divide by 10 for °C."),
+    ("S / T", "spot / dist", "Optional spot IR (°C x 10) & doorway distance (mm)."),
+    ("U", "emf_mG", "Optional Port A magnetic sensor: milligauss (0 if empty)."),
+    ("V", "crc32", "A cyclic redundancy check helps spot a damaged row."),
 ]
 for i, (letter, name, meaning) in enumerate(columns):
     top = 139+i*27
@@ -911,7 +969,7 @@ for i, (letter, name, meaning) in enumerate(columns):
     label(118, top+17.8, name, 10.6, "M", navy)
     label(235, top+17.8, meaning, 10.4, "R", ink, limit=331)
 tag(42, 570, "Add the sensor codes in columns B and C")
-para(42, 594, W, "Sound 1   /   Vibration 2   /   Motion 4   /   Wi-Fi 8   /   BLE 16\nOptional   /   Thermal camera 32   /   Spot thermometer 64   /   Doorway sensor 128", 12.3, 18, "B", navy, 2)
+para(42, 594, W, "Sound 1   /   Vibration 2   /   Motion 4   /   Wi-Fi 8   /   BLE 16\nOptional   /   Thermal 32   /   Spot IR 64   /   Doorway 128   /   EMF 256", 12.2, 18, "B", navy, 2)
 note("Example   /   The tap at 30 seconds", "If C is 3, Sound and Vibration reached their limits together. Add 1 and 2 to get 3. If O is 1, look for 00030.WAV in M00.", 634, size=12.4)
 
 
@@ -922,7 +980,7 @@ for i, (name, reply) in enumerate([
     ("No findings", "Tap All readings. You now have a quiet test to compare with the next hunt. Try a wider wave. Leave at least eight seconds between tests."),
     ("Too many findings", "Look for fans, pets and flickering lights. On Home, tap Alert limits. Tap + beside the line that jumps too often. Tap Apply."),
     ("No motion clip", "If the hunt has a grid, tap Grid to see four seconds of changes. If you have only a photo and a grid, tap Trails to see changes over the photo. Check Options and free card space."),
-    ("No sensor", "Check the model and cable with a grown-up. Turn Bench sim off. Look for Connected in the right tool. Practice signals stay out of the log."),
+    ("No sensor on Port A", "Port A is optional—leave it empty at first, or turn Bench sim on to practice! With an optional add-on sensor, connect one at a time, keep Bench sim off and look for Sensor connected."),
 ]):
     top = 151+96*i
     rule(42, top-15, 570, top-15)
@@ -934,7 +992,7 @@ page("Notes for grown-ups", "Reference", "Use these checks before a long hunt. L
 for i, (name, body) in enumerate([
     ("Power and privacy", "Start with a supervised short test. Check the tripod and power. Keep cables out of the walkway. Ask everyone before using the camera or microphones. Keep the files private."),
     ("The long hunt", "New motion clips use 160 x 90 pixels at 15 frames per second. Allow about 26 megabytes per minute of motion. Below 11 mebibytes (MiB) free, color recording stops. Below 9 MiB, new media stops. Every eight hours the tablet needs 8 MiB for a new log."),
-    ("Optional sensors", "If you have a U016 thermal camera or a U028 infrared thermometer, a 3 °C change can start a finding. If you have a U172 doorway sensor, a drop below 72% of the starting distance can start one."),
+    ("Optional Port A add-on sensors", "No extra sensors are needed—all core hunts work out of the box, and Bench sim previews Port A tools. With an optional U016 or U028 add-on, a 3 °C change starts a finding; an optional U172 triggers below 72% distance; an optional U134 triggers at 25 mG."),
     ("Pictures and measurements", "The cover and setup page combine photos of the Tab5 and the tripod. The screens show sample readings. The ghost drawings illustrate stories. The sensors cannot identify a ghost."),
 ]):
     y = 154+i*102

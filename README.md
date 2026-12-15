@@ -1,222 +1,158 @@
 # GhostTrap for the M5Stack Tab5
 
-[Open the illustrated print guide](output/pdf/Ghost-Trap-Field-Guide.pdf) · [Read the field guide](docs/ghosttrap-field-guide.md) · [Check results in Windows or Linux](docs/ghosttrap-computer-review.md) · [Compare the six boot screens](mockups/boots.html)
+[Open Donnie's illustrated handbook](output/pdf/Donnies-Ghost-Trap-Manual.pdf) · [Open the illustrated print guide](output/pdf/Ghost-Trap-Field-Guide.pdf) · [Read the field guide](docs/ghosttrap-field-guide.md) · [Review hunts on a computer](docs/ghosttrap-computer-review.md) · [Hardware & card reference](docs/ghosttrap-hardware.md) · [Tab5 pinout & build spec](docs/tab5-spec.md)
 
-[Open Trace View](mockups/index.html#night/home) · [Watch the boot animation with sound](docs/ghosttrap-boot.mp4) · [Read the hardware review](docs/ghosttrap-hardware.md) · [See the motion and sound references](docs/ghosttrap-research.md)
+[Open browser review & simulator](mockups/index.html#night/home) · [Open offline motion viewer](tools/motion-viewer.html) · [Compare boot screens](mockups/boots.html) · [Watch startup animation](docs/ghosttrap-boot.mp4) · [Interface research](docs/ghosttrap-research.md)
 
-GhostTrap has four interactive interface designs. **Home** opens in **Trace View**. The browser simulates the Tab5 sensors and microSD card. **Trap Cam** also has a separate test for a real browser camera.
+**GhostTrap** turns the **M5Stack Tab5** (`ESP32-P4` + `ESP32-C6`) into a kid-friendly scientific mystery and paranormal investigation field kit. Every core ghost-hunting sensor—dual microphones, accelerometer, camera motion grid, 2.4 GHz radio scanner, power/temperature telemetry, speaker, and 3.5 mm headphone jack—is **built right inside the Tab5** (no extra hardware required!). Red Grove **Port A** add-on sensors are **optional future add-ons** (leave Port A empty out of the box, or use built-in **Bench sim** to preview optional tools). GhostTrap logs findings to a microSD card and lets kids and grown-ups test hypotheses together on the tablet or on a computer.
 
-The [Tab5 firmware](firmware) opens **Trace View** after the three-second **Ice Cut** title. The tablet plays the startup sound automatically. On Home, **How to use** starts a 16-step practice hunt. **Ghost lore** explains 12 ghost-hunting beliefs and tests. **Topics** opens 24 illustrated reference lessons. **Help** explains the current screen.
+---
 
-## Use the Tab5
+## 1. Quick Start on the M5Stack Tab5 (For Donnie & Grown-Ups)
 
-1. With the Tab5 off, insert a microSD card. Turn on the Tab5. If Home shows **Check card**, open **Review** and select **Refresh**.
-2. Put the tablet on a steady surface. If you use the [JOBY tripod](docs/ghosttrap-hardware.md#joby-tripod), ask an adult to attach the Tab5. Aim the camera in steady light.
-3. Select **Until I stop** or **Set timer**. The timer accepts one minute to 24 hours.
-4. Ask everyone in the room before you record. Select **Options**. Check **Save motion frames**, **Save photos**, and **Save sound clips**. Tap **Apply**.
-5. Tap **Arm all sensors**. The tablet checks the card before the timer starts.
-6. After 30 seconds, the screen dims. The timer and readings stay current. Tap once to brighten the screen.
-7. To finish early, tap **Stop and save**. Wait for Review. Before you remove the card, turn off the tablet.
+The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and startup sound, then opens **Home** (**Trace View**).
 
-All three recording switches start **ON**. Tap **Apply** to save your choices on the tablet. The tablet keeps them across hunts, restarts and card changes. Tap **Cancel** to discard a change.
+- On **Home's top bar**, tap **How to use** to launch the built-in 16-step **First hunt** tutorial. Inside that guide window, tap **Ghost lore** for 12 ghost-story science experiments or **Topics** for 24 illustrated tool lessons. Tap **Review** for saved hunts, **Help** for the current screen, the **moon** icon for red night vision, or the **padlock** to lock 4-way screen rotation.
 
-A color recording starts up to two seconds before the motion trigger. It continues until motion stays below half the alert limit for two seconds or Capture ends. A person who walks across the room can appear in one recording from start to finish.
+### Run a Timed or Overnight Capture
 
-To keep only readings and short motion grids, turn off all three switches. Tap **Apply**. Capture keeps the speaker silent. Use a reliable power supply for a long session. The physical tablet still needs a supervised overnight test.
+1. With the Tab5 off, insert a FAT32 or exFAT microSD card and power on. Look for **Card ready** on Home (if you see **Check card** or **Check SD**, open **Review** and tap **Refresh** to remount—or use **1 min test** to practice in memory without a card).
+2. Set the Tab5 on a steady table in steady light (or have an adult attach the [JOBY GorillaPod Custom 1K tripod](docs/ghosttrap-hardware.md#joby-tripod) to the bottom brass socket). Open **Trap Cam → Live view** to check your framing, then return to **Home**.
+3. Choose **Until I stop** or **Set timer** (1 minute to 24 hours).
+4. **Ask everyone in the room before recording.** Tap **Options**, choose **Save motion frames**, **Save photos**, and **Save sound clips** (all three start **ON**), and tap **Apply** (stored in nonvolatile memory across hunts, card swaps, and restarts; tap **Cancel** to discard edits).
+5. Tap **Arm all sensors**. Capture stays silent so its own speaker never triggers a sound finding. After 30 seconds without a touch, the screen dims while logging continues—tap once to wake the display.
+6. Let the timer finish or tap **Stop and save** to open **Review**.
 
-If the card is unavailable, tap **1 min test**. Move your hand in front of the camera. Tap **End test** or wait for Review. The test uses live sensors and temporary memory. The test does not write files.
+### Review, Star & Clean Up Hunts on the Tab5
 
-**Review** lists the latest 64 session folders. Select a time or filter by sensor. **All readings** shows the saved data for each second. Stars clear when you switch sessions or restart the tablet.
+- **Review** lists up to 64 saved 8-hour hunt folders (`GT/00000001`, ...). Filter findings by sensor, tap **2+ sensors** for multi-sensor coincidences, or tap **All readings** to step second by second (`-1 s` / `+1 s`).
+- **Star bookmarks persist on the card:** Tapping **Star** saves that clue in the hunt folder's `STARS.TXT`, so your starred picks stay marked across session switches and restarts.
+- **Motion replay, sound & photos:** Tap **Motion replay** (**Trails**, **Camera**, or **Grid**; clips start up to 2 s before motion and continue until motion stays below half the alert limit for ~2 s), **Play sound** / **Stop sound**, or **View photo**.
+- **Delete practice or interrupted hunts:** Select a finding (or a whole hunt), tap **Delete**, choose **Delete finding** or **Delete hunt** (which also cleans up interrupted or 0-row crash sessions), verify the counts, and tap a second time to confirm.
 
-Open **Motion replay**. **Trails** marks current changes in orange and earlier changes in blue. Drag the time bar to pause at one step. Tap **Resume** to continue. At the end, tap **Replay** to start again. Tap **Camera** to hide the trails or **Grid** to see changes alone.
+### The Six Live Investigation Tools (Outside Capture)
 
-On a computer, open the [offline motion viewer](tools/motion-viewer.html). Select the `.RGB` file and any matching `.RG1` through `.RG8` parts together. New GTC2 recordings include the grids for trails. For older RGB1 recordings, select **Add GRD file**. Choose the matching `.GRD` file. See the [Windows and Linux instructions](docs/ghosttrap-computer-review.md#color-motion-frames-on-windows-and-linux).
+| Tool | Exact Tab5 Controls | Hardware & Saved Files |
+| :--- | :--- | :--- |
+| **Home** | `Until I stop`, `Set timer`, `Options` (`Apply`/`Cancel`), `Alert limits`, `1 min test`, `Arm all sensors`, `Last capture` | 4 live 8-second traces (`Sound`, `Vibration`, `Motion`, `Radio`); saves hunts under `/sdcard/GT/000000XX/` |
+| **PKE Meter** | `Zero`, `Hold` / `Resume`, `Geiger off` / `Geiger on`, `Test spike` | Combined `0..100` change score and 5-segment K-II bar *(Note: `Spirit box` word sweep exists only in the browser simulator, not on Tab5)* |
+| **EVP Lab** | `Record 5 s` / `Stop`, `Play 1x`, `Play 0.5x`, `Reverse`, saved clip browser (`< Prev clip` / `Next clip >`), `Headphone boost off` / `Headphone boost on` (`Plug in headphones for boost` when unplugged) | ES7210 dual mics + ES8388 DAC; saves `/sdcard/EVP_*.WAV` at card root and replays any saved clip; plugging in 3.5 mm headphones auto-mutes the 1 W speaker |
+| **Music Box** | `Light` / `Medium` / `Heavy`, `Arm music box` / `Disarm`, `Test chime`, `Reset peak` | BMI270 seismograph; 3-second countdown triggers haunted chime + `/sdcard/EVID_*.BMP` photo |
+| **Trap Cam** | `Motion glow`, `Motion only`, `Red night` (camera-scoped), `Thermal` (`Bench sim` practice preview or optional `U016` add-on), `Live view`, `Take photo`, `Arm trap` / `Disarm`, **4 tappable thumbnails** (`640 × 360` preview + `Close`) | SC2356 camera; armed trap triggers at 20% motion and saves `/sdcard/EVID_*.BMP` at card root |
+| **RF & Drain** | `Internal 3D` / `External MMCX`, `Rescan 2.4 GHz`, `Lock baseline` / `Reset baseline` | ESP32-C6 Wi-Fi/BLE count & unified baseline delta (`dB`), live INA226 power (`mW`), BMI270 chip temp (`°C`) |
+| **Port A** *(optional add-ons & Bench sim)* | `Bench sim off` / `Bench sim on` (off by default; built-in practice mode when Port A is empty), Landscape tool tabs / Portrait 3-panel stack, `Zero magnetic field`, `Overlay off` / `Overlay on`, `Arm tripwire` / `Disarm tripwire` | **Optional future add-on sensors — leave Port A empty out of the box!** Connect **one optional Grove sensor at a time** (never use a passive 1-to-3 hub): optional `U134` (`MMC5603NJ` `0x30`) / `BMM150` (`0x13`) EMF, optional `U016` (`MLX90640` `0x33` — **not** incompatible `Thermal2` `U149`), optional `U028` (`MLX90614` `0x5A`), optional `U172`/`U010` (`VL53L1X`/`L0X` `0x29`) doorway tripwire, optional `U174` (`SHT40` `0x44` `ENV-IV`) |
 
-To hear a sound, tap a finding with a **Sound clip** label. Tap **Play sound**. To stop early, tap **Stop sound**. Tap **View photo** to open a saved picture. **Sound level only** means there is no clip for that finding. For your next hunt, ask everyone first. Go to **Home**. Tap **Options**. Turn on **Save sound clips**. Tap **Apply**.
+### MicroSD Space Limits
 
-### Clear practice findings on the Tab5
+Each minute of `160 × 90` 15 fps `GTC2` color motion video uses ~26.3 MB (~12.6 GB for 8 hours of non-stop movement; typical overnight hunts use far less). Below **11 MiB** free, Capture stops color frames while keeping 4-second `.GRD` grids; below **9 MiB** free, new media stops while `LOG.CSV` readings continue; starting a new 8-hour log requires **8 MiB** free. The firmware never formats cards.
 
-1. In **Review**, open the saved hunt. Select a finding. Tap **Delete**.
-2. To remove one finding and its files, tap **Delete finding**. All sensor readings and the other findings stay on the card.
-3. To remove the selected hunt and its files, tap **Delete hunt** instead. This option also works for a hunt with no findings.
-4. Check the date, time, finding count, and file count. To keep everything, tap **Cancel**.
-5. To confirm, tap the same delete option again. You cannot undo a deletion. Leave the card in place until Review updates.
+---
 
-Each eight-hour folder counts as a separate hunt. Review checks the log and files before deletion. If the check fails, copy the folder to a computer before you inspect the files.
+## 2. Computer MicroSD Review & Browser Simulator
 
-### Card space
+### Open Real Tab5 MicroSD Hunts on Windows or Linux
 
-The first session on an empty card uses `GT/00000001/LOG.CSV`. Capture starts another folder every eight hours. Each minute of color recording uses about 26.3 MB. Eight hours of continuous color need about 12.6 GB. Allow [extra space](docs/ghosttrap-hardware.md#eight-hour-microsd-estimate) for photos, sound clips and other files.
+1. Turn off the Tab5, insert the microSD card into your computer, and **Copy** the `GT` folder (plus any root-level `EVP_*.WAV` and `EVID_*.BMP` files) into a private local folder. Safely eject the card. See the full [computer review guide](docs/ghosttrap-computer-review.md).
+2. **Full Hunt Review (`mockups/index.html` or `mockups/dist/GhostTrap.html`):** Open the page in Edge, Firefox, or Chrome, open **Review**, and click **Open Tab5 SD folder** (or **Open log**). Select your copied `GT/00000007` folder (or `GT` / card backup folder) to inspect all findings, `LOG.CSV` readings, 24-bit `.BMP` photos, `.WAV` clips, `.GRD` trails, `GTC2`/`RGB1` `.RGB`+`.RG1..8` video replays, and root `EVP_*.WAV` / `EVID_*.BMP` files in one click!
+3. **Dedicated Offline Motion Viewer (`tools/motion-viewer.html`):** Open [`tools/motion-viewer.html`](tools/motion-viewer.html) locally (`Ctrl + O`) to play `.RGB` + `.RG1..RG8` color motion recordings, **standalone `.GRD` motion-grid files** (from hunts with `Save motion frames: OFF`), or `LOG.CSV` / hunt folders with a finding selector list.
 
-Below 11 MiB free, Capture stops color recording. Below 9 MiB free, Capture stops saving new media for that log. Each new log needs 8 MiB free. The tablet does not format cards.
+### Browser Simulator, Webcam Test & Design Workbench
+
+Opening [`mockups/index.html`](mockups/index.html) also provides an offline browser simulator of **Trace View** (`Options` with `Apply`/`Cancel`, `Alert limits`, `1 min test`, `Night demo` 8-hour sample hunt, `Delete finding`/`Delete hunt`, ZIP export/import, and an optional real webcam motion test under **Trap Cam → Use camera**).
 
 ![Signal Scope, Peak Dial, Field Meter, and Trace View on Home](docs/ghosttrap-overview.webp)
 
-## 1. Use the review page
+Keyboard shortcuts in the browser simulator: `H` / `?` (Help), `R` (Rotate), `S` (Sound effects), `B` (Replay startup animation), `F` (Expand), `C` (Compare designs `1`–`4`), `N` (Design notes), and `Esc` (Close modal/view).
 
-Open `mockups/index.html` in a current browser. Keep the `mockups/ghosttrap` folder beside the page. The controls, fonts, graphs, and sounds work offline.
-
-### Start a capture
-
-1. Open **Home**.
-2. For continuous operation, select **Until I stop**. For a timed session, select **Set timer**.
-3. If you use a timer, choose a preset or adjust the hours and minutes. Select **Use timer**.
-4. Select **Options** to check the inputs and select test clips, image files, or automatic dimming.
-5. On Home, select **Arm all sensors**. On the options screen, select **Start capture**.
-6. Keep the page open. Select **Test spike** to check the simulated sensors.
-7. To finish early, select **Stop and review**. A timer opens the findings automatically.
-
-The browser starts all Capture switches in the **ON** position. It saves changes in local browser storage. The camera still needs your permission. If you clear browser storage, the switches return to **ON**.
-
-The timer accepts one minute through 24 hours. A continuous capture has no time limit. Each eight-hour interval starts a new log. A full browser store can prevent new saves. Export the log if the screen shows **Memory only**.
-
-Capture keeps the speaker silent. If the screen dims, tap the screen to wake the display. A dim screen does not stop Capture.
-
-### Review an overnight example
-
-1. On Home, select **Night demo**. The example covers 10 p.m. to 6 a.m.
-2. Select a time in the list or a diamond on the time line.
-3. Select **Motion replay**. Compare **Before**, **At trigger**, and **After**.
-4. Select **Findings**. Select **All readings** to inspect each second.
-5. Select **2+ sensors** to find changes that occurred together. Select **Star** to keep a finding in the **Starred** list.
-6. Select **Export** to save a ZIP file. To reopen the file, select **Review**, then **Open log**.
-
-The example contains 28,800 readings and ten findings. At 22:19:31, sound and motion change together. At 01:14:31, the readings suggest a possible tablet bump. A finding identifies a change. The sensors cannot establish the cause.
-
-The browser keeps completed sessions if local storage is available. A reload marks an unfinished session as interrupted. Missing seconds stay empty. Manual tool files clear on reload. See the [log format and display notes](docs/ghosttrap-art.md).
-
-### Try a real camera
-
-1. Ask everyone in the area before you start.
-2. Open **Trap Cam**. Select **Use camera**. Give the browser camera access for the test.
-3. Move a hand across the view. **Motion trail** shows the path over the live picture.
-4. Select **Capture**. Set the smallest area change to record. Check **Save motion frames**.
-5. Select **Start camera capture**. Keep the browser tab visible and the device awake.
-6. Select **Stop and review**. Open a motion finding. Compare **Trails**, **Camera**, and **Grid**.
-
-The browser can save short change grids for the first 100 findings in each log. With **Save motion frames** on, an automatic replay can start up to two seconds before motion. The replay ends after two seconds of low motion or when Capture stops.
-
-The tab holds up to eight automatic color replays in memory. The replays share about 30 MB, enough for about one minute at 15 frames per second. Longer recordings can use fewer frames per second.
-
-Reloading clears the color pictures. Manual marks and exported camera logs keep no camera images or audio. Leaving the tab stops the local camera. **Home** always uses the simulated sensor set. See the [browser recording limits](docs/ghosttrap-art.md#camera-movement).
-
-### Review controls
-
-| Control | Key | Function |
-| --- | --- | --- |
-| Help | `H` or `?` | Highlight a control. Select a topic or use **Back** and **Next**. |
-| Concept thumbnails | `1` to `4`, left or right arrow | Change the design. Keep the tool and session. |
-| Compare | `C` | Show the same tool in four designs. Select a preview. |
-| Notes | `N` | Add notes for each design. Mark a favorite. Download all notes. |
-| Sound | `S` | Enable the original sound effects. Sound starts off. |
-| Replay boot with sound | `B` | Play the three-second title animation with sound. |
-| Rotate | `R` | Rotate the display. The padlock locks the orientation. |
-| Expand | `F` | Hide the review header and thumbnails. |
-| Return | `Esc` | Close the current popup or leave a view. |
-
-### Portable file and local server
-
-From the project folder, build a single HTML file.
+To build the self-contained single-file `mockups/dist/GhostTrap.html` or run a local static server (`http://127.0.0.1:8765/`):
 
 ```bash
 python3 mockups/export.py
-```
-
-Open `mockups/dist/GhostTrap.html`. To use a local server, run the following command. Open [the local review page](http://127.0.0.1:8765/).
-
-```bash
 python3 mockups/serve.py
 ```
 
-Browser storage can differ between files, browsers, and server addresses. Use **Export** and **Open log** to move a session.
+---
 
-## 2. Designs and tools
-
-| Design | Main display |
-| --- | --- |
-| [01 Signal Scope](mockups/index.html#radio/home) | Green PKE graph over eight seconds |
-| [02 Peak Dial](mockups/index.html#radar/home) | Amber arc and white peak marker |
-| [03 Field Meter](mockups/index.html#kit/home) | Large digits on a light display |
-| [04 Trace View](mockups/index.html#night/home) | Four synchronized traces and a blue control panel |
-
-| Tool | Main controls | Hardware or data source |
-| --- | --- | --- |
-| [Home](mockups/index.html#night/home) | Timer, all sensors, options, last capture, review | Six simulated inputs and one optional Port A input |
-| [PKE Meter](mockups/index.html#night/pke) | Five levels, hold, zero, test spike, Geiger clicks, spirit box | Combined readings. The spirit box uses a separate word list. |
-| [EVP Lab](mockups/index.html#night/evp) | Stereo display, five-second test clip, normal, half-speed, and reverse playback | ES7210 microphones and ES8388 codec on the tablet |
-| [Music Box](mockups/index.html#night/music) | Vibration trigger, three-second countdown, chime, peak reset | BMI270 accelerometer |
-| [Trap Cam](mockups/index.html#night/camera) | Motion trail, camera test, change grids, motion trigger, recent frames | SC2356 camera on the tablet or an optional browser camera test |
-| [RF & Drain](mockups/index.html#night/rf) | Signal baseline, antenna, scan, power, chip temperature | ESP32-C6 radio, INA226 power monitor, BMI270 |
-| [Port A](mockups/index.html#night/port) | Magnetic field, thermal display, distance trigger | Optional external sensors |
-
-## 3. Project files
+## 3. Project Layout, Tests & Print Guide Pipeline
 
 | Path | Contents |
-| --- | --- |
-| [mockups/index.html](mockups/index.html) | Browser designs and simulated hunts |
-| [tools/motion-viewer.html](tools/motion-viewer.html) | Offline viewer for Tab5 color recordings |
-| [mockups/ghosttrap](mockups/ghosttrap) | Displays, controls, motion analysis, logs, audio, and local fonts |
-| [mockups/previous.html](mockups/previous.html) | Previous viewer for the original firmware |
-| [firmware](firmware) | Ghost Trap firmware for the Tab5 |
-
-Run the browser model tests with Node.js. The tests need no additional packages.
-
-```bash
-node --test tests/ghosttrap*.test.js
-```
-
-To test the firmware logger on a computer, use Python 3, g++, and zlib. The tests use temporary folders and a simulated clock.
+| :--- | :--- |
+| [`firmware/`](firmware) | ESP32-P4 + ESP32-C6 GhostTrap firmware (`src/hal`, `src/ui`, `exfat.py`, `flash.sh`, `generate_guide.py`) |
+| [`mockups/index.html`](mockups/index.html) & [`mockups/ghosttrap/`](mockups/ghosttrap) | Offline Tab5 SD card hunt reader, Trace View simulator, webcam motion tester, and `export.py` bundler |
+| [`tools/motion-viewer.html`](tools/motion-viewer.html) | Standalone offline viewer for `.RGB` (`.RG1..RG8`), `.GRD` motion grids, and `LOG.CSV` hunt folders |
+| [`output/pdf/Donnies-Ghost-Trap-Manual.pdf`](output/pdf/Donnies-Ghost-Trap-Manual.pdf) | 36-page illustrated Ghost Detective handbook built from [`docs/manual/build_manual.py`](docs/manual/build_manual.py) |
+| [`output/pdf/Ghost-Trap-Field-Guide.pdf`](output/pdf/Ghost-Trap-Field-Guide.pdf) | 44-page illustrated US Letter printable field guide built from [`docs/guide/build.py`](docs/guide/build.py) |
+| [`tests/`](tests) | Node.js browser/viewer/guide tests (`tests/ghosttrap*.test.js`) and host ASan/UBSan C++ tests (`tests/firmware/run.py`) |
 
 ```bash
-python3 tests/firmware/run.py
+# Run browser, guide sync, SD reader, and motion-viewer tests (Node.js stdlib only)
+npm test
+# or: node --test tests/ghosttrap*.test.js
+
+# Run host C++ firmware logger, UI, and storage tests (Python 3 + g++ + zlib, ASan/UBSan)
+python3 -B tests/firmware/run.py
+
+# Regenerate firmware/src/ui/guide_pages.h after editing mockups/ghosttrap/guide-pages.js
+python3 firmware/generate_guide.py
+
+# Rebuild and verify the 44-page US Letter PDF guide (install docs/guide/requirements.txt)
+python3 docs/guide/build.py
+python3 docs/guide/check.py
 ```
 
 ---
 
-## 4. Building & Flashing the M5Stack Tab5 Firmware
+## 4. Building, Flashing & Serial Diagnostics (`!GT`)
 
-The project uses matching Arduino and ESP-IDF FatFS headers. [The build script](firmware/exfat.py) enables exFAT in the build directory. The script leaves the SDK files unchanged.
+See [`docs/tab5-spec.md`](docs/tab5-spec.md) for full ESP32-P4 (`rev v1.3` pre-`rev.300`) GPIO pinouts, internal `I2C0` / optional external `Port A` add-on address tables, `exfat.py` FatFS patching, and embedded boot assets (`boot.pcm`, `ice.rgb`).
 
-The [audio generator](firmware/generate_boot_audio.js) uses Playwright and Chromium to render the startup sound. The project includes the 24 kHz mono PCM file. Normal builds use the file directly.
+### Compile & Flash
 
-The firmware uses an RGB565 framebuffer and a 60 Hz main loop. The display driver updates changed 32 × 32 pixel tiles. The pixel processing accelerator rotates full screens. A background task writes the log to the card. A separate task polls the ST7123 touch panel. The BMI270 supplies orientation data. When the tablet lies flat, the firmware keeps the current orientation. A change in orientation must persist for 350 ms.
-
-### 4.1 Attached Hardware & Toolchain Notes
-- **Target Board:** M5Stack Tab5 (`ESP32-P4` revision `v1.3`, 16 MB QIO Flash, 32 MB PSRAM + `ESP32-C6` SDIO wireless co-processor).
-- **USB-C Serial/JTAG Port:**
-  - VID:PID `303a:1001` (`Espressif USB JTAG/serial debug unit`)
-  - Symlink: `/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:E2:F7:1B-if00` (currently `/dev/ttyACM1`)
-  - *Note:* Always target the `by-id` symlink or `/dev/ttyACM1` (on this Linux host, `/dev/ttyACM0` belongs to an HP HyperX wireless headset dongle).
-- **Pre-Installed Build System:** PlatformIO Core (`pio` `6.2.0`) with `espressif32` (`pioarduino` `55.03.313`, `board = m5stack-tab5-p4`, `riscv32-esp-elf-gcc` `14.4.0`).
-
-### 4.2 Compile Offline
 ```bash
+# 1. Compile firmware offline -> firmware/.pio/build/m5stack-tab5/firmware.bin
 cd firmware
 pio run
-```
-Compiled `.elf` and `.bin` firmware artifacts are written to `firmware/.pio/build/m5stack-tab5/`.
 
-### 4.3 Flash to the M5Stack Tab5
-Connect the M5Stack Tab5 via USB-C and run:
-
-```bash
+# 2. Auto-detect attached M5Stack Tab5 (USB JTAG 303a:1001) and flash safely
+cd ..
 ./firmware/flash.sh
 ```
-- `firmware/flash.sh` automatically locates the `Espressif USB JTAG/serial debug unit` (`303a:1001`) serial port and prompts for confirmation before flashing (pass `./firmware/flash.sh --yes` for non-interactive flashing).
 
-### 4.4 View Live Serial Telemetry
+`./firmware/flash.sh` automatically locates `/dev/serial/by-id/*Espressif_USB_JTAG*` (or matches USB VID:PID `303a:1001` via `udevadm` so non-Tab5 serial devices are ignored) and asks for confirmation (`--yes` flashes non-interactively; `--port /dev/ttyACM*` overrides the port).
 
-For a diagnostic command, send `!GT` followed by one command character and a line break. For example, `!GT6` opens Home. The tablet ignores individual characters so a USB echo cannot start a recording.
+### USB-C Serial Monitor & `!GT` Diagnostic Commands
+
+Monitor live 115200-baud telemetry (`[TAB5-BOOT]`, `[TAB5-LIVE]`, `[TRACE]`):
+
 ```bash
-cd firmware
-pio device monitor --port /dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_E8:F6:0A:E2:F7:1B-if00 --baud 115200
+pio device monitor --baud 115200
 ```
+
+While Capture is idle, send `!GT` followed by a command on its own line (single stray bytes are ignored so terminal echo can never trigger actions):
+
+| Serial Command | Action |
+| :--- | :--- |
+| `!GT6` | Open **Home** (`Trace View`) |
+| `!GT0` .. `!GT5` | Open **PKE Meter** (`0`), **EVP Lab** (`1`), **Music Box** (`2`), **Trap Cam** (`3`), **RF & Drain** (`4`), or **Port A** (`5`, optional add-ons & `Bench sim`) |
+| `!GTR` | Cycle display orientation (`0` Portrait `720×1280` → `1` Landscape `1280×720` → `2` Inv. Portrait → `3` Inv. Landscape) |
+| `!GTL` | Toggle orientation lock (`AUTO` ↔ `LOCKED`) |
+| `!GTF` | Cycle Trap Cam filter (`Motion glow` → `Motion only` → `Red night` → `Thermal` → `Live view`) |
+| `!GTS` | Trigger a timestamped Trap Cam snapshot (`/sdcard/EVID_*.BMP`) |
+| `!GTT` | Trigger simulated optional Port A spike + synth sweep burst |
+| `!GTM` | Play Haunted Music-Box chime melody |
+| `!GTE` | Record a 2-second 16 kHz EVP clip |
+| `!GTV` / `!GTH` | Play the active EVP clip in **Reverse** (`!GTV`) or **0.5x Half-Speed** (`!GTH`) |
+| `!GTP` | Fire a Geiger click and trigger an ESP32-C6 2.4 GHz Wi-Fi scan |
+| `!GTG` | Toggle optional Port A **Bench sim** practice mode (`OFF` ↔ `ON`) |
+| `!GTCYYYY-MM-DD HH:MM:SS` | Set the RX8130CE real-time clock, clear its `VLF` power-loss flag, and sync system time |
 
 ---
 
-## 5. Field Manual & Hardware Reference
+## 5. Documentation Index
 
-- [Ghost Trap field guide](docs/ghosttrap-field-guide.md) with a practice hunt and instructions for the six tools.
-- [Tab5 hardware and card reference](docs/ghosttrap-hardware.md) with the tripod setup, sensor limits and recording formats.
-- [Tab5 hardware specification](docs/tab5-spec.md) with pin assignments and sensor addresses.
-- [Earlier field manual](docs/kid-coding-guide.md) for the original firmware.
+- **[Donnie's Illustrated GhostTrap Manual (PDF)](output/pdf/Donnies-Ghost-Trap-Manual.pdf)** — 36-page Ghost Detective handbook, lore compendium, screen tours, 5 missions, and printable Case Log.
+- **[Illustrated Print Field Guide (PDF)](output/pdf/Ghost-Trap-Field-Guide.pdf)** — 44-page US Letter guide for kids and grown-ups ([build notes](docs/guide/README.md)).
+- **[Ghost Trap Field Guide](docs/ghosttrap-field-guide.md)** — Hands-on 1-minute hunt, sensor experiments, five extra missions, and optional future Port A add-on models.
+- **[Computer Review Guide](docs/ghosttrap-computer-review.md)** — Windows 11 & Linux microSD backup, 1-click `GhostTrap.html` / `motion-viewer.html` playback, and `LOG.CSV` technical appendix.
+- **[Overnight Hardware & Card Reference](docs/ghosttrap-hardware.md)** — Camera/grid timing, `GTC2`/`RGB1` binary formats, microSD space budgets, and bench acceptance checklist.
+- **[Tab5 Hardware & Build Specification](docs/tab5-spec.md)** — ESP32-P4 / ESP32-C6 GPIO map, `I2C0` & `PI4IOE` expanders, optional Port A add-on compatibility rules, and PlatformIO build architecture.

@@ -6,16 +6,16 @@ The [Tab5 sensors](https://docs.m5stack.com/en/core/Tab5) can find changes in a 
 
 ## Your first hunt
 
-On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** for the guide. Start with **First hunt**. Tap **Ghost lore** to compare a ghost story with a sensor reading. Tap **Topics** for a tool. Tap **Help** for the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
+On [Home](../firmware/src/ui/ui_manager.cpp), tap **How to use** to open the built-in 16-step **First hunt** guide. Inside that guide window, tap **Ghost lore** to compare 12 ghost stories with real sensor tests, or tap **Topics** to pick any of the 24 tool lessons. Back on Home's top bar, tap **Review** for saved hunts or **Help** to learn about the current screen. Use these [Capture controls](../firmware/src/ui/ui_trace.cpp) for your first test.
 
-The tablet uses a small Secure Digital (SD) memory card called a microSD card. For this hunt, you need only the sensors inside the tablet.
+The tablet saves hunts on a tiny microSD memory card. You only need the sensors built inside the tablet—all red **Port A** add-on sensors are completely **optional** future add-ons, so leave Port A unplugged when starting out!
 
 If you use the [JOBY GorillaPod Custom 1K tripod](ghosttrap-hardware.md#joby-tripod), ask an adult to help. Spread the three blue feet on a steady table away from the edge. Have the adult support the tablet while fitting the screw into the brass socket beside the card slot. Check that the tablet stays steady.
 
 1. Choose a quiet room with an adult. Ask everyone before you use the camera or microphones.
 2. Put the tablet on a steady table. Keep the microphones clear. Aim the camera at a plain wall in steady light.
-3. Open **Trap Cam**. Check that you can see your hand against the wall. Go back to **Home**.
-4. Check the power and the microSD card. If Home shows **Check card**, open [Review](../firmware/src/ui/ui_review.cpp). Tap **Refresh**. Return to Home.
+3. Open **Trap Cam**. Tap **Live view** to check that you can see your hand against the wall. Go back to **Home**.
+4. Check the power and the microSD card. If Home shows **Check card** (or **Check SD** at the bottom left), open [Review](../firmware/src/ui/ui_review.cpp), tap **Refresh**, and return to Home.
 5. If you have no card, tap **1 min test**. Go to step 9. Review shows the results once. The test saves no files.
 6. With the card ready, tap **Options**. The first time you open Options, all three switches are **ON**.
 7. With permission, keep all three switches on to save motion, photos and sound. Tap **Apply** to keep your choices.
@@ -65,7 +65,7 @@ The time buttons use seconds (s). For example, **+1 s** moves forward one second
 3. Tap a sensor to see its findings. Tap **2+ sensors** to find inputs that reached their limits in the same second. Wi-Fi and BLE count separately. One tap can raise both Sound and Vibration. Tap **All** to clear the filter.
 4. Tap **All readings**. Use **−1 s** and **+1 s** to check nearby seconds. Tap **Findings** to return.
 5. For a motion finding with a replay, tap **Motion replay**. Compare **Before**, **At trigger** and **After**. Tap **Findings** to return.
-6. Tap **Star** to mark a clue. Tap **Starred** to find the clue later. Write down the time before you switch sessions. A new session clears the stars.
+6. Tap **Star** to bookmark an important clue, and tap **Starred** to filter to your starred clues. On a microSD card, stars are saved inside that hunt folder (`STARS.TXT`) so they stay marked even when you switch sessions or restart the tablet.
 
 ### Follow your hand in Motion replay
 
@@ -86,7 +86,7 @@ Try these [replay controls](../firmware/src/ui/ui_review.cpp) with your partner.
 
 Try moving a shadow across the same wall. Compare **Trails** with **Camera**. A shadow and a hand can leave similar marks. The tablet draws the marks to show changes. The marks alone cannot tell you what moved.
 
-For the color pictures on a computer, ask an adult to open the [offline motion viewer](../tools/motion-viewer.html). Follow the [Windows or Linux steps](ghosttrap-computer-review.md#color-motion-frames-on-windows-and-linux).
+For the color pictures, grids or full hunt logs on a computer, ask an adult to open **Open Tab5 SD folder** in `GhostTrap.html` (`mockups/index.html`) or open the [offline motion viewer](../tools/motion-viewer.html). Follow the [Windows or Linux steps](ghosttrap-computer-review.md).
 
 ### Hear a saved clip
 
@@ -116,7 +116,7 @@ Ask an adult to [back up the card](ghosttrap-computer-review.md#2-copy-the-hunt-
 | Option | What changes on the card |
 | --- | --- |
 | **Delete finding** | Removes the selected finding and its files. All sensor readings and other findings stay. |
-| **Delete hunt** | Removes the log and files in the selected session folder only. Other sessions stay on the card. |
+| **Delete hunt** | Removes the log, stars and files in the selected session folder only (including interrupted hunts that stopped early). Other sessions stay on the card. |
 
 If no finding is selected, only **Delete hunt** appears. The temporary **1 min test** has no files to delete.
 
@@ -130,39 +130,39 @@ Psychokinetic energy is a name from ghost stories. On the Tab5, the [PKE Meter](
 
 Keep the tablet still. Tap **Zero** to set starting levels and clear **Peak**. **Hold** keeps the display still. **Resume** shows new readings. Tap a sensor row to open its tool.
 
-**Geiger** makes clicks that speed up as the level rises. The clicks come from the tablet. **Test spike** makes a practice signal.
+**Geiger off** / **Geiger on** toggles clicks that speed up as the level rises. The clicks come from the tablet (or your headphones when plugged in). **Test spike** makes a practice signal.
 
 ### Electronic voice phenomenon (EVP)
 
 Ghost hunters use this name for a sound in a recording that seems like a voice. Open [EVP Lab](../firmware/src/ui/ui_audio.cpp). Hum a low note. Then hum a high note. High notes appear near the top. Louder sounds make brighter marks.
 
-The marker moves toward the louder microphone. Can you move the marker by changing where you stand?
+The left-right marker moves toward the louder microphone. Can you move the marker by changing where you stand?
 
-With permission, tap **Record 5 s**. Start with **Play 1x**. Write down what you hear before you compare notes. **Play 0.5x** slows the same clip. **Reverse** plays the clip backward. A word you hear only in reverse may come from the way the clip plays.
+With permission, tap **Record 5 s** (or **Stop** to finish early). Start with **Play 1x**. Write down what you hear before you compare notes. **Play 0.5x** slows the same clip. **Reverse** plays the clip backward. A word you hear only in reverse may come from the way the clip plays.
 
-Tap **Stop** to finish early. **Headphone boost** increases the volume. [Playback pauses the microphones](../firmware/src/hal/hal_audio.cpp). **Clip in memory only** means the card has no saved copy.
+With a microSD card inserted, EVP Lab saves each recording at the top of the card as `/sdcard/EVP_*.WAV`. Use the clip browser buttons (**< Prev clip** / **Next clip >**) in EVP Lab to select and replay any saved EVP clip at **Play 1x**, **Play 0.5x** or **Reverse** (**Clip in memory only** means no card copy was saved). Plugging wired 3.5 mm headphones into the side jack automatically mutes the built-in speaker and changes **Plug in headphones for boost** to **Headphone boost off** / **Headphone boost on** for louder headphone playback. [Playback pauses the microphones](../firmware/src/hal/hal_audio.cpp).
 
 ### [Music Box](../firmware/src/ui/ui_imu.cpp)
 
-Ask everyone first. A trigger can request a photo. Choose **Light** for small taps, **Medium** for larger taps or **Heavy** for the largest taps. Tap **Arm music box**. Wait three seconds. Tap the table gently.
+Ask everyone first. A trigger can request a `/sdcard/EVID_*.BMP` photo. Choose **Light** for small taps, **Medium** for larger taps or **Heavy** for the largest taps. Tap **Arm music box**. Wait three seconds. Tap the table gently.
 
 Compare **Now**, **Peak** and **Triggers**. **Test chime** plays the sound on purpose. Tap **Disarm** to stop. Tap **Reset peak** to clear the peak and the count.
 
 ### [Trap Cam](../firmware/src/ui/ui_camera.cpp)
 
-**Motion glow** starts with the live color picture. Bright cyan trails mark changes. Tap **Live view** to aim without the trails. **Motion only** hides the background. **Red night** still needs light.
+**Motion glow** starts with the live color picture. Bright cyan trails mark changes. Tap **Live view** to aim without the trails. **Motion only** hides the background. **Red night** tints the camera view red without locking other tools into night mode (it still needs room light).
 
-If you have a U016 thermal camera, ask an adult to connect it for a live **Thermal** view. For practice, **Bench sim** shows a sample heat map.
+If you ever get an **optional** U016 thermal camera add-on for Port A, ask an adult to connect it for a live **Thermal** view. With Port A empty out of the box, turning **Bench sim on** in Port A lets you preview a practice heat map with zero extra hardware.
 
-Tap **Take photo** for one picture. For automatic photos, tap **Arm trap**. Keep Trap Cam open. Its own limit is 20% motion. Check the last four photos. Tap **Disarm** to stop.
+Tap **Take photo** for one picture, or tap **Arm trap** for automatic photos at 20% motion (saved at the top of the card as `/sdcard/EVID_*.BMP`). Keep Trap Cam open while armed, and tap **Disarm** to stop. Tap any of the **four recent photo thumbnails** to inspect a full-size `640 × 360` preview, then tap **Close** to return to the live camera.
 
 ### Radio frequency (RF)
 
 Radio frequency tells you how fast a radio wave repeats. Some ghost hunters wonder if a visitor could disturb a radio signal or borrow battery power to make a knock. Open [RF & Drain](../firmware/src/ui/ui_wireless.cpp). Check how much the signals and power change in a quiet room first.
 
-For the [built-in three-dimensional (3D) antenna](https://docs.m5stack.com/en/core/Tab5), select **Internal 3D**. If you have a separate antenna with a [micro-miniature coaxial (MMCX) connector](https://www.amphenolrf.com/en-us/products/rf-connectors/mmcx-connectors/), ask an adult to connect it. Then select **External MMCX**.
+For the [built-in 3D antenna](https://docs.m5stack.com/en/core/Tab5), select **Internal 3D**. If you have an external snap-on [MMCX antenna](https://www.amphenolrf.com/en-us/products/rf-connectors/mmcx-connectors/), ask an adult to connect it and select **External MMCX**.
 
-The tablet checks signals at 2.4 gigahertz (GHz). Tap **Rescan 2.4 GHz**. Wait for a Wi-Fi reading. Tap **Lock baseline** to set a starting level. To start again, tap **Reset baseline**.
+The tablet checks signals at 2.4 gigahertz (GHz). Tap **Rescan 2.4 GHz**. Wait for a Wi-Fi reading. Tap **Lock baseline** to set a starting level across RF & Drain, PKE Meter and Home. To start again, tap **Reset baseline**.
 
 The numbers beside Wi-Fi and BLE count networks and devices the scan found. The graph compares the strongest Wi-Fi signal with the starting level. The strongest network can change between [scans](https://docs.espressif.com/projects/esp-idf/en/release-v6.0/esp32c6/api-reference/network/esp_wifi.html). [Walls and distance](https://www.bluetooth.com/learn-about-bluetooth/key-attributes/range/) can affect radio signals. A change cannot locate a person.
 
@@ -172,50 +172,50 @@ Try a scan with everyone still. Watch how much power the scan uses. Move a phone
 
 Listen for a knock during your next hunt. In Review, compare the time of the knock with any radio change. Capture saves radio readings. The power and chip graphs are live only.
 
-### [Port A](../firmware/src/ui/ui_hardware.cpp)
+### [Port A](../firmware/src/ui/ui_hardware.cpp) *(optional future add-on sensors & built-in Bench sim)*
 
-Port A is the red socket for extra sensors. If you have no extra sensor, skip this section or use **Bench sim** for practice. [Capture](../firmware/src/hal/hal_ghost.cpp) skips practice readings.
+Port A is the red side socket for **optional future add-on sensors**—you do **not** need any extra sensors to run hunts, missions, or computer reviews! Leave Port A empty out of the box, or tap **Bench sim off** to switch to **Bench sim on** for built-in practice with simulated EMF, thermal, and doorway tripwire tools. [Capture](../firmware/src/hal/hal_ghost.cpp) always skips practice readings.
 
-If you have an extra sensor, ask an adult to connect one sensor at a time. Tap **Port A**. Turn off **Bench sim**. Check for **Connected** on the correct panel. If the panel shows **No sensor**, ask the adult to check the model and cable.
+If you add an **optional** Port A sensor later, ask an adult to connect **one optional sensor at a time** with the tablet turned off (never use a passive 1-to-3 splitter hub). Turn on the Tab5 and tap **Port A**. Keep **Bench sim** off. In landscape view, tap the tool tab for your optional sensor; in portrait view, all three Port A panels stack vertically on one screen. Check for **Optional sensor connected** at the top and **Optional add-on live** on the sensor panel. If the badge still shows **Optional Port A empty**, ask the adult to check the model and cable.
 
-If you have a thermal camera, infrared thermometer or doorway distance sensor, you can also use [Capture](../firmware/src/hal/hal_capture.cpp). Return to Home. Tap **Arm all sensors**. Keep the view still for at least three seconds. The tablet learns the starting level and saves fresh readings each second. You can leave the manual tripwire off.
+If you connect an **optional** magnetic sensor, thermal camera, infrared thermometer or doorway distance sensor, you can also use [Capture](../firmware/src/hal/hal_capture.cpp). Return to Home. Tap **Arm all sensors**. Keep the view still for at least three seconds. The tablet learns the starting level and saves fresh readings each second. You can leave the optional manual tripwire off.
 
-If an extra sensor helps start a finding, the **Port A** filter appears in [Review](../firmware/src/ui/ui_review.cpp). To check a quiet second, tap **All readings**. Look above the other readings. A missing sensor name means there is no reading from that sensor for that second.
+If an **optional** Port A sensor helps start a finding, the **Port A** filter appears in [Review](../firmware/src/ui/ui_review.cpp). To check a quiet second, tap **All readings**. Look above the other readings. A missing sensor name means there is no reading from that optional sensor for that second.
 
-#### Can you follow a warm hand?
+#### Can you follow a warm hand? *(Optional U016 add-on)*
 
-If you have a [U016 thermal camera](https://docs.m5stack.com/en/unit/Unit_Thermal), open **Thermal sensor**. The heat map has 32 columns and 24 rows. Aim at a plain wall. Hold your hand in front of the wall. Move your hand slowly to one side. Does a patch of color move too?
+If you have an **optional** Port A [U016 thermal camera](https://docs.m5stack.com/en/unit/Unit_Thermal) (or want to preview how heat maps look using **Bench sim on**), open **Thermal sensor**. The heat map has 32 columns and 24 rows. With an optional U016 connected, aim at a plain wall, hold your hand in front of the wall, and move your hand slowly to one side. Does a patch of color move too?
 
-Try the test again with your hand out of view. Tap **Overlay** to add the colors to **Trap Cam**. Aim both cameras at the same area. Treat the temperatures as estimates. [Review](../firmware/src/ui/ui_review.cpp) shows the lowest and highest temperatures each second. The heat map stays on the live screen.
+Try the test again with your hand out of view. Tap **Overlay off** (switching it to **Overlay on**) to add the heat colors to **Trap Cam**. Aim both cameras at the same area. Treat the temperatures as estimates. [Review](../firmware/src/ui/ui_review.cpp) shows the lowest and highest temperatures each second when an optional U016 was plugged in. The heat map stays on the live screen.
 
-#### Can you leave a warm spot?
+#### Can you leave a warm spot? *(Optional U028 add-on)*
 
-If you have a [U028 non-contact infrared (NCIR) thermometer](https://docs.m5stack.com/en/unit/Unit_NCIR), open **Thermal sensor**. You can measure a surface without touching it. Aim at the center of a large book. Hold the thermometer close enough for the book to fill the view. Write down the number.
+If you have an **optional** Port A [U028 non-contact infrared (NCIR) thermometer](https://docs.m5stack.com/en/unit/Unit_NCIR), open **Thermal sensor**. You can measure a surface without touching it. Aim at the center of a large book. Hold the optional thermometer close enough for the book to fill the view. Write down the number.
 
 Rest your hand on the cover for [one minute](../firmware/src/ui/guide_pages.h). Remove your hand. Check **Object temperature** at the same spot from the same distance. Did the number change? How long did the change last? One average temperature for the whole view cannot make a heat map.
 
-If you have either temperature sensor, [Capture](../firmware/src/hal/hal_capture.cpp) can mark a rise or fall of at least 3 degrees Celsius (°C). The reading must return within 1.5 °C of its start before the same change can count again. A warm hand can explain a rise.
+If you connect either **optional** Port A temperature sensor, [Capture](../firmware/src/hal/hal_capture.cpp) can mark a rise or fall of at least 3 degrees Celsius (°C). The reading must return within 1.5 °C of its start before the same change can count again. A warm hand can explain a rise.
 
-#### What crossed the doorway?
+#### What crossed the doorway? *(Optional U172 add-on)*
 
-If you have a [U172 doorway distance sensor](https://docs.m5stack.com/en/unit/Unit_ToF4M), try the book test below. The sensor measures how long light takes to reach an object and come back. This travel time is the **time of flight (ToF)**. The tablet shows distance in millimeters (mm).
+If you have an **optional** Port A [U172 doorway distance sensor](https://docs.m5stack.com/en/unit/Unit_ToF4M), try the book test below (or preview the doorway gauge first with **Bench sim on**). The optional sensor measures how long light takes to reach an object and come back. This travel time is the **time of flight (ToF)**. The tablet shows distance in millimeters (mm).
 
-Ask everyone before the test. The [tripwire](../firmware/src/hal/hal_ghost.cpp) can sound an alarm and request a photo.
+Ask everyone before the test. The optional [tripwire](../firmware/src/hal/hal_ghost.cpp) can sound an alarm and request a photo.
 
-1. Ask an adult to put the sensor beside an open doorway. Keep the tablet and cable out of the path.
+1. Ask an adult to put the optional sensor beside an open doorway. Keep the tablet and cable out of the path.
 2. Aim at the opposite door frame. Open **Tripwire**. Look for a steady distance of at least 400 mm. Try a doorway about 800 mm wide.
 3. Tap **Arm tripwire**. Hold a book halfway across the opening. Does the distance get shorter? Look for **Crossing detected**.
 4. Tap **Disarm tripwire**. Remove the book. Repeat the test with the doorway clear.
 
 A shorter distance means the sensor found something closer. A swinging door can make the same change. If the distance keeps changing, try a wall indoors away from direct sunlight.
 
-If you use the doorway distance sensor during [Capture](../firmware/src/hal/hal_capture.cpp), **ToF** shows the shortest distance each second. Suppose the doorway starts at 800 mm. A book at 400 mm can start a finding. Clear the doorway until the distance returns to at least 720 mm. Wait longer than **Wait time** before the next test.
+If you use the **optional** doorway distance sensor during [Capture](../firmware/src/hal/hal_capture.cpp), **ToF** shows the shortest distance each second. Suppose the doorway starts at 800 mm. A book at 400 mm can start a finding. Clear the doorway until the distance returns to at least 720 mm. Wait longer than **Wait time** before the next test.
 
-#### Other Port A readings
+#### Other optional Port A add-on readings
 
-If you have a magnetic sensor, look for the electromagnetic field (EMF) tool. The **EMF meter** shows only changes in the magnetic field. Keep the sensor still. Tap **Zero magnetic field** before a test. The unit is milligauss (mG). The small letter g in mg marks the vibration unit.
+If you have an **optional** Port A magnetic sensor (such as the **M5Stack Unit-Compass U134**), look for the electromagnetic field (EMF) tool (or preview it with **Bench sim on**). The optional **EMF meter** measures changes in magnetic field strength (`||B| - |B_tare||`) in milligauss (mG; the lowercase `mg` marks vibration). Keep strong magnets from touching the sensor directly. Hold the optional sensor still in a clear spot and tap **Zero magnetic field**. Because total field strength stays almost the same when you simply tilt the sensor in empty air, test it by **moving the sensor toward or away from a speaker, running fan, or fridge magnet** and watch the mG number climb. During **Capture**, large live magnetic changes (25 mG or more) are logged as optional Port A **EMF** findings.
 
-If you have a separate [air sensor](../firmware/src/hal/hal_ghost.cpp), check the air temperature and humidity on the tablet. The [Capture log](../firmware/include/tab5_capture.h) leaves out magnetic field, air temperature and humidity.
+If you have an **optional** Port A [M5Stack Unit ENV-IV (`SHT40`, `U174`)](../firmware/src/hal/hal_ghost.cpp), check the live room air temperature and relative humidity on the **Port A** screen. Ambient air temperature and humidity are live display readings only.
 
 ## Can you solve the mystery?
 
@@ -230,20 +230,28 @@ Try a secret test. Ask your partner to pick a wave, a tap or no action. Keep the
 
 If the pattern changes, keep the case open. Write one new question for your next hunt. Finding out what the tablet can miss is a discovery, too.
 
+### Five extra missions to try
+
+1. **Staircase Music-Box Stakeout:** Place the Tab5 in landscape on a steady step or hallway table, tap the top-bar padlock to lock orientation, open **Music Box**, choose **Light**, and tap **Arm music box**. After the three-second countdown, can anyone sneak past without triggering the chime and an `EVID_*.BMP` snapshot?
+2. **Backwards Voice Puzzle:** Ask permission, open **EVP Lab**, tap **Record 5 s**, and say a short secret phrase. Play it back with **Reverse** and **Play 0.5x**, then use **< Prev clip** / **Next clip >** to compare two saved recordings.
+3. **Motion-Only Statue Challenge:** Open **Trap Cam**, select **Motion only**, and freeze completely still. Notice how still backgrounds disappear—then wave one finger and tap the new photo thumbnail to inspect what moved!
+4. **Radio Shadow Walk:** In **RF & Drain**, tap **Rescan 2.4 GHz**, then **Lock baseline**. Walk between the tablet and your home Wi-Fi router and scan again to test how much a person can change the signal.
+5. **Portrait Handheld Sweep:** Turn the Tab5 tall into portrait mode, tap the moon icon for night-red mode, plug in wired headphones, open **PKE Meter**, and turn **Geiger off** to **Geiger on** to compare quiet corners with spots near appliances.
+
 ## Notes for adults
 
 [Project Zero at Harvard](https://pz.harvard.edu/resources/see-think-wonder) recommends that learners describe observations before they explain them. The Next Generation Science Standards support [recording observations in grades K–2](https://www.nextgenscience.org/topic-arrangement/k-2engineering-design) and [fair tests with repeated trials in grades 3–5](https://www.nextgenscience.org/topic-arrangement/3-5engineering-design). Three trials are a practice choice for this game.
 
 The [National Institute for Occupational Safety and Health](https://stacks.cdc.gov/view/cdc/137474/cdc_137474_DS1.pdf#page=19) describes how a sound meter uses a known reference for calibration. [Ghost Trap](../firmware/src/hal/hal_capture.cpp) calculates a relative level from microphone samples. Use the sound readings to compare tests on the same tablet.
 
-### Optional sensor models
+### Optional Port A add-on sensor models *(not needed to start)*
 
-If you have an extra sensor, check the model with a known target before a hunt. The table compares [the firmware](../firmware/src/hal/hal_ghost.cpp) with M5Stack specifications. The three tests still need physical sensors on a Tab5. The [hardware guide](ghosttrap-hardware.md#port-a-findings) gives the exact Capture limits.
+Your Tab5 is complete out of the box with **Port A left empty** (and **Bench sim** lets you try optional Port A screens anytime without extra hardware). If you ever choose to add an **optional** M5Stack Grove sensor later, connect **only one** optional sensor to **Port A** at a time with the Tab5 powered off (do **not** use a passive 1-to-3 Grove Hub splitter, which mixes `100 kHz` SMBus and `400 kHz` I2C devices). Check the model with a known target before a hunt. The [hardware guide](ghosttrap-hardware.md#port-a-findings) gives the exact Capture limits.
 
-| Optional M5Stack unit | Sensor chip and address | Limit |
+| Optional Port A M5Stack add-on | Sensor chip and address | Notes and limits (optional — not required) |
 | --- | --- | --- |
-| If you have a [U016 thermal camera](https://docs.m5stack.com/en/unit/Unit_Thermal) | MLX90640 at `0x33` | The [Melexis temperature calculation](https://github.com/melexis/mlx90640-library/blob/master/functions/MLX90640_API.c) uses calibration data for each pixel. The color grid alone cannot confirm accuracy. |
-| If you have a [U028 non-contact infrared thermometer](https://docs.m5stack.com/en/unit/Unit_NCIR) | MLX90614 at `0x5A` | The 90° view can include nearby objects. M5Stack specifies a bus speed of 100 kilobits per second. |
-| If you have a [U172 doorway distance sensor](https://docs.m5stack.com/en/unit/Unit_ToF4M) | VL53L1X at `0x29` | The [four-meter range](https://www.st.com/resource/en/datasheet/vl53l1x.pdf#page=10) requires a white target in the dark and long-distance mode. Bright light can reduce the range. |
-
-If you have a [U149 thermal camera](https://docs.m5stack.com/en/unit/Unit_Thermal2) or [U150 infrared thermometer](https://docs.m5stack.com/en/unit/Unit_NCIR2), check compatibility first. These models use different controllers and protocols. If you have a [U010 distance sensor](https://docs.m5stack.com/en/unit/Unit_ToF), the [distance driver](../firmware/src/hal/grove_tof.h) also checks for its VL53L0X chip at `0x29`. A matching address alone cannot confirm compatibility.
+| Optional [Unit-Compass U134](https://docs.m5stack.com/en/unit/Unit-Compass) or Mini Magnetometer | `MMC5603NJ` at `0x30` or `BMM150` at `0x13` | Optional magnetic add-on: measures scalar magnetic field changes (`mG`) after **Zero magnetic field** and logs live `EMF` findings during Capture. Keep strong magnets from touching the unit. |
+| Optional [U016 thermal camera](https://docs.m5stack.com/en/unit/Unit_Thermal) | `MLX90640` at `0x33` | Optional thermal add-on: streams a `32 × 24` surface heat map and logs lowest/highest °C during Capture. **Do not buy Unit Thermal2 (`U149`, `0x32` MCU protocol — incompatible).** |
+| Optional [U028 non-contact infrared thermometer](https://docs.m5stack.com/en/unit/Unit_NCIR) | `MLX90614` at `0x5A` (`100 kHz` SMBus) | Optional spot-temperature add-on: measures average temperature across a 90° spot view (no heat map). **Do not substitute Unit NCIR 2 (`U150`).** |
+| Optional [U172 doorway distance sensor](https://docs.m5stack.com/en/unit/Unit_ToF4M) or [U010 ToF](https://docs.m5stack.com/en/unit/Unit_ToF) | `VL53L1X` or `VL53L0X` at `0x29` | Optional doorway tripwire add-on: the [four-meter U172 rating](https://www.st.com/resource/en/datasheet/vl53l1x.pdf#page=10) requires a white target in the dark; bright sunlight shortens range. |
+| Optional [Unit ENV-IV U174](https://docs.m5stack.com/en/unit/ENV%E2%85%A3%20Unit) | `SHT40` at `0x44` | Optional ambient air add-on: shows live ambient air temperature (°C) and relative humidity (%) on the Port A screen (not logged as a Capture trigger). |

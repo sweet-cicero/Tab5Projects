@@ -3,190 +3,203 @@
 (() => {
   const { icon, two } = Ghost;
   const recording = [
-    ['.playback','Play a clip','Select Play for normal speed. Select 0.5× for half speed. Select Reverse to play backward. Select the same button to stop.'],
+    ['.playback','Play & reverse','Tap Play 1× for normal speed, Play 0.5× to slow whispers down, or Reverse to listen backward! Tap the same button to stop.'],
   ];
   const timer = [
-    ['@unlimited','Until I stop','Select this button to turn off the timer. Capture opens a new log every eight hours.'],
-    ['@timer','Set timer','Set the hours and minutes. Select Use timer. Then start Capture.'],
+    ['@unlimited','Until I stop','Tap Until I stop for an open-ended stakeout! Capture starts a fresh log folder automatically every 8 hours.'],
+    ['@timer','Set timer','Tap Set timer to pick Hours and Minutes (from 1 minute up to 24 hours), then tap Use timer!'],
   ];
   const meters = [
-    ['.scope-trace,.home-plot','Signal history','Read the last eight seconds from left to right. The dot shows the latest reading. The gold line marks a spike.'],
-    ['.arc','Peak dial','The colored arc shows the present level. The white line marks the highest level.'],
-    ['.meter-display','Field meter','Read the large digits for the present level. The orange line marks the highest level.'],
-    ['.readout','Signal level','Psychokinetic energy (PKE) is a name from ghost stories. The PKE Meter combines sensor changes into one score. Peak shows the highest score.'],
-    ['.sensor-row:nth-child(1)','Sound','A mystery voice on a recording is called an electronic voice phenomenon (EVP). Open EVP Lab to hear a test clip.'],
-    ['.sensor-row:nth-child(2)','Vibration','The tablet measures small movements in milli-g (mg). A tap can raise the line. Open Music Box to test a tap.'],
-    ['.sensor-row:nth-child(3)','Motion','The camera checks for image changes. The percentage shows how much changed. Open Trap Cam to see the movement.'],
-    ['.sensor-row:nth-child(4)','Radio','Radio frequency (RF) tells how fast waves repeat. Open RF & Drain to check the Wi-Fi signal and tablet power use.'],
+    ['.scope-trace,.home-plot','8-second wave graph','Watch the last 8 seconds scroll in from left to right! The glowing dot marks right now, and amber marks a big spike.'],
+    ['.arc','Peak dial','The glowing ring shows live sensor activity, and the bright marker holds your highest Peak!'],
+    ['.meter-display','Field meter','Big digits show your live 0 to 100 activity score, with an orange bar holding your highest Peak!'],
+    ['.readout','PKE signal level','Psychokinetic energy (PKE) comes from ghost-hunting stories! PKE Meter blends your 4 built-in sensors into one 0–100 score and 5 K-II light bars.'],
+    ['.sensor-row:nth-child(1)','Built-in Sound (dB)','Two microphones listen for knocks and whispers! Tap this row to open EVP Lab and record a 5-second clip.'],
+    ['.sensor-row:nth-child(2)','Built-in Vibration (mg)','Measures tiny floor and table shakes in milli-g (mg)! Tap this row to open Haunted Music Box.'],
+    ['.sensor-row:nth-child(3)','Built-in Motion (%)','Shows what percent of the camera view just changed! Tap this row to open Trap Cam.'],
+    ['.sensor-row:nth-child(4)','Built-in Radio (dB)','Tracks wireless signal shifts as people or objects bounce 2.4 GHz waves! Tap to open RF & Drain.'],
   ];
   const topics = {
     home: [
-      ['@start','Arm all sensors','Set the tablet on a stable surface. Point the camera at a lit area. Select Arm all sensors to start the simulation.'],
+      ['@start','Arm all sensors','All 4 main sensors are built right in! Rest your Tab5 steady in a lit room, ask everyone first, and tap Arm all sensors to start watching.'],
       ...timer,
-      ['@setup','Options','All Capture switches start on. The browser saves changes to these switches. Capture from Home uses simulated data.'],
-      ['@demo','Night demo','Open an example from 10 p.m. to 6 a.m. Select a time to see what changed.'],
-      ['.last-run','Last capture','Open the latest session. If the list is empty, try Night demo.'],
+      ['@setup','Options','Always ask everyone before recording! All three media switches start ON. Tap Apply to save your choices, or Cancel to go back.'],
+      ['@limits','Alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Wait time spaces out clues in seconds.'],
+      ['@testSensors','1 min test','Practice a 1-minute wave-and-knock hunt right in memory without saving any files!'],
+      ['@demo','Night demo','Explore an 8-hour overnight sample hunt from 10 p.m. to 6 a.m. to practice solving clues!'],
+      ['.last-run','Last capture','Jump straight into your newest hunt! If you have no hunts yet, try 1 min test or Night demo.'],
       ...meters,
-      ['.home-stat','Device readings','Check tablet power, chip temperature and the card. Bluetooth Low Energy (BLE) devices show up in the radio count.'],
+      ['.home-stat','Built-in status bar','Check tablet battery power (mW), chip warmth (°C), Wi-Fi & Bluetooth Low Energy (BLE) counts, and microSD card status.'],
     ],
     pke: [
       ...meters,
-      ['@hold','Hold and resume','Select Hold to freeze the meter. Select Resume to see new readings.'],
-      ['@zero','Zero','Set a new starting level. The meter measures changes from that level.'],
-      ['@clicks','Geiger clicks','Turn on Sound. Select Geiger. The clicks get faster as the signal rises.'],
-      ['@tuner','Spirit box','Open the radio tuner to select words from a list. The words stay out of the capture log.'],
+      ['@hold','Hold and resume','Tap Hold to freeze a mystery spike on screen so you can inspect it! Tap Resume for live readings.'],
+      ['@zero','Zero baseline','Hold steady and tap Zero to lock a calm room starting level and clear Peak back to 0.'],
+      ['@clicks','Geiger clicks','Turn Sound on at the top, then tap Geiger! The clicks speed up faster and faster as the 5 light bars climb.'],
+      ['@tuner','Spirit box (browser toy)','Open a playful radio word toy in the browser simulator. Real Capture hunts never log random words!'],
     ],
     evp: [
-      ['.waterfall','Sound display','A mystery voice in a recording is called an electronic voice phenomenon (EVP). The top half shows the left microphone. The bottom half shows the right.'],
-      ['.balance','Balance','The marker moves toward the louder microphone. A centered marker means both sides have similar levels.'],
-      ['.mic-status','Sound level','Read the relative level in decibels (dB). Spike shows the change above the starting level.'],
-      ['@headphones','Output','Switch between speaker and headphone modes in the simulation.'],
-      ['@record','Record five seconds','Select Record. Select Stop recording to finish early. The preview uses a test sound.'],
-      ['.clip-status','Clip time','Read the length of the latest clip. During playback, the number shows your position.'],
+      ['.waterfall','Color sound waterfall','An electronic voice phenomenon (EVP) is a mystery whisper on tape! Top shows the Left mic and bottom shows Right; high whistles glow higher up.'],
+      ['.balance','Left & Right compass','The dot slides toward whichever microphone heard a knock or whisper louder!'],
+      ['.mic-status','Sound level (dB)','Shows room loudness in decibels (dB) and how high a sudden sound jumped above calm!'],
+      ['@headphones','Speaker / Headphones','On your real Tab5, plugging in 3.5 mm headphones auto-mutes the speaker! Toggle it here to test.'],
+      ['@record','Record 5 seconds','Always ask everyone first! Tap Record 5 s to capture a test clip, or Stop recording to finish early.'],
+      ['.clip-status','Clip timer','Shows how long your clip is and counts seconds as you listen back.'],
       ...recording,
-      ['@boost','Headphone boost','Select Headphones first. Select Boost for a louder test clip.'],
+      ['@boost','Headphone boost','With Headphones active, tap Headphone boost to hear quiet whispers extra clearly!'],
     ],
     music: [
-      ['.vibration-plot','Vibration graph','The line shows tablet movement. The dashed line shows the trigger level.'],
-      ['.metric-row','Read the numbers','Now shows the present vibration. Peak shows the highest reading. Triggers counts the times the level reached the limit.'],
-      ['.thresholds','Set the trigger','Select Light for small taps. Select Heavy for strong taps. Medium is between the two.'],
-      ['@arm','Arm Music Box','Select Arm music box. Wait three seconds. A strong vibration starts the chime and saves a test frame.'],
-      ['@step','Test step','Arm Music Box first. Select Test step to simulate a vibration.'],
-      ['@chime','Test chime','Turn on Sound. Select Test chime to hear the alert.'],
-      ['@peak','Reset peak','Clear the peak and trigger count. The tablet sets a new starting level.'],
+      ['.vibration-plot','Footstep seismograph','Watch floor and table shakes ripple across the chart! Crossing the dashed line sets off the spooky chime.'],
+      ['.metric-row','Shake numbers (mg)','Now shows live shakes in milli-g (mg), Peak holds your biggest shake, and Triggers counts chime alerts!'],
+      ['.thresholds','Light, Medium, or Heavy','Tap Light (18 mg) for soft tiptoes, Medium (45 mg) for knocks, or Heavy (110 mg) for big bumps.'],
+      ['@arm','Arm Music Box','Tap Arm music box and wait 3 seconds! Any shake past your line plays the haunted melody and snaps a photo.'],
+      ['@step','Test step','Once armed, tap Test step to simulate a spooky floorboard footstep!'],
+      ['@chime','Test chime','Turn Sound on at the top, then tap Test chime to hear the haunted music box tune anytime.'],
+      ['@peak','Reset peak','Clears Peak and Triggers back to zero so you can run your next experiment!'],
     ],
     camera: [
-      ['.viewfinder','Motion','The percentage shows how much of the image changed. A light switch can change the whole image.'],
-      ['@webcam','Use camera','Ask everyone first. Start a local camera test. Select Stop camera to release the camera.'],
-      ['@setup','Camera capture','First select Use camera. Then select Capture to check the image settings. Without camera access, Capture uses a simulation.'],
-      ['@filter:0','Motion trail','When the local camera is on, colored trails show changes over the live image. Older marks fade.'],
-      ['@filter:1','Motion only','Show changes in black and white. This view hides the camera image.'],
-      ['@filter:2','Red night','Use red marks in dim light. The camera still needs light to see movement.'],
-      ['@filter:3','Thermal','This example uses a simulated Port A sensor. The built-in camera cannot measure heat.'],
-      ['@filter:4','Live view','Select Use camera first. Live view shows the camera image without trails. To keep images in tab memory, select Capture.'],
-      ['@snap','Keep a frame','Save a test frame or the recent change grids in memory. A reload clears these files.'],
-      ['@motion','Arm trap','Arm Trap Cam to keep a change grid at 20% motion. This control works while Trap Cam is open.'],
-      ['@move','Test motion','Send a test pattern across the grid. Stop the local camera first.'],
-      ['.filmstrip','Recent frames','Select a frame to inspect the changes. The four slots keep the latest frames.'],
-      ['@evidence','Files','Open the latest tool files. For saved Capture sessions, select Review.'],
+      ['.viewfinder','Motion meter (%)','Shows how much of the room picture changed! Watch out for ordinary suspects like lamps or car headlights.'],
+      ['@webcam','Use camera','Ask everyone first! Tap Use camera to test with your computer webcam, or Stop camera when done.'],
+      ['@setup','Camera capture','With your webcam on, tap Capture to test 2-second time-machine color motion replays!'],
+      ['@filter:0','Motion trail','Paints glowing trails right over moving shapes while older trails slowly fade away!'],
+      ['@filter:1','Motion only','Hides the still room dark so ONLY moving shapes light up on screen!'],
+      ['@filter:2','Red night','Uses dim red colors to protect your night vision! Remember: cameras still need a room lamp on.'],
+      ['@filter:3','Thermal preview','Previews a 32×24 heat map using Bench sim (or an optional Port A U016 thermal add-on on Tab5 — not needed to hunt!).'],
+      ['@filter:4','Live view','Tap Use camera first to see a clean, unfiltered picture — great for aiming your tripod!'],
+      ['@snap','Save a snapshot','Snaps a quick clue frame into the 4 bottom photo slots!'],
+      ['@motion','Arm trap (20%)','Tap Arm trap while Trap Cam is open to auto-snap whenever movement hits 20%!'],
+      ['@move','Test motion','Sends a practice ghost-wave across the grid when the webcam is off!'],
+      ['.filmstrip','4 photo slots','Tap any of the 4 bottom thumbnails to zoom in big and check the frame edges!'],
+      ['@evidence','Tool files','Peek at temporary photos and EVP clips from this browser session. For real hunts, tap Review!'],
     ],
     rf: [
-      ['.radar-plot','Radio history','Radio frequency (RF) tells how fast waves repeat. The line shows changes in signal strength. Check the Wi-Fi and Bluetooth Low Energy (BLE) counts.'],
-      ['@baseline','Lock baseline','Select this button to set the starting signal level. The graph shows the change from this level.'],
-      ['@antenna','Antenna','Switch the simulated antenna. Set the baseline again after the change.'],
-      ['@rescan','Rescan','Update the Wi-Fi and Bluetooth counts. The preview does not scan your network.'],
-      ['.instrument-panel canvas:first-of-type','Power drain','The tablet uses power in milliwatts. The plus sign shows extra power above the starting level.'],
-      ['.instrument-panel canvas:last-of-type','Chip temperature','Read the temperature inside the tablet. The room can have a different temperature.'],
+      ['.rf-tabs','Traces · Wi-Fi · BLE','Switch between live dual Wi-Fi + BLE graphs, the ranked Wi-Fi router table, and the ranked Bluetooth Low Energy (BLE) device list!'],
+      ['.radar-plot','Wi-Fi & BLE traces','Radio frequency (RF) tracks invisible wireless waves! Watch Wi-Fi and BLE decibel (dB) shifts and +new counts side by side — all built right in.'],
+      ['@baseline','Lock baseline','Tap Lock baseline in a calm room to lock BOTH Wi-Fi and BLE! Then walk past your Tab5 to see signed dB shifts and NEW devices appear.'],
+      ['@antenna','Antenna switch','Keep Internal 3D selected unless a grown-up snaps on an optional external MMCX antenna. Re-lock baseline after switching!'],
+      ['@rescan','Rescan 2.4 GHz','Sweeps nearby Wi-Fi networks and BLE beacons right away.'],
+      ['.instrument-panel canvas:first-of-type','Power drain (mW)','Ghost tales say spirits drain batteries — watch how a busy radio scan uses extra milliwatts (mW) all on its own!'],
+      ['.instrument-panel canvas:last-of-type','Chip temperature (°C)','Measures the warm computer brain inside your Tab5 — not the air out in the room!'],
     ],
     port: [
-      ['@sim','Bench sim','Turn on test data for an optional sensor. Select the same button to disconnect.'],
-      ['@connect','Connect','Try a simulated connection. A real tablet needs a compatible sensor on Port A.'],
-      ['@module:0','Magnetic field','If you have a magnetic sensor, the electromagnetic field (EMF) meter shows magnetic changes. Keep the sensor away from magnets.'],
-      ['@tare','Zero magnetic field','Keep the sensor still. Select Zero to measure changes from the present field.'],
-      ['@module:1','Thermal sensor','If you have a U016 thermal camera, look for warm and cool spots. If you have a U028 infrared thermometer, check one spot at a time.'],
-      ['@overlay','Overlay','Switch the thermal test layer on or off.'],
-      ['@thermalCam','Open Trap Cam','Show the thermal grid on the Trap Cam screen.'],
-      ['@module:2','Tripwire','If you have a U172 doorway sensor, aim it across a doorway. Base shows the original distance. Range shows the current distance.'],
-      ['@wire','Arm tripwire','Select Arm tripwire to set the distance. Use Test spike to simulate a crossing.'],
+      ['@sim','Bench sim (built-in!)','Port A add-ons are 100% optional! Tap Bench sim to try out all 3 optional tools right away with no extra hardware.'],
+      ['@connect','Simulate add-on','Pretends an optional Port A add-on is plugged into your Tab5 so you can practice before ever buying one!'],
+      ['@module:0','Optional EMF meter','Try in Bench sim! If you have an optional Port A magnetic sensor, read changes in milligauss (mG) near speakers or fans.'],
+      ['@tare','Zero magnetic field','Hold steady and tap Zero magnetic field so you measure new magnetic jumps cleanly!'],
+      ['@module:1','Optional Thermal sensor','Try in Bench sim! Supports an optional U016 32×24 thermal camera or an optional U028 spot infrared thermometer on Port A.'],
+      ['@overlay','Trap Cam overlay','Sends your Bench sim or optional U016 heat map right onto Trap Cam!'],
+      ['@thermalCam','Jump to Trap Cam','Opens Trap Cam with the Thermal heat-map filter turned on!'],
+      ['@module:2','Optional Tripwire','Try in Bench sim! If you have an optional U172 doorway sensor on Port A, it watches a doorway up to 4 meters wide.'],
+      ['@wire','Arm tripwire','Tap Arm tripwire to lock the wall distance, then tap Test spike to simulate someone crossing the doorway!'],
     ],
     setup: [
-      ['@start','Start Capture','Check the active sensors. Select Start to begin. Capture stays silent. Select Stop and review to finish early.'],
+      ['@start','Start Capture','All 4 built-in sensors watch quietly together! Tap Start to begin, and tap Stop and review anytime.'],
       ...timer,
-      ['.inputs','Active sensors','All listed sensors run together. Select a sensor on Port A before setup to add an optional input.'],
-      ['.sensitivity','Motion trigger','Select the smallest change to save. At 5%, a small movement can start a replay. At 20%, more must change.'],
-      ['@motionFrames','Save motion frames','Keep color images from up to two seconds before motion through two quiet seconds after motion. For grids only, turn this option off.'],
-      ['@audio','Save sound clips','In Review, select Play sound to hear a test clip. If you turn off Save sound clips, Capture keeps sound levels only.'],
-      ['@frames','Save images','In Review, select View image to see a test image. If you turn off Save images, motion findings still include grids.'],
-      ['@dim','Auto dim','With Auto dim on, the display goes dark after 30 seconds. Capture continues. Tap the screen to wake the display.'],
-      ['.setup-status','Device checks','Check the power supply, clock, and storage before a long session. The browser stores sessions locally.'],
-      ['@demo','Night demo','Open an eight-hour example with your selected options. This example always runs from 10 p.m. to 6 a.m.'],
+      ['.inputs','Active sensors','Your 4 built-in sensors are always ready! Optional Port A add-ons join automatically only if turned on.'],
+      ['.sensitivity','Motion trigger','Pick how much of the view must move: 5% catches tiny waves, while 20% waits for bigger shapes.'],
+      ['@motionFrames','Save motion frames','Works like a 2-second time machine: keeps color video from 2 s before motion until 2 quiet seconds after!'],
+      ['@frames','Save photos','Saves a 24-bit BMP snapshot with each clue so you can tap View photo in Review!'],
+      ['@audio','Save sound clips','Saves a WAV sound recording with each clue (matching the full motion clip!) so you can tap Play sound in Review!'],
+      ['@applyOptions','Apply choices','Saves your switches and returns to Home. Your Tab5 remembers them even after turning off!'],
+      ['@cancelOptions','Cancel','Goes back without changing your previous Option switches.'],
+      ['@dim','Auto dim (30 s)','Dims the screen dark after 30 quiet seconds to save battery while every sensor keeps watching!'],
+      ['.setup-status','Detective pre-flight','Check battery, clock, and card space before a long stakeout. Optional Port A stays Empty when unplugged!'],
+      ['@demo','Night demo','Loads a fun 8-hour overnight sample hunt from 10 p.m. to 6 a.m. so you can practice solving clues!'],
+    ],
+    limits: [
+      ['.limits-list','Tune alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Wait time spaces out findings in seconds.'],
+      ['@defaultLimits','Defaults','Resets back to Ghost Detective starting limits (15 dB Sound, 45 mg Vibration, 10% Motion, 6 dB Radio, 8 s Wait time).'],
+      ['@applyLimits','Apply limits','Saves your alert limits and returns to Home!'],
+      ['@cancelLimits','Cancel','Returns to Home without changing your alert limits.'],
     ],
     timer: [
-      ['.timer-unit:first-child','Hours','Select plus or minus to change the hours. The longest timer is 24 hours.'],
-      ['.timer-unit:last-child','Minutes','Select plus or minus to change the minutes. The shortest timer is one minute.'],
-      ['.durations','Quick times','Select a time to replace both numbers. Choose 8 h for an overnight test.'],
-      ['@setTime','Use timer','Keep the time and return to the previous screen. Arm the sensors when you are ready.'],
-      ['@cancelTime','Cancel','Return without changing the timer.'],
+      ['.timer-unit:first-child','Hours','Tap + or − to set Hours (up to 24 hours for a full day-and-night watch!).'],
+      ['.timer-unit:last-child','Minutes','Tap + or − to set Minutes (1 minute is awesome for a quick wave-and-knock test!).'],
+      ['.durations','Quick preset buttons','Tap 15 min, 1 h, 4 h, or 8 h to set a stakeout time in one click!'],
+      ['@setTime','Use timer','Locks in your countdown time and goes back so you can tap Arm all sensors!'],
+      ['@cancelTime','Cancel','Goes back and keeps your old timer setting.'],
     ],
     live: [
-      ['.dim-screen span:last-child','Wake the screen','Tap the dark area to show the readings. The sensors keep running while the screen is dark.'],
-      ['.elapsed,.camera-active .live-summary','Capture time','Elapsed shows how long the sensors have run. A timer stops Capture automatically. Without a timer, stop Capture yourself.'],
-      ['.live-summary','Findings','Check the count and the latest time. Capture groups changes that happen close together.'],
-      ['.live-readings,.camera-active .frame-grid','Activity','Watch for a change. The log keeps readings even when no sensor reaches its trigger level.'],
-      ['@sleep','Dim screen','Select Dim screen to darken the display. Tap to wake the display. Keep the browser tab visible.'],
-      ['@spike','Test spike','Add a marked test change. The next log entry saves the change.'],
-      ['@markMoment','Mark time','Keep the current time and grid for review. Manual marks contain no camera images. Wait eight seconds between findings.'],
-      ['@forward','Preview the rest','Fill the rest of the test with simulated readings. Then open the findings.'],
-      ['@finish','Stop and review','Finish the log. Select a time to see which sensors changed.'],
+      ['.dim-screen span:last-child','Tap to wake','Shh — sensors are still watching in the dark! Tap once anywhere to peek at the timer and clue count.'],
+      ['.elapsed,.camera-active .live-summary','Stakeout clock','Watch Time left count down (or Time running count up on Until I stop).'],
+      ['.live-summary','Clues caught so far','Counts your findings! Fast double-knocks within 8 seconds group neatly into one multi-sensor clue.'],
+      ['.live-readings,.camera-active .frame-grid','Live sensor watch','Every second is logged to your hunt file — even calm seconds that stay below the alert limit!'],
+      ['@sleep','Dim screen now','Tap Dim screen to test night stealth mode right away, then tap the dark screen once to wake it.'],
+      ['@spike','Test spike','Fires a practice multi-sensor burst so you can see how Capture marks a clue!'],
+      ['@markMoment','Mark time','Drops a manual detective bookmark with the current motion grid (wait 8 s between marks).'],
+      ['@forward','Fast-forward demo','Fills the rest of the practice hunt with sample clues and jumps straight to Review!'],
+      ['@finish','Stop and save','Finishes your stakeout and opens Review so you can inspect every clue!'],
     ],
     list: [
-      ['.session-item,.session-items h3','Capture sessions','Select a session by date and time. Each row shows how long the session ran and how many findings it contains.'],
-      ['@import','Open log','Select the ZIP file from Export. You can also select session.json.'],
-      ['@evidence','Tool files','See the latest manual test frames and sound clip. Reloading clears these temporary files.'],
-      ['@demo','Night demo','Review an eight-hour test with sound clips, images, and change grids.'],
-      ['@setup','New capture','Check the options and start another session.'],
+      ['.session-item,.session-items h3','Saved hunts list','Tap any hunt by date and time to open its clues! Each row shows hunt length and total findings.'],
+      ['@importFolder','Open Tab5 SD folder','1-click computer review! Pick your copied microSD card folder (or GT/00000007) to load LOG.CSV, BMP photos, WAV clips, GRD grids, and GTC2 color video!'],
+      ['@import','Open log','Open a single Tab5 LOG.CSV file, an exported GhostTrap ZIP, or session.json.'],
+      ['@evidence','Tool files','Check temporary snapshots and EVP test clips from this browser tab.'],
+      ['@demo','Night demo','Open an 8-hour sample stakeout packed with multi-sensor clues, clips, and motion trails!'],
+      ['@setup','Capture options','Check your switches and start a fresh practice hunt.'],
     ],
     results: [
-      ['.filter-bar','Filter findings','Select 2+ sensors for changes that happened together. Select Starred for saved choices. Select All to clear the filter.'],
-      ['.timeline','Time line','Select a diamond to jump to that time. The highlighted diamond marks your selection. Orange gaps mean missing readings.'],
-      ['.findings-list','Findings by time','Select a row. The readings and graphs change to that time. Scroll to see more rows.'],
-      ['.event-lines','Read the traces','The center line marks the finding. Read up to eight seconds on either side. A sensor change cannot tell you the cause.'],
-      ['@frame','Motion replay','Select Motion replay to see how the image changed over time. Bright cells show more change.'],
-      ['@image','View image','Open the test image for this finding. The browser uses a gray grid to show the changes.'],
-      ['@detail','All readings','Read every saved level for one second. Use the time buttons to check nearby seconds.'],
-      ['@listen','Play sound','Select Play sound to hear the test clip. To end the clip early, select Stop sound.'],
-      ['@bookmark','Star','Mark a finding to find it again. Select Starred in the list of filters to see your choices.'],
-      ['.event-actions','Previous and next','Select Prev or Next to move through the filtered findings.'],
-      ['@download','Export','Keep a ZIP file with the session, readings, findings, and any selected test media. Open the ZIP again with Open log.'],
-      ['@remove','Delete','Open the confirmation screen. Check the date and time before you delete a session.'],
-      ['@sessions','Sessions','Return to the list of captures.'],
+      ['.filter-bar','2+ sensors & filters','Tap 2+ sensors to spot your strongest clues where two or more sensors jumped at once! Tap Starred for your favorites, or All to see everything.'],
+      ['.timeline','Diamond timeline','Every diamond is a clue! Tap any diamond to jump right to that moment. Orange bars mark any pause in the log.'],
+      ['.findings-list','Clue list by time','Tap any timestamped clue row! Look for multi-sensor hits like Sound + Vibration from a knock.'],
+      ['.event-lines','8-second clue graphs','The center line marks the exact clue second, with 8 seconds before and after! Compare lines to test ordinary suspects.'],
+      ['@frame','Motion replay','Open your 2-second time-machine replay to watch what moved before, during, and after the trigger!'],
+      ['@image','View photo','Zoom in on the 640×360 camera picture from this clue — check the edges for pets, shadows, or hands!'],
+      ['@detail','All readings','Check every single sensor number second by second (even quiet seconds with zero findings!).'],
+      ['[data-act="listen"], .sound-modes','Play sound (1x / 0.5x / Reverse)','Tap Play sound to pick 1x, 0.5x slow-motion, or Reverse for the saved WAV clue! Close your eyes and guess before sharing hints.'],
+      ['@bookmark','Star favorite clue','Tap Star to bookmark your coolest mystery clues! On Tab5, stars save right to STARS.TXT on your microSD card.'],
+      ['.event-actions','Prev & Next clue','Step backward or forward through your filtered clue list!'],
+      ['@download','Export ZIP','Save a neat ZIP bundle of this hunt so you can share it or open it again later with Open log!'],
+      ['@remove','Delete','Clean up a single practice finding (keeping the rest of your hunt!) or delete the whole session.'],
+      ['@sessions','Sessions','Go back to your full list of hunts and root microSD files.'],
     ],
     detail: [
-      ['.reading-date','Time','This date and time belong to the selected second.'],
-      ['.reading-grid > div:first-child','Levels','Read the values for this second. A dash means no reading. The power and temperature values refer to the tablet.'],
-      ['.capture-buttons','Move through time','Select minus to go back. Select plus to go forward. Each button moves one second or one minute.'],
+      ['.reading-date','Exact second','Shows the exact date and clock second you are inspecting.'],
+      ['.reading-grid > div:first-child','Every sensor number','0 means calm, and a dash (–) means no data that second. Remember: Chip temp measures the tablet brain, not room air!'],
+      ['.capture-buttons','Step through time','Tap −1 s or +1 s to step one second at a time, or −60 s / +60 s to jump a whole minute!'],
     ],
     frame: [
-      ['.frame-grid','Motion replay','Bright areas show changes. Watch where they appear and fade. A change cannot identify what moved.'],
-      ['.replay-seek','Time bar','Drag the time bar to pause on a frame. If a frame is missing, the previous image and time stay on the screen.'],
-      ['.replay-modes','Replay view','Select Trails to see changes over camera images. Select Camera for the images alone. Select Grid for the changes alone.'],
-      ['.frame-info','Reading time','Zero marks the trigger. A minus sign means before the trigger. A plus sign means after the trigger.'],
-      ['.frame-controls','Inspect the change','Select Before, At trigger, or After to freeze a frame. Pause holds the current frame. Replay starts the motion again.'],
+      ['.frame-grid','Time-machine video','Clips start up to 2 seconds BEFORE motion! Orange highlights brand-new movement while blue traces the earlier path.'],
+      ['.replay-seek','Time scrub bar','Drag the slider back and forth to freeze any frame! During any card pause, the last good camera frame holds steady.'],
+      ['.replay-modes','Trails / Camera / Grid','Peel back Trails to inspect the clean Camera picture, or tap Grid to see the 24×14 motion zones!'],
+      ['.frame-info','Seconds from trigger','0.00 s is the exact trigger moment! Minus (−) is before the trigger; plus (+) is after.'],
+      ['.frame-controls','Before / At trigger / After','Jump straight around the 0.00 s peak, or tap Pause / Replay to study the path!'],
     ],
     image: [
-      ['.frame-grid','Test image','The gray grid shows changes at the time of the finding. Brighter squares show more change.'],
-      ['.frame-info','Image file','Check the time and image format. Export the session to keep the image file.'],
-      ['@frame','Motion replay','Check the changes before and after the finding.'],
-      ['@detail','All readings','See the sensor levels for the same second.'],
+      ['.frame-grid','Clue photo','Inspect the 640×360 snapshot saved at the exact moment of this finding!'],
+      ['.frame-info','Card path & size','Shows the microSD file path (like GT/00000007/M00/00252.BMP) and 24-bit color image size.'],
+      ['@frame','Motion replay','Switch to Motion replay to watch what moved before and after this snapshot!'],
+      ['@detail','All readings','Check all the other sensor numbers from this exact same second.'],
     ],
     remove: [
-      ['.capture-buttons [data-act="return"]','Keep session','Return to the findings without deleting the log.'],
-      ['@confirm','Delete session','Remove this session from the browser. Export first if you want a copy.'],
+      ['.capture-buttons [data-act="return"],[data-act="cancelDelete"]','Cancel (keep safe!)','Go right back to your clues without deleting a single file!'],
+      ['@askDelete:finding','Delete finding','Deletes ONLY this one practice clue while keeping your hunt log and every other clue safe!'],
+      ['@askDelete:hunt,@confirm','Delete hunt','Removes the entire hunt session and all of its findings.'],
     ],
     tuner: [
-      ['.frequency','Tune the radio','Select the arrows to change the displayed frequency. Manual tuning stops the automatic sweep.'],
-      ['@scan','Scan word','Select a word from the test list. The radio does not receive a real voice.'],
-      ['@sweep','Auto sweep','Select a new word every few seconds. Select the button again to stop.'],
-      ['@log','Word log','Show the last four words and the time of each scan.'],
+      ['.frequency','Tune frequency','Tap the left and right arrows to step frequencies manually and stop auto-sweep.'],
+      ['@scan','Scan word','Picks a random spooky word from a built-in list just for fun — it never hears real voices!'],
+      ['@sweep','Auto sweep','Picks a new list word every few seconds. Tap again to stop.'],
+      ['@log','Word log','Peek at the last four words picked by the toy tuner.'],
     ],
-    log: [['ol','Word log','Read the time, word, and test frequency in each row. Use Scan word to add the first entry.']],
+    log: [['ol','Word log','Shows the last four toy words and frequencies. Tap Scan word in the tuner to try it!']],
     evidence: [
-      ['.selected-photo','Selected frame','Inspect the saved test frame or the local change grid. The time appears below the display.'],
-      ['.filmstrip','Recent frames','Select a frame to see it at full size. The latest frame is first.'],
+      ['.selected-photo','Zoomed snapshot','Check your latest Trap Cam, Music Box, or optional Tripwire test snapshot!'],
+      ['.filmstrip','4 recent frames','Tap any of the 4 thumbnails to inspect it up close.'],
       ...recording,
-      ['.file-counts','File counts','WAV counts sound recordings. Crossings counts tripwire tests. A reload clears the tool files.'],
+      ['.file-counts','Practice counts','Counts WAV clips and optional tripwire practice crossings in this browser tab.'],
     ],
   };
   const common = [
-    ['@spike','Test spike','Apply a short test signal to the sensors. Watch the new readings.'],
-    ['@setup','Capture','Set the time and recording options for all available sensors.'],
-    ['@sessions','Review','Open saved captures. Use Tool files to see the latest manual recording or test frame.'],
-    ['@night','Night colors','Select the moon for red controls. Select the sun to restore the normal colors.'],
-    ['@lock','Orientation lock','Lock the screen direction. Unlock the screen before you rotate the display.'],
-    ['.gear','Tools','Select Home for Capture. Select a tool for its controls. Each screen has its own Help button.'],
-    ['@home','Tools','Leave this screen and return to your instrument.'],
-    ['@return','Findings','Return to the list without losing the selected finding.'],
-    ['@close','Close','Return to the previous screen.'],
+    ['@spike','Test spike','Fires a fun 3.5-second practice burst so you can watch the meters and light bars jump!'],
+    ['@setup','Capture options','Choose what to save and set a timer for your 4 built-in sensors.'],
+    ['@sessions','Review hunts','Open saved hunts or click Open Tab5 SD folder to inspect your real microSD card on a computer!'],
+    ['@night','Red Night-Watch','Tap the moon for dim red night-vision colors so dark hallways never dazzle your eyes!'],
+    ['@lock','Rotation padlock','Lock screen rotation! On your real Tab5, always lock the padlock BEFORE laying it flat on a floor or step.'],
+    ['.gear','7 detective tools','Switch between Home, PKE Meter, EVP Lab, Music Box, Trap Cam, RF & Drain, and Optional Port A!'],
+    ['@home','Back to Home','Return to your main 4-sensor Home dashboard.'],
+    ['@return','Back to Findings','Return to your clue list right where you left off!'],
+    ['@close','Close','Close this panel and return to your tool.'],
   ];
 
   function helpItems(root, s) {
@@ -202,11 +215,11 @@
       used.add(target);
       let text=body;
       if (s.run?.camera && key==='results' && query==='.filter-bar')
-        text='Select Starred to see your choices. Select All to show every motion finding.';
+        text='Tap Starred to see your bookmarked clues, or tap All to show every motion clue!';
       if (s.webcam && key==='setup' && query==='.setup-status')
-        text='The log keeps motion, brightness, and grids. Optional color images stay in tab memory. Export excludes these images. The microphone stays off.';
+        text='Saves motion %, room brightness, and 24×14 grids. Color motion clips stay in browser memory only, and the microphone stays off.';
       if (key==='detail' && s.run?.camera && query==='.reading-grid > div:first-child')
-        text='Check the percentage of the image that changed and the brightness. A dash means no reading.';
+        text='Check how much of the view moved (%) and the room brightness! 0 means calm, and a dash (–) means no data.';
       result.push({target,title,body:text});
     }
     return result;
@@ -334,10 +347,23 @@
         controls[(start+controls.length+(e.shiftKey?-1:1))%controls.length].focus({preventScroll:true});
       } else if (e.target.nodeName==='SELECT') return true;
       else if (guideOpen && guide.topicsOpen && e.key.startsWith('Arrow')) {
-        const row=s.portrait?2:3;
-        const delta={ArrowUp:-row,ArrowDown:row,ArrowLeft:-1,ArrowRight:1}[e.key];
-        const target=Number(e.target.dataset.page)+delta;
-        popup.querySelectorAll('[data-page]')[target]?.focus({preventScroll:true});
+        const pages = popup.querySelectorAll('[data-page]');
+        if (e.target.hasAttribute('data-page')) {
+          const row = s.portrait ? 2 : 3;
+          const delta = { ArrowUp: -row, ArrowDown: row, ArrowLeft: -1, ArrowRight: 1 }[e.key];
+          const target = Number(e.target.dataset.page) + delta;
+          if (target >= 0 && pages[target]) pages[target].focus({ preventScroll: true });
+          else if (e.key === 'ArrowUp') popup.querySelector('header button:enabled')?.focus({ preventScroll: true });
+        } else {
+          const head = [...popup.querySelectorAll('header button:enabled')];
+          const i = head.indexOf(e.target);
+          if (e.key === 'ArrowDown') (pages[guide.topic] || pages[0])?.focus({ preventScroll: true });
+          else if (e.key === 'ArrowUp') pages[pages.length - 1]?.focus({ preventScroll: true });
+          else if (i >= 0) {
+            const step = e.key === 'ArrowLeft' ? -1 : 1;
+            head[(i + head.length + step) % head.length]?.focus({ preventScroll: true });
+          }
+        }
       } else if (e.key==='ArrowRight') move('next');
       else if (e.key==='ArrowLeft') move('back');
       else return true;

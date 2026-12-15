@@ -41,12 +41,18 @@ constexpr uint64_t MediaReserve = LogReserve + (1u << 20);
 constexpr uint64_t MotionReserve = MediaReserve + (2u << 20);
 constexpr uint32_t Depth = 16, Rate = 16000;
 // A 256-frame block can span two seconds. Allow for a late microphone callback.
-constexpr uint32_t AudioSlot = Rate + 1024, ClipSamples = 5 * Rate;
+constexpr uint32_t AudioSlot = Rate + 1024;
+constexpr uint64_t MaxWavSamples = uint64_t(Part) * AudioSlot;
+constexpr uint64_t MaxWavBytes = 44 + MaxWavSamples * 2;
+static_assert(MaxWavBytes <= INT32_MAX);
+constexpr uint32_t MaxPlaySamples = 10 * 60 * Rate;
 constexpr int Width = TAB5_CAM_PREVIEW_W, Height = TAB5_CAM_PREVIEW_H;
 constexpr char Root[] = "/sdcard/GT";
 constexpr char Columns[] = "elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,"
     "light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,";
 constexpr char PortColumns[] = "cool_C10,warm_C10,spot_C10,distance_mm,crc32\n";
+constexpr char PortEmfColumns[] = "cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n";
+enum class LogColumns : uint8_t { Base16, Port20, PortEmf21 };
 
 struct Trail {
     Frame steps[CurrentReplay.steps];
@@ -58,6 +64,7 @@ struct Review {
     // Keep the original file markers even if playback cannot open a file.
     uint8_t recorded[MaxFindings];
     uint16_t remove[MaxFindings];
+    uint8_t starred[(Part + 7) / 8];
     uint32_t logCrc;
     bool complete;
     // A memory test keeps all its grids. Card sessions use two slots for asynchronous playback.
@@ -128,7 +135,7 @@ bool pageQueued;
 MotionImage &motionImage(unsigned pos) {
     return motionImages[pos / CurrentReplay.steps][pos % CurrentReplay.steps];
 }
-enum class Command { Start, List, Open, Replay, Page, Media, Preview, Delete };
+enum class Command { Start, List, Open, Replay, Page, Media, Stars, Preview, Delete };
 struct Request {
     Command command;
     uint32_t id;
@@ -166,6 +173,9 @@ MediaRequest mediaRequest;
 Media loadedMedia;
 ReplayState mediaState = ReplayState::Missing;
 bool mediaQueued;
+bool starsQueued, starsDirty;
+uint32_t starsDirtyId, starsDirtyLength;
+uint8_t starsSnapshot[(Part + 7) / 8];
 DeletePreview prepared;
 uint32_t deleteSequence, preparedCrc;
 enum FileBit { GridFile = 1, ColorFile = 2, PhotoFile = 4, AudioFile = 8 };
@@ -187,19 +197,34 @@ uint32_t firstPending, stopAt, stopTick, generation;
 int64_t startUs;
 bool wantPhotos, wantAudio, overflow;
 Finding latest;
-uint32_t received[8];
+uint32_t received[9];
 float gravity[3], ambient;
 bool imuReady;
-int8_t baseline[2];
+float radioAnonBase[2];
+bool radioAnonReady[2];
+struct RadioPeer {
+    uint64_t id;
+    float base;
+    uint32_t seenMs;
+    uint8_t hits;
+};
+RadioPeer radioPeers[2][16];
 
 // Use three consecutive seconds to set a baseline. A gap can indicate a different sensor.
 struct PortLevel {
     float base;
     int seconds;
+    int missed;
     bool triggered;
 
     bool check(float value, bool available, bool distance = false) {
-        if (!available || (distance && seconds < 3 && value < 400)) {
+        if (!available) {
+            if (distance && seconds >= 3 && ++missed <= 2) return false;
+            *this = {};
+            return false;
+        }
+        missed = 0;
+        if (distance && seconds < 3 && value < 400) {
             *this = {};
             return false;
         }
@@ -220,6 +245,7 @@ struct PortLevel {
 
 struct PortLevels {
     PortLevel cool, warm, spot, range;
+    bool emfTriggered = false;
 
     void check(Finding &row, float spotHighC) {
         const bool lowChanged = cool.check(row.coolC, row.available & Thermal);
@@ -230,6 +256,14 @@ struct PortLevels {
             row.spotC = spotHighC;
         if (spot.check(row.spotC, row.available & Ncir)) row.sources |= Ncir;
         if (range.check(row.distanceMm, row.available & Distance, true)) row.sources |= Distance;
+        if (!(row.available & Emf)) {
+            emfTriggered = false;
+        } else if (emfTriggered) {
+            if (row.emfMg < 15.f) emfTriggered = false;
+        } else if (row.emfMg >= 25.f) {
+            emfTriggered = true;
+            row.sources |= Emf;
+        }
     }
 };
 
@@ -261,7 +295,8 @@ uint8_t score(const Finding &r) {
     const float rf = std::max(r.wifiDelta, r.bleDelta);
     return static_cast<uint8_t>(std::min(100.f,
         std::max(0.f, r.db - 41) * 2.3f + std::max(0.f, r.mg - 2.8f) * .68f +
-        std::max(0.f, r.motion - 7) * .6f + std::max(0.f, rf - 2.6f) * 3.4f));
+        std::max(0.f, r.motion - 7) * .6f + std::max(0.f, rf - 2.6f) * 3.4f +
+        std::max(0.f, r.emfMg - 1.8f) * 1.2f));
 }
 
 void publish(uint16_t mask, int index) {
@@ -273,7 +308,9 @@ void clearSensors() {
     latest = {};
     imuReady = false;
     ambient = 0;
-    baseline[0] = baseline[1] = 0;
+    radioAnonBase[0] = radioAnonBase[1] = 0;
+    radioAnonReady[0] = radioAnonReady[1] = false;
+    memset(radioPeers, 0, sizeof(radioPeers));
 }
 } // namespace
 
@@ -326,7 +363,7 @@ Finding live() {
     Guard lock;
     Finding r = latest;
     const uint32_t now = millis();
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 9; ++i) {
         if (now - received[i] > (i == 3 || i == 4 ? 40000u : 1000u)) r.available &= ~(1u << i);
     }
     if (!(r.available & Sound)) r.db = 0;
@@ -337,6 +374,7 @@ Finding live() {
     if (!(r.available & Thermal)) r.coolC = r.warmC = 0;
     if (!(r.available & Ncir)) r.spotC = 0;
     if (!(r.available & Distance)) r.distanceMm = 0;
+    if (!(r.available & Emf)) r.emfMg = 0;
     r.peak = score(r);
     return r;
 }
@@ -410,27 +448,104 @@ void microphone(const int16_t *stereo, uint32_t frames) {
     }
 }
 
-void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
+static void recordRadioDelta(bool ble, uint8_t count, float delta) {
     const uint16_t mask = ble ? Ble : Wifi;
-    Guard lock;
-    int8_t &base = baseline[ble];
-    if (!valid || !count || strongest >= 0) {
-        base = 0;
-        latest.available &= ~mask;
-        return;
-    }
-    if (!base || millis() - received[3 + ble] > 40000) base = strongest;
-    const float delta = abs(int(strongest) - base);
-    (ble ? latest.bleDelta : latest.wifiDelta) = delta;
+    const float clamped = std::min(128.f, std::max(0.f, roundf(delta)));
+    (ble ? latest.bleDelta : latest.wifiDelta) = clamped;
     (ble ? latest.bleCount : latest.wifiCount) = count;
     publish(mask, 3 + ble);
     if (Interval *slot = interval(elapsedMs() / 1000)) {
         Finding &r = slot->row;
         r.available |= mask;
-        (ble ? r.bleDelta : r.wifiDelta) = delta;
-        (ble ? r.bleCount : r.wifiCount) = count;
-        if (delta >= limits.radio) r.sources |= mask;
+        (ble ? r.bleDelta : r.wifiDelta) = std::max(ble ? r.bleDelta : r.wifiDelta, clamped);
+        if (ble) r.bleCount = count;
+        else r.wifiCount = count;
+        if (clamped >= limits.radio) r.sources |= mask;
     }
+}
+
+void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
+    const uint16_t mask = ble ? Ble : Wifi;
+    Guard lock;
+    if (!valid || !count || strongest >= 0) {
+        radioAnonReady[ble] = false;
+        latest.available &= ~mask;
+        return;
+    }
+    const uint32_t now = millis();
+    if (!radioAnonReady[ble] || now - received[3 + ble] > 120000u) {
+        radioAnonBase[ble] = strongest;
+        radioAnonReady[ble] = true;
+    }
+    const float delta = fabsf(float(strongest) - radioAnonBase[ble]);
+    if (delta < limits.radio) {
+        radioAnonBase[ble] = radioAnonBase[ble] * 0.88f + float(strongest) * 0.12f;
+    } else {
+        radioAnonBase[ble] = radioAnonBase[ble] * 0.96f + float(strongest) * 0.04f;
+    }
+    recordRadioDelta(ble, count, delta);
+}
+
+void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount) {
+    const uint16_t mask = ble ? Ble : Wifi;
+    Guard lock;
+    auto (&table)[16] = radioPeers[ble];
+    if (!valid || !count || !samples || !sampleCount) {
+        memset(table, 0, sizeof(table));
+        latest.available &= ~mask;
+        return;
+    }
+    const uint32_t now = millis();
+    if ((latest.available & mask) && now - received[3 + ble] > 120000u) {
+        memset(table, 0, sizeof(table));
+    } else {
+        for (auto &peer : table) {
+            if (peer.id && now - peer.seenMs > 120000u) peer = {};
+        }
+    }
+
+    float maxDelta = 0.0f;
+    int validSamples = 0;
+    for (uint8_t i = 0; i < sampleCount; ++i) {
+        const uint64_t id = samples[i].id;
+        const int8_t rssi = samples[i].rssi;
+        if (!id || rssi >= 0) continue;
+        ++validSamples;
+
+        RadioPeer *found = nullptr;
+        RadioPeer *victim = nullptr;
+        for (auto &peer : table) {
+            if (peer.id == id) {
+                found = &peer;
+                break;
+            }
+            if (!peer.id) {
+                if (!victim || victim->id) victim = &peer;
+            } else if (!victim || (victim->id && peer.seenMs < victim->seenMs)) {
+                victim = &peer;
+            }
+        }
+
+        if (found) {
+            float d = 0.0f;
+            if (rssi >= -85 || found->base >= -85.0f) {
+                d = fabsf(float(rssi) - found->base);
+                if (d > maxDelta) maxDelta = d;
+            }
+            const float alpha = (d < limits.radio) ? 0.08f : 0.03f;
+            found->base = found->base * (1.0f - alpha) + float(rssi) * alpha;
+            found->seenMs = now;
+            if (found->hits < 255) ++found->hits;
+        } else if (victim) {
+            *victim = {id, float(rssi), now, 1};
+        }
+    }
+
+    if (!validSamples) {
+        latest.available &= ~mask;
+        return;
+    }
+    recordRadioDelta(ble, count, maxDelta);
 }
 
 void port(Source source, float value, float high) {
@@ -449,6 +564,10 @@ void port(Source source, float value, float high) {
         if (value < 30 || value > 4000) return;
         latest.distanceMm = value;
         publish(source, 7);
+    } else if (source == Emf) {
+        if (value < 0 || value > 50000) return;
+        latest.emfMg = value;
+        publish(source, 8);
     } else return;
 
     Interval *slot = interval(elapsedMs() / 1000);
@@ -462,7 +581,11 @@ void port(Source source, float value, float high) {
     } else if (source == Ncir) {
         if (fresh || value < row.spotC) row.spotC = value;
         if (fresh || value > slot->spotHighC) slot->spotHighC = value;
-    } else if (fresh || value < row.distanceMm) row.distanceMm = value;
+    } else if (source == Distance) {
+        if (fresh || value < row.distanceMm) row.distanceMm = value;
+    } else if (source == Emf) {
+        if (fresh || value > row.emfMg) row.emfMg = value;
+    }
 }
 
 // The camera can skip full color conversion when only the grid is necessary.
@@ -480,7 +603,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
             const uint16_t *motionFrame, const CameraSource *source) {
     static uint8_t background[24 * 14];
     static uint8_t lastOrientation;
-    static uint32_t lastMs, lastGeneration, exposureMs, lastTick = UINT32_MAX;
+    static uint32_t lastMs, lastGeneration, exposureMs, darkSinceMs, lastTick = UINT32_MAX;
     const uint32_t now = millis();
     const uint32_t gap = (now - lastMs) * GridRate;
     if (!rgb565 && !levels) return;
@@ -490,11 +613,11 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         epoch = generation;
     }
     // After rotation, the cells no longer measure the same parts of the scene.
-    bool reset = now - lastMs > 1000 || lastGeneration != epoch || !lastMs || lastOrientation != orientation;
+    const bool hardReset = now - lastMs > 1000 || lastGeneration != epoch || !lastMs || lastOrientation != orientation;
     // Use the same background time constant when the camera changes its frame rate.
     const int weight = std::clamp<int>((now - lastMs) / 2, 1, 128);
     lastOrientation = orientation;
-    if (reset) exposureMs = now;
+    if (hardReset) exposureMs = now;
     lastGeneration = epoch;
     lastMs = now;
     Frame frame{};
@@ -519,7 +642,17 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         frame.cells[i] = std::clamp((abs(diff) - 15) * 4, 0, 255);
     }
     frame.light = (sum * 100 + 42840) / (336 * 255);
-    reset |= now - exposureMs < 2000 || frame.light < 8;
+    const bool settling = hardReset || (now - exposureMs < 2000);
+    const bool darkFrame = frame.light < 8;
+    if (settling || !darkFrame) {
+        darkSinceMs = 0;
+    } else if (!darkSinceMs) {
+        darkSinceMs = now;
+    }
+    /* Preserve background[] across brief (< 3 s) light < 8% dips when a close pass shadows the lens! */
+    const bool preserveBackground = !settling && darkFrame && (now - darkSinceMs < 3000u);
+    const bool resetBackground = settling || (darkFrame && !preserveBackground);
+    const bool reset = settling || darkFrame;
     if (!reset && std::max(brighter, darker) > 252) {
         // Remove a common exposure change. Keep local movement visible during the adjustment.
         static uint16_t shifts[511];
@@ -535,9 +668,11 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
             frame.cells[i] = std::clamp((diff - 15) * 4, 0, 255);
         }
     }
-    for (int i = 0; i < 336; ++i) {
-        background[i] = reset ? luma[i] :
-            (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
+    if (!preserveBackground) {
+        for (int i = 0; i < 336; ++i) {
+            background[i] = resetBackground ? luma[i] :
+                (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
+        }
     }
     uint32_t second, tick;
     unsigned pos = MotionSlots;
@@ -673,17 +808,23 @@ bool validClipHeader(const ClipHeader &header, uint32_t id, uint32_t at, uint32_
     return memcmp(&header, &expected, sizeof(header)) == 0;
 }
 
-bool writeBytes(FILE *file, const void *data, size_t length) {
-    return fwrite(data, 1, length, file) == length && !ferror(file);
+bool writeBytes(FILE *file, const void *data, size_t length, bool fatal = true) {
+    const bool ok = fwrite(data, 1, length, file) == length && !ferror(file);
+    if (!ok && fatal) hal_storage_mark_unmounted();
+    return ok;
 }
 
-bool flush(FILE *file) {
-    return fflush(file) == 0 && !ferror(file) && fsync(fileno(file)) == 0;
+bool flush(FILE *file, bool fatal = true) {
+    const bool ok = fflush(file) == 0 && !ferror(file) && fsync(fileno(file)) == 0;
+    if (!ok && fatal) hal_storage_mark_unmounted();
+    return ok;
 }
 
-bool finish(FILE *file, bool ok) {
-    ok = ok && flush(file);
-    return fclose(file) == 0 && ok;
+bool finish(FILE *file, bool ok, bool fatal = true) {
+    ok = ok && flush(file, fatal);
+    const bool closed = fclose(file) == 0;
+    if (!closed && fatal) hal_storage_mark_unmounted();
+    return closed && ok;
 }
 
 void logPath(uint32_t id, char path[48]) {
@@ -696,6 +837,10 @@ void gridPath(uint32_t id, uint32_t at, char path[48]) {
 
 uint64_t freeSpace() {
     const uint64_t total = SD_MMC.totalBytes();
+    if (!total) {
+        hal_storage_mark_unmounted();
+        return 0;
+    }
     const uint64_t used = SD_MMC.usedBytes();
     return total > used ? total - used : 0;
 }
@@ -716,18 +861,24 @@ bool verified(char *line) {
     return true;
 }
 
-bool writeRow(FILE *file, const Finding &row, uint32_t count, bool hasPort = true, uint32_t *sum = nullptr) {
-    char line[160];
+bool writeRow(FILE *file, const Finding &row, uint32_t count, LogColumns cols = LogColumns::PortEmf21,
+              uint32_t *sum = nullptr) {
+    char line[192];
     int n = snprintf(line, sizeof(line),
         "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
         unsigned(row.at), row.available, row.sources, unsigned(row.db * 10 + .5f),
         unsigned(row.mg + .5f), unsigned(row.motion), row.light,
         unsigned(row.wifiDelta), unsigned(row.bleDelta), row.wifiCount, row.bleCount,
         row.peak, row.trail, row.photo, row.audio, unsigned(count));
-    if (hasPort && n > 0 && size_t(n) < sizeof(line)) {
+    if (cols != LogColumns::Base16 && n > 0 && size_t(n) < sizeof(line)) {
         const int extra = snprintf(line + n, sizeof(line) - n, ",%ld,%ld,%ld,%ld",
             lroundf(row.coolC * 10), lroundf(row.warmC * 10), lroundf(row.spotC * 10),
             lroundf(row.distanceMm));
+        if (extra <= 0) return false;
+        n += extra;
+    }
+    if (cols == LogColumns::PortEmf21 && n > 0 && size_t(n) < sizeof(line)) {
+        const int extra = snprintf(line + n, sizeof(line) - n, ",%ld", lroundf(row.emfMg));
         if (extra <= 0) return false;
         n += extra;
     }
@@ -736,10 +887,10 @@ bool writeRow(FILE *file, const Finding &row, uint32_t count, bool hasPort = tru
     return true;
 }
 
-bool decode(char *line, Finding &r, uint32_t &count, bool hasPort) {
+bool decode(char *line, Finding &r, uint32_t &count, LogColumns cols) {
     if (!verified(line)) return false;
-    int fields[20]{};
-    const int size = hasPort ? 20 : 16;
+    int fields[21]{};
+    const int size = (cols == LogColumns::PortEmf21) ? 21 : (cols == LogColumns::Port20 ? 20 : 16);
     for (int i = 0; i < size; ++i) {
         const bool negative = i >= 16 && i <= 18 && *line == '-';
         if (negative) ++line;
@@ -752,13 +903,15 @@ bool decode(char *line, Finding &r, uint32_t &count, bool hasPort) {
         if (*line++ != (i == size - 1 ? 0 : ',')) return false;
     }
     const auto &v = fields;
-    if (uint32_t(v[0]) >= Part || v[1] > (hasPort ? 255 : 31) || (v[2] & ~v[1]) ||
+    const int maxAvail = (cols == LogColumns::PortEmf21) ? 511 : (cols == LogColumns::Port20 ? 255 : 31);
+    if (uint32_t(v[0]) >= Part || v[1] > maxAvail || (v[2] & ~v[1]) ||
         v[3] > 1000 || v[4] > 10000 ||
         v[5] > 100 || v[6] > 100 || v[7] > 128 || v[8] > 128 || v[9] > 16 || v[10] > 16 ||
         v[11] > 100 || v[12] > 1 || v[13] > 1 || v[14] > 1 || v[15] > MaxFindings) return false;
     if (v[16] < -400 || v[16] > v[17] || v[17] > 3000 || v[18] < -700 || v[18] > 3800 ||
         (!(v[1] & Thermal) && (v[16] || v[17])) || (!(v[1] & Ncir) && v[18]) ||
-        ((v[1] & Distance) ? (v[19] < 30 || v[19] > 4000) : v[19] != 0)) return false;
+        ((v[1] & Distance) ? (v[19] < 30 || v[19] > 4000) : v[19] != 0) ||
+        v[20] < 0 || v[20] > 50000 || (!(v[1] & Emf) && v[20] != 0)) return false;
     r.at = v[0];
     r.available = v[1];
     r.sources = v[2];
@@ -779,6 +932,7 @@ bool decode(char *line, Finding &r, uint32_t &count, bool hasPort) {
     r.warmC = v[17] * .1f;
     r.spotC = v[18] * .1f;
     r.distanceMm = v[19];
+    r.emfMg = v[20];
     return true;
 }
 
@@ -884,12 +1038,32 @@ uint32_t mediaSize(uint32_t id, uint32_t at, bool audio) {
     struct stat info;
     if (stat(path, &info) || !S_ISREG(info.st_mode)) return 0;
     if (audio) {
-        if (info.st_size <= 44 || info.st_size > 44 + ClipSamples * 2 || info.st_size % 2) return 0;
+        if (info.st_size <= 44 || uint64_t(info.st_size) > MaxWavBytes || info.st_size % 2) return 0;
     } else if (info.st_size != 54 + Width * Height * 3) return 0;
     return info.st_size;
 }
 
-bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
+bool parseColumnHeader(const char *line, unsigned version, LogColumns &cols) {
+    constexpr size_t prefix = sizeof(Columns) - 1;
+    if (strncmp(line, Columns, prefix) != 0) return false;
+    const char *suffix = line + prefix;
+    if (version == 1 || version == 2) {
+        if (strcmp(suffix, "crc32\n") != 0) return false;
+        cols = LogColumns::Base16;
+        return true;
+    }
+    if (version == 3 && strcmp(suffix, PortColumns) == 0) {
+        cols = LogColumns::Port20;
+        return true;
+    }
+    if ((version == 3 || version == 4) && strcmp(suffix, PortEmfColumns) == 0) {
+        cols = LogColumns::PortEmf21;
+        return true;
+    }
+    return false;
+}
+
+bool readHeader(FILE *file, Session &s, bool full, LogColumns &cols) {
     char line[256];
     unsigned id, duration;
     char stamp[20]{};
@@ -898,16 +1072,14 @@ bool readHeader(FILE *file, Session &s, bool full, bool &hasPort) {
     if (full) cache->logCrc = crc(line, strlen(line));
     if (!verified(line) ||
         sscanf(line, "GT%1u,%8u,%5u,%19[0-9: -]", &version, &id, &duration, stamp) != 4 ||
-        (version < 1 || version > 3) ||
+        (version < 1 || version > 4) ||
         id != s.id || duration > Part) return false;
     if (full) legacyId.store(version == 1 ? s.id : 0);
     if (strlen(stamp) == 19) memcpy(s.start, stamp, sizeof(stamp));
     s.duration = duration;
-    hasPort = version == 3;
-    constexpr size_t prefix = sizeof(Columns) - 1;
     if (!fgets(line, sizeof(line), file)) return false;
     if (full) cache->logCrc = crc(line, strlen(line), cache->logCrc);
-    return !strncmp(line, Columns, prefix) && !strcmp(line + prefix, hasPort ? PortColumns : "crc32\n");
+    return parseColumnHeader(line, version, cols);
 }
 
 void buildTimeline(uint32_t elapsed) {
@@ -924,6 +1096,8 @@ void buildTimeline(uint32_t elapsed) {
     }
 }
 
+void loadStars(uint32_t id);
+
 bool readLog(Session &s, bool full) {
     char path[48], line[192];
     logPath(s.id, path);
@@ -934,76 +1108,108 @@ bool readLog(Session &s, bool full) {
         snprintf(path, sizeof(path), "%s/%08u/LOG.BAK", Root, unsigned(s.id));
         file = fopen(path, "rb");
     }
-    if (!file) return false;
-    bool hasPort;
-    if (!readHeader(file, s, full, hasPort)) {
+    if (!file) {
+        if (errno != ENOENT) hal_storage_mark_unmounted();
+        return false;
+    }
+    LogColumns cols = LogColumns::Base16;
+    if (!readHeader(file, s, full, cols)) {
+        if (ferror(file)) hal_storage_mark_unmounted();
         fclose(file);
         return false;
     }
     s.elapsed = s.findings = 0;
     s.interrupted = true;
+    const long first = ftell(file);
+    bool seekedTail = false;
     if (full) {
         loadedIndex = loadingIndex = -1;
         loadedSlot = 0;
         cache->count = 0;
         memset(cache->bins, 255, sizeof(cache->bins));
+        memset(cache->starred, 0, sizeof(cache->starred));
     } else {
         // A directory scan needs only the last complete row and the end marker.
-        const long first = ftell(file);
         if (first >= 0 && fseek(file, -512, SEEK_END) == 0 && ftell(file) > first) {
             fgets(line, sizeof(line), file);
+            seekedTail = true;
         } else if (fseek(file, first, SEEK_SET) != 0) {
             fclose(file);
             return false;
         }
     }
-    while (fgets(line, sizeof(line), file)) {
-        if (full) cache->logCrc = crc(line, strlen(line), cache->logCrc);
-        if (!strcmp(line, "END\n")) {
-            s.interrupted = recovery || fgetc(file) != EOF;
-            break;
-        }
-        Finding row{};
-        uint32_t count;
-        if (!decode(line, row, count, hasPort)) break;
-        if (full) {
-            if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
-            if (row.sources) {
-                if (cache->count >= MaxFindings) break;
-                cache->recorded[cache->count] = (row.trail ? GridFile | ColorFile : 0) |
-                    (row.photo ? PhotoFile : 0) | (row.audio ? AudioFile : 0);
-                if (row.photo) row.photo = mediaSize(s.id, row.at, false) != 0;
-                if (row.audio) row.audio = mediaSize(s.id, row.at, true) != 0;
-                if (row.trail && loadedIndex < 0) {
-                    row.trail = loadGrid(s.id, row.at, cache->trails[0]);
-                    if (row.trail) {
-                        motionValid[0] = loadMotion(s.id, row.at, 0);
-                        loadedIndex = cache->count;
-                    }
-                }
-                cache->indices[cache->count++] = row.at;
+    auto scanRows = [&]() {
+        while (fgets(line, sizeof(line), file)) {
+            if (full) cache->logCrc = crc(line, strlen(line), cache->logCrc);
+            if (!strcmp(line, "END\n")) {
+                s.interrupted = recovery || fgetc(file) != EOF;
+                break;
             }
-            cache->rows[row.at] = row;
-            if ((row.at & 1023u) == 1023u) vTaskDelay(1);
+            Finding row{};
+            uint32_t count;
+            if (!decode(line, row, count, cols)) break;
+            if (full) {
+                if (row.at != s.elapsed || count != s.findings + (row.sources ? 1 : 0)) break;
+                if (row.sources) {
+                    if (cache->count >= MaxFindings) break;
+                    cache->recorded[cache->count] = (row.trail ? GridFile | ColorFile : 0) |
+                        (row.photo ? PhotoFile : 0) | (row.audio ? AudioFile : 0);
+                    if (row.photo) row.photo = mediaSize(s.id, row.at, false) != 0;
+                    if (row.audio) row.audio = mediaSize(s.id, row.at, true) != 0;
+                    if (row.trail && loadedIndex < 0) {
+                        row.trail = loadGrid(s.id, row.at, cache->trails[0]);
+                        if (row.trail) {
+                            motionValid[0] = loadMotion(s.id, row.at, 0);
+                            loadedIndex = cache->count;
+                        }
+                    }
+                    cache->indices[cache->count++] = row.at;
+                }
+                cache->rows[row.at] = row;
+                if ((row.at & 1023u) == 1023u) vTaskDelay(1);
+            }
+            s.elapsed = row.at + 1;
+            s.findings = count;
         }
-        s.elapsed = row.at + 1;
-        s.findings = count;
+    };
+    scanRows();
+    if (!full && seekedTail && s.interrupted && !s.elapsed && !ferror(file) &&
+        first >= 0 && fseek(file, first, SEEK_SET) == 0) {
+        scanRows();
     }
     bool ok = !ferror(file);
+    if (!ok) hal_storage_mark_unmounted();
+    if (full && ok && s.interrupted && !recovery) {
+        /* Compute exact whole-file CRC32 on interrupted logs even if a crash left partial/NUL tail bytes */
+        if (fseek(file, 0, SEEK_SET) == 0) {
+            uint8_t block[512];
+            uint32_t sum = 0;
+            while (size_t n = fread(block, 1, sizeof(block), file)) {
+                sum = crc(block, n, sum);
+            }
+            if (!ferror(file)) cache->logCrc = sum;
+            else ok = false;
+        }
+    }
     fclose(file);
     if (full) {
         cache->complete = ok && !s.interrupted;
         buildTimeline(s.elapsed);
+        if (ok) loadStars(s.id);
     }
-    return ok || (s.elapsed && s.interrupted);
+    return ok;
 }
 
 bool scan(uint32_t &highest) {
     highest = 0;
     sessionTotal = 0;
     DIR *dir = opendir(Root);
-    if (!dir) return errno == ENOENT;
-    uint32_t ids[MaxSessions]{};
+    if (!dir) {
+        if (errno != ENOENT) hal_storage_mark_unmounted();
+        return errno == ENOENT;
+    }
+    constexpr int MaxCandidates = 256;
+    uint32_t ids[MaxCandidates]{};
     int n = 0;
     errno = 0;
     while (dirent *entry = readdir(dir)) {
@@ -1014,16 +1220,19 @@ bool scan(uint32_t &highest) {
         highest = std::max(id, highest);
         int i = n;
         while (i && ids[i - 1] < id) {
-            if (i < MaxSessions) ids[i] = ids[i - 1];
+            if (i < MaxCandidates) ids[i] = ids[i - 1];
             --i;
         }
-        if (i < MaxSessions) ids[i] = id;
-        if (n < MaxSessions) ++n;
+        if (i < MaxCandidates) ids[i] = id;
+        if (n < MaxCandidates) ++n;
     }
     int error = errno;
     closedir(dir);
-    if (error) return false;
-    for (int i = 0; i < n; ++i) {
+    if (error) {
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    for (int i = 0; i < n && sessionTotal < MaxSessions; ++i) {
         Session s{};
         s.id = ids[i];
         if (readLog(s, false)) sessions[sessionTotal++] = s;
@@ -1040,9 +1249,7 @@ bool selectSession(uint32_t id) {
 }
 
 void setStart(Session &s) {
-    hal_i2c_lock();
     tab5_rtc_time_t clock = *tab5_rtc_get_time();
-    hal_i2c_unlock();
     if (clock.available) {
         snprintf(s.start, sizeof(s.start), "%04u-%02u-%02u %02u:%02u:%02u",
             clock.year, clock.month, clock.day, clock.hour, clock.minute, clock.second);
@@ -1050,30 +1257,46 @@ void setStart(Session &s) {
 }
 
 FILE *newFile(Session &s) {
-    char path[48], header[320], check[320];
+    char dir[48], path[48], header[320], check[320];
     // Claim a new directory before opening any file. Never reuse a directory.
     if (!s.id || s.id > 99999999) return nullptr;
-    snprintf(path, sizeof(path), "%s/%08u", Root, unsigned(s.id));
-    if (mkdir(path, 0775) != 0) return nullptr;
+    snprintf(dir, sizeof(dir), "%s/%08u", Root, unsigned(s.id));
+    if (mkdir(dir, 0775) != 0) {
+        if (errno != EEXIST) hal_storage_mark_unmounted();
+        return nullptr;
+    }
 
     setStart(s);
     int n = snprintf(header, sizeof(header), "GT3,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
                      unsigned(s.duration), s.start[0] ? s.start : "-", limits.sound, limits.vibration,
                      limits.motion, limits.radio, limits.interval);
-    if (!appendChecksum(header, sizeof(header), n)) return nullptr;
+    if (!appendChecksum(header, sizeof(header), n)) {
+        rmdir(dir);
+        return nullptr;
+    }
     size_t size = n + 10 + sizeof(Columns) - 1;
-    if (size + sizeof(PortColumns) - 1 > sizeof(header)) return nullptr;
+    if (size + sizeof(PortEmfColumns) - 1 > sizeof(header)) {
+        rmdir(dir);
+        return nullptr;
+    }
     memcpy(header + n + 10, Columns, sizeof(Columns) - 1);
-    memcpy(header + size, PortColumns, sizeof(PortColumns) - 1);
-    size += sizeof(PortColumns) - 1;
+    memcpy(header + size, PortEmfColumns, sizeof(PortEmfColumns) - 1);
+    size += sizeof(PortEmfColumns) - 1;
     logPath(s.id, path);
     FILE *file = fopen(path, "wb+");
-    if (!file) return nullptr;
+    if (!file) {
+        rmdir(dir);
+        hal_storage_mark_unmounted();
+        return nullptr;
+    }
     // Confirm that the card can store and return the session header before sampling.
     if (!writeBytes(file, header, size) || !flush(file) || fseek(file, 0, SEEK_SET) ||
         fread(check, 1, size, file) != size || memcmp(header, check, size) ||
         fseek(file, 0, SEEK_END)) {
         fclose(file);
+        unlink(path);
+        rmdir(dir);
+        hal_storage_mark_unmounted();
         return nullptr;
     }
     return file;
@@ -1098,7 +1321,7 @@ struct MotionRecording {
 
     void close() {
         if (!file) return;
-        const bool ok = finish(file, true);
+        const bool ok = finish(file, true, false);
         file = nullptr;
         if (!ok) disable();
     }
@@ -1114,7 +1337,7 @@ struct MotionRecording {
         filePath(id, at, extension, path);
         file = fopen(path, "wb");
         const auto header = clipHeader(id, at, gridCrc, triggerTick - firstTick, step);
-        if (!file || !writeBytes(file, &header, sizeof(header))) disable();
+        if (!file || !writeBytes(file, &header, sizeof(header), false)) disable();
     }
 
     void begin(uint32_t session, uint32_t second, uint32_t sum, uint32_t trigger) {
@@ -1139,7 +1362,7 @@ struct MotionRecording {
                     disable();
                     return;
                 }
-                if (step % (5 * GridRate) == 0 && !flush(file)) {
+                if (step % (5 * GridRate) == 0 && !flush(file, false)) {
                     disable();
                     return;
                 }
@@ -1172,7 +1395,7 @@ struct MotionRecording {
                 memset(sample.pixels, 0, sizeof(sample.pixels));
             }
             sample.checksum = crc(&sample, offsetof(ClipStep, checksum));
-            if (!writeBytes(file, &sample, sizeof(sample))) {
+            if (!writeBytes(file, &sample, sizeof(sample), false)) {
                 disable();
                 return;
             }
@@ -1183,7 +1406,8 @@ struct MotionRecording {
     }
 };
 
-bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recording = nullptr) {
+bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recording = nullptr,
+              uint32_t *outFirstTick = nullptr, uint32_t *outEndTick = nullptr) {
     const bool temporary = id == UINT32_MAX;
     const bool color = recording && status().motionFrames;
     Trail &trail = cache->trails[temporary ? cache->count : 0];
@@ -1200,6 +1424,7 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
             break;
         }
     }
+    const uint32_t firstTick = trigger - std::min<uint32_t>(trigger, CurrentReplay.trigger);
     const uint32_t end = trigger + CurrentReplay.steps - CurrentReplay.trigger;
     uint32_t available = std::min(end, (second - row.at + Part) * GridRate);
     while (true) {
@@ -1216,6 +1441,8 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
         }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
+    if (outFirstTick) *outFirstTick = firstTick;
+    if (outEndTick) *outEndTick = available;
     uint64_t pinned = 0;
     for (int i = 0; i < CurrentReplay.steps; ++i) {
         if (end + i < CurrentReplay.steps) continue;
@@ -1320,42 +1547,201 @@ bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
     return row.photo;
 }
 
-bool saveAudio(uint32_t id, uint32_t second, Finding &row) {
-    uint32_t samples = 0;
-    int16_t *clip = pcm + Depth * AudioSlot + ClipSamples;
-    for (uint32_t back = 0; back <= second && back <= 5 && samples < ClipSamples; ++back) {
-        uint32_t pos = (second - back) % Depth;
-        uint32_t left;
+struct AudioRecording {
+    FILE *file = nullptr;
+    uint32_t id = 0, at = 0, firstTick = 0, endTick = 0, nextSec = 0, totalSamples = 0, unflushedSecs = 0;
+    bool linkedToMotion = false, soundExtend = false;
+    float soundBaseDb = 0;
+    char path[48]{};
+
+    void abort() {
+        if (file) {
+            fclose(file);
+            file = nullptr;
+            unlink(path);
+        }
+        linkedToMotion = false;
+        soundExtend = false;
+        totalSamples = 0;
+    }
+
+    bool close(bool fatal = false) {
+        if (!file) return true;
+        FILE *f = file;
+        file = nullptr;
+        linkedToMotion = false;
+        soundExtend = false;
+        if (!totalSamples) {
+            fclose(f);
+            unlink(path);
+            return true;
+        }
+        const long pos = ftell(f);
+        if (pos >= 44) {
+            const uint32_t onDisk = uint32_t((pos - 44) / 2);
+            if (onDisk < totalSamples) totalSamples = onDisk;
+            if (!totalSamples) {
+                fclose(f);
+                unlink(path);
+                return false;
+            }
+            if ((pos - 44) % 2 != 0) {
+                if (ftruncate(fileno(f), 44 + off_t(totalSamples) * 2) != 0) {
+                    const uint8_t pad = 0;
+                    if (fseek(f, 0, SEEK_END) == 0 && fwrite(&pad, 1, 1, f) == 1) ++totalSamples;
+                }
+            }
+        }
+        uint8_t header[44];
+        audioHeader(header, totalSamples);
+        const bool ok = fseek(f, 0, SEEK_SET) == 0 && writeBytes(f, header, sizeof(header), fatal);
+        const bool closedOk = finish(f, ok, fatal);
+        if (!closedOk && !fatal) unlink(path);
+        return closedOk;
+    }
+
+    bool begin(uint32_t session, uint32_t secondAt, uint32_t startTick, uint32_t stopTickLimit,
+               bool motionLinked, bool extendOnSound, float baseDb) {
+        close(false);
+        id = session;
+        at = secondAt;
+        firstTick = startTick;
+        endTick = stopTickLimit;
+        nextSec = startTick / GridRate;
+        totalSamples = 0;
+        unflushedSecs = 0;
+        linkedToMotion = motionLinked;
+        soundExtend = extendOnSound;
+        soundBaseDb = baseDb;
+        mediaPath(id, at, true, path);
+        file = fopen(path, "wb");
+        if (!file) {
+            hal_storage_mark_unmounted();
+            return false;
+        }
+        uint8_t header[44];
+        audioHeader(header, 0);
+        if (!writeBytes(file, header, sizeof(header), true)) {
+            abort();
+            return false;
+        }
+        return true;
+    }
+
+    bool writeSecond(uint32_t sec, uint32_t firstSub, uint32_t endSub, bool stopping, bool fatal) {
+        uint32_t slotSamples = 0;
+        uint32_t curStopTick = 0;
         {
             Guard lock;
-            const Interval &slot = pending[pos];
-            if (slot.row.at != second - back || !slot.samples) break;
-            left = slot.samples;
+            const Interval &slot = pending[sec % Depth];
+            if (slot.row.at != sec || !slot.samples) return true;
+            slotSamples = slot.samples;
+            curStopTick = stopTick;
         }
-        // Work backward from the event. Never join samples across a missing second.
-        while (left && samples < ClipSamples) {
-            Guard lock;
-            if (pending[pos].row.at != second - back) return true;
-            uint32_t n = std::min<uint32_t>(256, std::min(left, ClipSamples - samples));
-            left -= n;
-            clip -= n;
-            memcpy(clip, pcm + pos * AudioSlot + left, n * sizeof(int16_t));
-            samples += n;
+        const uint32_t slotTicks = (stopping && curStopTick > sec * GridRate && curStopTick < (sec + 1) * GridRate)
+            ? (curStopTick - sec * GridRate)
+            : GridRate;
+        const uint32_t startIdx = firstSub ? std::min(slotSamples, (firstSub * slotSamples) / slotTicks) : 0;
+        const uint32_t endIdx = endSub
+            ? std::min(slotSamples, (endSub * slotSamples + slotTicks / 2) / slotTicks)
+            : slotSamples;
+        uint32_t pos = startIdx;
+        int16_t chunk[512];
+        while (pos < endIdx) {
+            uint32_t n = std::min<uint32_t>(512, endIdx - pos);
+            {
+                Guard lock;
+                const Interval &slot = pending[sec % Depth];
+                if (slot.row.at != sec) break;
+                const uint32_t avail = slot.samples > pos ? slot.samples - pos : 0;
+                n = std::min(n, avail);
+                if (!n) break;
+                memcpy(chunk, pcm + (sec % Depth) * AudioSlot + pos, n * sizeof(int16_t));
+            }
+            const size_t written = fwrite(chunk, sizeof(int16_t), n, file);
+            totalSamples += uint32_t(written);
+            if (written != n || ferror(file)) {
+                if (fatal) {
+                    hal_storage_mark_unmounted();
+                    abort();
+                } else {
+                    close(false);
+                }
+                return false;
+            }
+            pos += n;
         }
+        return true;
     }
-    if (!samples) return true;
-    char path[48];
-    mediaPath(id, row.at, true, path);
-    FILE *file = fopen(path, "wb");
-    if (!file) return false;
-    uint8_t header[44];
-    audioHeader(header, samples);
-    row.audio = finish(file, writeBytes(file, header, sizeof(header)) &&
-                             writeBytes(file, clip, samples * sizeof(int16_t)));
-    return row.audio;
-}
 
-bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder, MotionRecording &recording) {
+    bool checkpointHeader() {
+        if (!file || !totalSamples) return true;
+        uint8_t header[44];
+        audioHeader(header, totalSamples);
+        if (fseek(file, 0, SEEK_SET) != 0 || !writeBytes(file, header, sizeof(header), false) ||
+            !flush(file, false) || fseek(file, 0, SEEK_END) != 0) {
+            close(false);
+            return false;
+        }
+        unflushedSecs = 0;
+        return true;
+    }
+
+    bool drain(uint32_t completedSec, bool stopping, uint32_t motionNextTick, bool initial = false) {
+        if (!file) return true;
+        if (!initial && freeSpace() < MediaReserve) {
+            {
+                Guard lock;
+                state.mediaFull = true;
+                state.motionFrames = false;
+            }
+            close(false);
+            return true;
+        }
+        if (linkedToMotion) {
+            const uint32_t safeFullSec = std::min(completedSec, motionNextTick / GridRate);
+            while (file && nextSec < safeFullSec) {
+                const uint32_t firstSub = (nextSec == firstTick / GridRate) ? (firstTick % GridRate) : 0;
+                if (!writeSecond(nextSec, firstSub, 0, stopping, initial)) return !initial;
+                ++nextSec;
+                if (!initial && ++unflushedSecs >= 5 && !checkpointHeader()) return true;
+            }
+            return true;
+        }
+        if (endTick <= firstTick) {
+            if (initial) {
+                abort();
+                return true;
+            }
+            return close(false);
+        }
+        const uint32_t endSec = endTick / GridRate;
+        const uint32_t endSub = endTick % GridRate;
+        const uint32_t fullLimit = std::min(completedSec, endSec);
+        while (file && nextSec < fullLimit) {
+            const uint32_t firstSub = (nextSec == firstTick / GridRate) ? (firstTick % GridRate) : 0;
+            if (!writeSecond(nextSec, firstSub, 0, stopping, initial)) return !initial;
+            ++nextSec;
+            if (!initial && nextSec < endSec && ++unflushedSecs >= 5 && !checkpointHeader()) return true;
+        }
+        if (!file) return !initial;
+        if (nextSec == endSec) {
+            if (endSub == 0) return close(initial);
+            if (completedSec > endSec || stopping) {
+                const uint32_t firstSub = (nextSec == firstTick / GridRate) ? (firstTick % GridRate) : 0;
+                if (!writeSecond(nextSec, firstSub, endSub, stopping, initial)) return !initial;
+                ++nextSec;
+                return close(initial);
+            }
+        } else if (stopping && nextSec >= completedSec) {
+            return close(initial);
+        }
+        return true;
+    }
+};
+
+bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
+               MotionRecording &recording, AudioRecording &audioRec) {
     const bool grid = row.sources & Motion;
     const bool clip = wantAudio && (row.available & Sound);
     const bool photo = wantPhotos && (row.available & Motion);
@@ -1370,13 +1756,68 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
     if (lastFolder != folder) {
         char path[32];
         mediaFolder(s.id, row.at, path);
-        if (mkdir(path, 0775) && errno != EEXIST) return false;
+        if (mkdir(path, 0775) && errno != EEXIST) {
+            hal_storage_mark_unmounted();
+            return false;
+        }
         lastFolder = folder;
     }
     // Copy the photo before the replay waits for the two seconds after the trigger.
     if (photo && !savePhoto(s.id, second, row)) return false;
-    if (clip && !saveAudio(s.id, second, row)) return false;
-    if (grid && !saveGrid(s.id, second, row, &recording)) return false;
+    uint32_t gridFirstTick = 0, gridEndTick = 0;
+    if (grid && !saveGrid(s.id, second, row, &recording, &gridFirstTick, &gridEndTick)) return false;
+    if (clip) {
+        if (audioRec.file && !audioRec.linkedToMotion) {
+            // Finalize any prior non-motion tail cleanly so the new finding gets its own WAV clip.
+            uint32_t completedSec = second + 1;
+            bool stopping = false;
+            {
+                Guard lock;
+                stopping = state.phase == Phase::Stopping;
+                completedSec = stopping ? std::max(stopAt, second + 1) : uint32_t(elapsedMs() / 1000);
+            }
+            audioRec.endTick = std::min(audioRec.endTick, second * GridRate);
+            audioRec.drain(completedSec, stopping, 0);
+            audioRec.close(false);
+        }
+        if (!audioRec.file) {
+            uint32_t completedSec = second + 1;
+            bool stopping = false;
+            float curAmbient = 0;
+            {
+                Guard lock;
+                stopping = state.phase == Phase::Stopping;
+                completedSec = stopping ? std::max(stopAt, second + 1) : uint32_t(elapsedMs() / 1000);
+                curAmbient = ambient;
+            }
+            if (grid) {
+                const bool motionActive = recording.file != nullptr && recording.at == row.at;
+                const uint32_t startTick = motionActive ? recording.firstTick : gridFirstTick;
+                const uint32_t endTick = motionActive ? 0 :
+                    ((recording.at == row.at && recording.nextTick > startTick) ? recording.nextTick : gridEndTick);
+                if (!audioRec.begin(s.id, row.at, startTick, endTick, motionActive, false, 0)) return false;
+                if (!audioRec.drain(completedSec, stopping, motionActive ? recording.nextTick : 0, true)) return false;
+            } else {
+                uint32_t firstSec = second;
+                {
+                    Guard lock;
+                    for (uint32_t back = 1; back <= 2 && back <= second; ++back) {
+                        const Interval &slot = pending[(second - back) % Depth];
+                        if (slot.row.at != second - back || !slot.samples) break;
+                        firstSec = second - back;
+                    }
+                }
+                const uint32_t partLimitTick = (second - row.at + Part) * GridRate;
+                uint32_t endTick = std::min(partLimitTick, (second + 3) * GridRate);
+                if (s.duration) endTick = std::min(endTick, (second - row.at + s.duration) * GridRate);
+                if (stopping) endTick = std::min(endTick, stopTick);
+                const float baseDb = std::min(curAmbient, std::max(28.f, row.db - limits.sound));
+                if (!audioRec.begin(s.id, row.at, firstSec * GridRate, endTick, false, true, baseDb)) return false;
+                if (!audioRec.drain(completedSec, stopping, 0, true)) return false;
+            }
+            row.audio = audioRec.totalSamples > 0 || audioRec.file != nullptr;
+        }
+    }
     return true;
 }
 
@@ -1390,14 +1831,17 @@ void endSampling(uint32_t target) {
 const char *record(uint32_t highest) {
     if (!reserve(cache) || !reserve(grids, Depth * GridRate) ||
         (wantPhotos && (!photoLock || !reserve(photos, 4))) ||
-        (wantAudio && !reserve(pcm, Depth * AudioSlot + ClipSamples))) return "Capture needs more memory.";
+        (wantAudio && !reserve(pcm, Depth * AudioSlot))) return "Capture needs more memory.";
     const bool temporary = status().temporary;
     legacyId.store(0);
     if (temporary) {
         cache->count = 0;
         memset(cache->bins, 255, sizeof(cache->bins));
     }
-    if (!temporary && mkdir(Root, 0775) && errno != EEXIST) return "Check the microSD card.";
+    if (!temporary && mkdir(Root, 0775) && errno != EEXIST) {
+        hal_storage_mark_unmounted();
+        return "Check the microSD card.";
+    }
     if (status().motionFrames && (freeSpace() < MotionReserve ||
         !reserve(motionImages[0], CurrentReplay.steps) || !reserve(motionImages[1], CurrentReplay.steps) ||
         !reserve(recordingStep))) {
@@ -1414,6 +1858,7 @@ const char *record(uint32_t highest) {
     uint32_t nextEvent = 0;
     bool continuing = false;
     MotionRecording recording{};
+    AudioRecording audioRec{};
     PortLevels levels{};
     const uint32_t duration = status().duration;
     for (;;) {
@@ -1436,7 +1881,7 @@ const char *record(uint32_t highest) {
             if (!second) {
                 firstPending = 0;
                 overflow = false;
-                memset(pending, 0, sizeof(pending));
+                for (auto &slot : pending) slot = {};
                 for (auto &slot : motionSlots) slot.tick = UINT32_MAX;
                 clearSensors();
                 ++generation;
@@ -1452,6 +1897,7 @@ const char *record(uint32_t highest) {
             Finding row{};
             float spotHighC = 0;
             uint32_t target, completeTicks;
+            bool stoppingNow = false;
             {
                 Guard lock;
                 const uint64_t ms = elapsedMs();
@@ -1461,6 +1907,7 @@ const char *record(uint32_t highest) {
                 if (state.phase == Phase::Stopping) {
                     target = stopAt;
                     completeTicks = stopTick;
+                    stoppingNow = true;
                 }
                 done = state.phase == Phase::Stopping && second >= target;
                 if (overflow || target - second > Depth) error = "The microSD card is too slow.";
@@ -1470,12 +1917,31 @@ const char *record(uint32_t highest) {
                         row = sample.row;
                         spotHighC = sample.spotHighC;
                     }
-                    firstPending = second + 1;
+                    firstPending = audioRec.file ? std::min(second + 1, audioRec.nextSec) : second + 1;
                 }
             }
             if (done || error) break;
             // Drain only complete samples. Leave the current camera step open for a stronger change.
             if (recording.file) recording.drain(std::min(completeTicks, (second + 1) * GridRate));
+            if (audioRec.file) {
+                if (audioRec.linkedToMotion && !recording.file) {
+                    audioRec.linkedToMotion = false;
+                    audioRec.endTick = recording.nextTick;
+                }
+                if (second < target && audioRec.soundExtend && (row.available & Sound) &&
+                    (row.db - audioRec.soundBaseDb >= (limits.sound + 1) / 2)) {
+                    const uint32_t partEndTick = (second - part.elapsed + Part) * GridRate;
+                    uint32_t extended = std::min(partEndTick, (second + 3) * GridRate);
+                    if (duration) extended = std::min(extended, duration * GridRate);
+                    if (stoppingNow) extended = std::min(extended, completeTicks);
+                    audioRec.endTick = std::max(audioRec.endTick, extended);
+                }
+                audioRec.drain(target, stoppingNow, recording.file ? recording.nextTick : 0);
+                if (second < target) {
+                    Guard lock;
+                    firstPending = audioRec.file ? std::min(second + 1, audioRec.nextSec) : second + 1;
+                }
+            }
             if (second == target) {
                 vTaskDelay(pdMS_TO_TICKS(50));
                 continue;
@@ -1493,8 +1959,12 @@ const char *record(uint32_t highest) {
                     // The trigger interval limits a 60-second test to eight findings.
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
-                } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder, recording)) {
+                } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder, recording, audioRec)) {
                     error = "The media write failed.";
+                }
+                if (audioRec.file) {
+                    Guard lock;
+                    firstPending = std::min(second + 1, audioRec.nextSec);
                 }
                 ++part.findings;
             }
@@ -1519,6 +1989,25 @@ const char *record(uint32_t highest) {
             if (!error && part.elapsed == Part) recording.drain(second * GridRate);
             continuing = recording.file != nullptr;
             recording.close();
+        }
+        if (audioRec.file) {
+            if (!error) {
+                bool stoppingEnd = false;
+                uint32_t finalStopTick = second * GridRate;
+                {
+                    Guard lock;
+                    stoppingEnd = state.phase == Phase::Stopping;
+                    if (stoppingEnd) finalStopTick = stopTick;
+                }
+                if (audioRec.linkedToMotion) {
+                    audioRec.linkedToMotion = false;
+                    audioRec.endTick = recording.nextTick;
+                } else {
+                    audioRec.endTick = std::min(audioRec.endTick, finalStopTick);
+                }
+                audioRec.drain(second + 1, stoppingEnd, 0);
+            }
+            audioRec.close(false);
         }
         if (error) {
             if (file) fclose(file);
@@ -1680,14 +2169,24 @@ bool readAudio(FILE *file, const MediaRequest &job, uint32_t samples, Media &out
     uint8_t header[44];
     audioHeader(header, samples);
     if (!checkHeader(file, header)) return false;
+    uint32_t toRead = std::min(samples, MaxPlaySamples);
+#ifdef ESP_PLATFORM
+    {
+        const size_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        const uint32_t safeSamples = uint32_t((largest * 9 / 20) / sizeof(int16_t));
+        if (safeSamples > 0) toRead = std::min(toRead, safeSamples);
+    }
+#endif
+    if (!toRead) return false;
     int16_t *data = nullptr;
-    if (!reserve(data, samples)) return false;
+    if (!reserve(data, toRead)) return false;
     out.samples.reset(data);
-    while (out.count < samples) {
-        const uint32_t n = std::min<uint32_t>(4096, samples - out.count);
+    while (out.count < toRead) {
+        const uint32_t n = std::min<uint32_t>(4096, toRead - out.count);
         if (!mediaCurrent(job) || fread(data + out.count, sizeof(*data), n, file) != n) return false;
         out.count += n;
     }
+    if (out.count < samples && fseek(file, 44 + long(samples) * 2, SEEK_SET) != 0) return false;
     return true;
 }
 
@@ -1724,10 +2223,21 @@ void readMedia() {
     }
 }
 
+struct OrphanMedia {
+    int8_t folder;
+    char name[12];
+};
+constexpr unsigned MaxOrphanMedia = 32;
+
 struct DeletePlan {
     DeletePreview preview;
     uint32_t checksum;
     uint64_t folders;
+    bool hasStars;
+    bool hasTempStars;
+    bool hasTempLog;
+    unsigned orphanCount;
+    OrphanMedia orphans[MaxOrphanMedia];
 };
 
 constexpr const char *Extensions[] = {"GRD", "RGB", "BMP", "WAV"};
@@ -1834,9 +2344,9 @@ bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned slot, size_
         uint8_t header[54];
         photoHeader(header);
         ok = checkHeader(file, header);
-    } else if (bit == AudioFile && size > 44 && size <= 44 + 2 * ClipSamples && !(size % 2)) {
+    } else if (bit == AudioFile && size > 44 && uint64_t(size) <= MaxWavBytes && !(size % 2)) {
         uint8_t header[44];
-        audioHeader(header, (size - 44) / 2);
+        audioHeader(header, uint32_t((size - 44) / 2));
         ok = checkHeader(file, header);
     }
     uint32_t tail;
@@ -1849,12 +2359,121 @@ void sessionPath(uint32_t id, const char *name, char path[48]) {
     snprintf(path, 48, "%s/%08u%s%s", Root, unsigned(id), *name ? "/" : "", name);
 }
 
+void loadStars(uint32_t id) {
+    char path[48], line[32];
+    sessionPath(id, "STARS.TXT", path);
+    FILE *file = fopen(path, "rb");
+    if (!file) {
+        if (errno != ENOENT) hal_storage_mark_unmounted();
+        return;
+    }
+    while (fgets(line, sizeof(line), file)) {
+        char *end = nullptr;
+        unsigned long val = strtoul(line, &end, 10);
+        if (end == line || (*end != '\n' && *end != '\r' && *end != '\0')) continue;
+        if (val < cache->length && cache->rows[val].sources != 0) {
+            cache->starred[val >> 3] |= uint8_t(1u << (val & 7u));
+        }
+    }
+    if (ferror(file)) hal_storage_mark_unmounted();
+    fclose(file);
+}
+
+bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint32_t length) {
+    if (!id || id == UINT32_MAX || !mounted()) return false;
+    char path[48], temp[48];
+    sessionPath(id, "STARS.TXT", path);
+    bool any = false;
+    const uint32_t bytes = (std::min<uint32_t>(length, Part) + 7u) / 8u;
+    for (uint32_t i = 0; i < bytes; ++i) {
+        if (bits[i]) {
+            any = true;
+            break;
+        }
+    }
+    if (!any) {
+        if (!absent(path) && unlink(path) != 0) {
+            hal_storage_mark_unmounted();
+            return false;
+        }
+        return true;
+    }
+    sessionPath(id, "STARS.TMP", temp);
+    FILE *file = fopen(temp, "wb");
+    if (!file) {
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    bool ok = true;
+    char line[16];
+    for (uint32_t b = 0; ok && b < bytes; ++b) {
+        uint8_t mask = bits[b];
+        if (!mask) continue;
+        for (unsigned bit = 0; ok && bit < 8; ++bit) {
+            if (!(mask & (1u << bit))) continue;
+            const uint32_t at = b * 8u + bit;
+            if (at >= length) break;
+            const int n = snprintf(line, sizeof(line), "%u\n", unsigned(at));
+            ok = n > 0 && writeBytes(file, line, size_t(n));
+        }
+    }
+    ok = finish(file, ok);
+    if (!ok) {
+        unlink(temp);
+        return false;
+    }
+    if (rename(temp, path) != 0) {
+        /* Some FAT VFS layers require removing an existing destination before rename */
+        unlink(path);
+        if (rename(temp, path) != 0) {
+            unlink(temp);
+            hal_storage_mark_unmounted();
+            return false;
+        }
+    }
+    return true;
+}
+
+void flushPendingStars() {
+    uint32_t id = 0, len = 0;
+    uint8_t local[(Part + 7) / 8];
+    {
+        Guard lock;
+        starsQueued = false;
+        if (!starsDirty) return;
+        starsDirty = false;
+        id = starsDirtyId;
+        len = starsDirtyLength;
+        memcpy(local, starsSnapshot, sizeof(local));
+    }
+    writeStarsSnapshot(id, local, len);
+}
+
+bool isManagedMediaFilename(const char *name, int folderIdx, bool old, uint32_t &outSecond, unsigned &outSlot) {
+    if (!name || strlen(name) != 9 || name[5] != '.') return false;
+    uint32_t sec = 0;
+    for (int i = 0; i < 5; ++i) {
+        if (name[i] < '0' || name[i] > '9') return false;
+        sec = sec * 10u + uint32_t(name[i] - '0');
+    }
+    if (sec >= Part || (!old && int(sec / 600u) != folderIdx)) return false;
+    for (unsigned k = 0; k < FileSlots; ++k) {
+        if (old && k >= 4) break;
+        if (strcmp(name + 6, managedExtension(k)) == 0) {
+            outSecond = sec;
+            outSlot = k;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = false) {
     const bool whole = at == WholeSession;
     const bool old = legacyId.load() == id;
     char path[48];
     struct stat info;
-    if (!cache->complete || fileInfo(Root, info) || !S_ISDIR(info.st_mode)) return false;
+    if ((!whole && !cache->complete) || fileInfo(Root, info) || !S_ISDIR(info.st_mode)) return false;
     sessionPath(id, "", path);
     if (fileInfo(path, info) || !S_ISDIR(info.st_mode)) return false;
     uint32_t entries = 0, folders = 0;
@@ -1865,14 +2484,49 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
     plan.checksum = crc(&info.st_ino, sizeof(info.st_ino), cache->logCrc);
     plan.checksum = crc(&info.st_dev, sizeof(info.st_dev), plan.checksum);
     plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
-    if (!whole) {
+
+    if (whole) {
+        sessionPath(id, "STARS.TXT", path);
+        if (fileInfo(path, info) == 0) {
+            if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 65536) return false;
+            plan.hasStars = true;
+            ++plan.preview.files;
+            plan.checksum = crc(path, strlen(path), plan.checksum);
+            plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
+            plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
+        } else if (errno != ENOENT) return false;
+
+        if (!cache->complete) {
+            sessionPath(id, "STARS.TMP", path);
+            if (fileInfo(path, info) == 0) {
+                if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 65536) return false;
+                plan.hasTempStars = true;
+                ++plan.preview.files;
+                plan.checksum = crc(path, strlen(path), plan.checksum);
+                plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
+            } else if (errno != ENOENT) return false;
+
+            sessionPath(id, "LOG.TMP", path);
+            if (fileInfo(path, info) == 0) {
+                if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 256 + Part * 192) return false;
+                plan.hasTempLog = true;
+                ++plan.preview.files;
+                plan.checksum = crc(path, strlen(path), plan.checksum);
+                plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
+            } else if (errno != ENOENT) return false;
+        }
+    } else {
         sessionPath(id, "LOG.TMP", path);
         if (!staged && !absent(path)) return false;
         sessionPath(id, "LOG.BAK", path);
         if (!absent(path)) return false;
     }
+
     if (!old) {
-        for (uint32_t i = 0; i * 600 < cache->length; ++i) {
+        const uint32_t maxFolder = (!cache->complete && whole)
+            ? std::min<uint32_t>(Part / 600, cache->length / 600 + 2)
+            : (cache->length + 599) / 600;
+        for (uint32_t i = 0; i < maxFolder; ++i) {
             if (!whole && i != at / 600) continue;
             mediaFolder(id, i * 600, path);
             if (fileInfo(path, info)) {
@@ -1884,7 +2538,8 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
             ++folders;
         }
     }
-    // Generate each path from a verified log row. Never use a directory entry as a deletion path.
+    // Generate each path from a verified log row. Never use a directory entry as a deletion path
+    // unless cleaning an interrupted session's verified %05u.<EXT> GhostTrap media file.
     for (int i = 0; i < cache->count; ++i) {
         const uint32_t second = cache->indices[i];
         if (!whole && second != at) continue;
@@ -1893,7 +2548,7 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
         if (!old && !(plan.folders & (uint64_t(1) << (second / 600)))) continue;
         ClipFiles clip{};
         for (unsigned k = 0; k < FileSlots; ++k) {
-            if (k >= 4 && !clip.full) break;
+            if (k >= 4 && !clip.full && cache->complete) break;
             const unsigned bit = 1u << k;
             if (k < 4 && (!(bit & cache->recorded[i]) || (old && bit == ColorFile))) continue;
             filePath(id, second, managedExtension(k), path);
@@ -1902,9 +2557,10 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
                 if (errno == ENOENT) continue;
                 return false;
             }
-            if (!S_ISREG(info.st_mode) || info.st_size < 0 ||
-                !knownMedia(path, id, second, k, info.st_size, cache->remove[i] & GridFile, clip,
-                            plan.checksum)) return false;
+            if (!S_ISREG(info.st_mode) || info.st_size < 0) return false;
+            const bool validFile = knownMedia(path, id, second, k, info.st_size,
+                                              cache->remove[i] & GridFile, clip, plan.checksum);
+            if (!validFile && cache->complete) return false;
             cache->remove[i] |= bit;
             ++plan.preview.files;
             plan.checksum = crc(path, strlen(path), plan.checksum);
@@ -1914,6 +2570,67 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
         }
         if ((i & 31) == 31) vTaskDelay(1);
     }
+
+    /* For interrupted hunts, power loss can occur after saveMedia() writes Mxx/%05u.<EXT> before writeRow()
+     * flushes that row to LOG.CSV. Account ONLY for strictly formatted regular GhostTrap media files. */
+    if (whole && !cache->complete) {
+        auto scanOrphansInFolder = [&](int folderIdx, const char *folderPath) -> bool {
+            DIR *dir = opendir(folderPath);
+            if (!dir) return false;
+            errno = 0;
+            while (dirent *entry = readdir(dir)) {
+                const char *nm = entry->d_name;
+                if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
+                if (old && (!strcmp(nm, "LOG.CSV") || !strcmp(nm, "STARS.TXT") ||
+                            !strcmp(nm, "STARS.TMP") || !strcmp(nm, "LOG.TMP"))) continue;
+                uint32_t sec = 0;
+                unsigned slot = 0;
+                if (!isManagedMediaFilename(nm, folderIdx, old, sec, slot)) {
+                    closedir(dir);
+                    return false;
+                }
+                bool alreadyTracked = false;
+                for (int i = 0; i < cache->count; ++i) {
+                    if (cache->indices[i] == sec && (cache->remove[i] & (1u << slot))) {
+                        alreadyTracked = true;
+                        break;
+                    }
+                }
+                if (alreadyTracked) continue;
+                char fullPath[64];
+                snprintf(fullPath, sizeof(fullPath), "%s/%.9s", folderPath, nm);
+                struct stat finfo;
+                if (fileInfo(fullPath, finfo) || !S_ISREG(finfo.st_mode) || finfo.st_size < 0 ||
+                    plan.orphanCount >= MaxOrphanMedia) {
+                    closedir(dir);
+                    return false;
+                }
+                OrphanMedia &om = plan.orphans[plan.orphanCount++];
+                om.folder = int8_t(folderIdx);
+                memset(om.name, 0, sizeof(om.name));
+                strncpy(om.name, nm, sizeof(om.name) - 1);
+                ++plan.preview.files;
+                plan.checksum = crc(fullPath, strlen(fullPath), plan.checksum);
+                plan.checksum = crc(&finfo.st_size, sizeof(finfo.st_size), plan.checksum);
+                plan.checksum = crc(&finfo.st_mtime, sizeof(finfo.st_mtime), plan.checksum);
+                plan.checksum = crc(&finfo.st_ino, sizeof(finfo.st_ino), plan.checksum);
+            }
+            const int err = errno;
+            return closedir(dir) == 0 && !err;
+        };
+
+        if (old) {
+            sessionPath(id, "", path);
+            if (!scanOrphansInFolder(-1, path)) return false;
+        } else {
+            for (uint32_t i = 0; i < Part / 600; ++i) {
+                if (!(plan.folders & (uint64_t(1) << i))) continue;
+                mediaFolder(id, i * 600, path);
+                if (!scanOrphansInFolder(int(i), path)) return false;
+            }
+        }
+    }
+
     plan.checksum = crc(&plan.folders, sizeof(plan.folders), plan.checksum);
     // A count mismatch indicates a file or directory outside the log.
     return mounted() && (whole ? entries == folders + plan.preview.files : plan.preview.findings == 1);
@@ -1921,24 +2638,29 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
 
 bool copyLog(FILE *from, FILE *to, uint32_t at, uint32_t &sum) {
     char line[256];
-    bool hasPort = false;
+    LogColumns cols = LogColumns::Base16;
+    unsigned version = 1;
     for (int i = 0; i < 2; ++i) {
         if (!fgets(line, sizeof(line), from) || !writeBytes(to, line, strlen(line))) return false;
-        if (!i) hasPort = !strncmp(line, "GT3,", 4);
+        if (!i) {
+            if (sscanf(line, "GT%1u,", &version) != 1) return false;
+        } else if (!parseColumnHeader(line, version, cols)) {
+            return false;
+        }
         sum = crc(line, strlen(line), sum);
     }
     uint32_t findings = 0;
     for (uint32_t i = 0; i < cache->length; ++i) {
         Finding row{};
         uint32_t count;
-        if (!fgets(line, sizeof(line), from) || !decode(line, row, count, hasPort) || row.at != i) return false;
+        if (!fgets(line, sizeof(line), from) || !decode(line, row, count, cols) || row.at != i) return false;
         if (i == at) {
             if (!row.sources) return false;
             row.sources = 0;
             row.trail = row.photo = row.audio = false;
         }
         if (row.sources) ++findings;
-        if (count != findings + (i >= at) || !writeRow(to, row, findings, hasPort, &sum)) return false;
+        if (count != findings + (i >= at) || !writeRow(to, row, findings, cols, &sum)) return false;
         if ((i & 1023) == 1023) vTaskDelay(1);
     }
     sum = crc("END\n", 4, sum);
@@ -1951,10 +2673,14 @@ bool stageLog(const char *path, const char *temp, uint32_t at, uint32_t &sum) {
     if (!from) return false;
     const int fd = ::open(temp, O_WRONLY | O_CREAT | O_EXCL, 0644);
     FILE *to = fd < 0 ? nullptr : fdopen(fd, "wb");
-    bool ok = to && finish(to, copyLog(from, to, at, sum));
+    const bool wasMounted = mounted();
+    bool ok = to && finish(to, copyLog(from, to, at, sum), false);
     if (fd >= 0 && !to) close(fd);
     ok = fclose(from) == 0 && ok && sameLog(temp, sum);
-    if (!ok && fd >= 0 && mounted()) unlink(temp);
+    if (!ok) {
+        if (fd >= 0 && wasMounted) unlink(temp);
+        hal_storage_mark_unmounted();
+    }
     return ok;
 }
 
@@ -1969,15 +2695,35 @@ bool removeMedia(const DeletePlan &plan) {
         for (unsigned k = FileSlots; k-- > 0;) {
             if (!(cache->remove[i] & (1u << k))) continue;
             filePath(preview.id, at, managedExtension(k), path);
-            if (!mounted() || unlink(path)) return false;
+            if (!mounted() || unlink(path)) {
+                if (mounted()) hal_storage_mark_unmounted();
+                return false;
+            }
         }
         if ((i & 31) == 31) vTaskDelay(1);
     }
     if (whole) {
+        for (unsigned i = 0; i < plan.orphanCount; ++i) {
+            const auto &om = plan.orphans[i];
+            if (om.folder < 0) {
+                sessionPath(preview.id, om.name, path);
+            } else {
+                char folder[32];
+                mediaFolder(preview.id, uint32_t(om.folder) * 600u, folder);
+                snprintf(path, sizeof(path), "%s/%s", folder, om.name);
+            }
+            if (!mounted() || unlink(path)) {
+                if (mounted()) hal_storage_mark_unmounted();
+                return false;
+            }
+        }
         for (uint32_t i = 0; i < Part / 600; ++i) {
             if (!(plan.folders & (uint64_t(1) << i))) continue;
             mediaFolder(preview.id, i * 600, path);
-            if (!mounted() || rmdir(path)) return false;
+            if (!mounted() || rmdir(path)) {
+                if (mounted()) hal_storage_mark_unmounted();
+                return false;
+            }
         }
     }
     return true;
@@ -1985,11 +2731,26 @@ bool removeMedia(const DeletePlan &plan) {
 
 bool eraseSelection(const DeletePlan &plan) {
     const auto &preview = plan.preview;
-    char log[48], temp[48], backup[48];
+    char log[48], temp[48], backup[48], aux[48];
     logPath(preview.id, log);
     if (preview.at == WholeSession) {
+        if (!removeMedia(plan)) return false;
+        if (plan.hasTempStars) {
+            sessionPath(preview.id, "STARS.TMP", aux);
+            if (!mounted() || unlink(aux)) return false;
+        }
+        if (plan.hasStars) {
+            sessionPath(preview.id, "STARS.TXT", aux);
+            if (!mounted() || unlink(aux)) return false;
+        }
+        if (plan.hasTempLog) {
+            sessionPath(preview.id, "LOG.TMP", aux);
+            if (!mounted() || unlink(aux)) return false;
+        }
         sessionPath(preview.id, "", temp);
-        return removeMedia(plan) && sameLog(log, cache->logCrc) && !unlink(log) && !rmdir(temp);
+        const bool ok = sameLog(log, cache->logCrc) && !unlink(log) && !rmdir(temp);
+        if (!ok && mounted()) hal_storage_mark_unmounted();
+        return ok;
     }
     sessionPath(preview.id, "LOG.TMP", temp);
     sessionPath(preview.id, "LOG.BAK", backup);
@@ -2012,7 +2773,12 @@ bool eraseSelection(const DeletePlan &plan) {
             unlink(temp);
         return false;
     }
-    return sameLog(backup, cache->logCrc) && !unlink(backup);
+    const bool ok = sameLog(backup, cache->logCrc) && !unlink(backup);
+    if (ok && preview.at < cache->length && (cache->starred[preview.at >> 3] & (1u << (preview.at & 7u)))) {
+        cache->starred[preview.at >> 3] &= ~uint8_t(1u << (preview.at & 7u));
+        writeStarsSnapshot(preview.id, cache->starred, cache->length);
+    }
+    return ok;
 }
 
 void processDelete(const Request &request) {
@@ -2025,10 +2791,13 @@ void processDelete(const Request &request) {
     } else if (!preview) {
         if (plan.checksum != request.token) error = "The files changed. Check the session again.";
         else if (!eraseSelection(plan)) error = "Deletion stopped. Check the card and refresh Review.";
-        else if (whole) {
-            uint32_t highest;
-            if (!scan(highest)) error = "Review could not refresh the session list.";
-        } else if (!selectSession(request.id)) error = "Review could not read the updated log.";
+        else {
+            hal_storage_refresh_space();
+            if (whole) {
+                uint32_t highest;
+                if (!scan(highest)) error = "Review could not refresh the session list.";
+            } else if (!selectSession(request.id)) error = "Review could not read the updated log.";
+        }
     }
     Guard lock;
     state.loading = false;
@@ -2052,6 +2821,10 @@ void worker(void *) {
     static ClipReader reader;
     while (true) {
         if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE) continue;
+        if (request.command == Command::Stars) {
+            flushPendingStars();
+            continue;
+        }
         if (request.command == Command::Page) {
             reader.load(request);
             continue;
@@ -2065,6 +2838,7 @@ void worker(void *) {
             readMedia();
             continue;
         }
+        flushPendingStars();
         if (request.command == Command::Preview || request.command == Command::Delete) {
             processDelete(request);
             continue;
@@ -2073,14 +2847,41 @@ void worker(void *) {
         uint32_t highest;
         if (request.command == Command::Start && status().temporary) {
             error = record(0);
-        } else if (!tab5_storage_get_state()->sd_mounted && !tab5_storage_remount_sd()) {
-            error = "Check the microSD card.";
-        } else if (request.command == Command::Open) {
-            if (!selectSession(request.id)) error = "Review could not read the log.";
-        } else if (!scan(highest)) {
-            error = "Check the microSD card.";
-        } else if (request.command == Command::Start) {
-            error = record(highest);
+        } else {
+            if (request.command == Command::List) {
+                hal_storage_probe_sd();
+            }
+            bool remounted = false;
+            if (!tab5_storage_get_state()->sd_mounted) {
+                remounted = tab5_storage_remount_sd();
+            }
+            if (!tab5_storage_get_state()->sd_mounted) {
+                error = "Check the microSD card.";
+            } else if (request.command == Command::Open) {
+                if (!selectSession(request.id)) {
+                    if (!remounted && !tab5_storage_get_state()->sd_mounted &&
+                        tab5_storage_remount_sd() && scan(highest) && selectSession(request.id)) {
+                        error = nullptr;
+                    } else {
+                        error = tab5_storage_get_state()->sd_mounted
+                            ? "Review could not read the log."
+                            : "Check the microSD card.";
+                    }
+                }
+            } else if (!scan(highest)) {
+                if (!remounted && !tab5_storage_get_state()->sd_mounted &&
+                    tab5_storage_remount_sd() && scan(highest)) {
+                    error = nullptr;
+                } else {
+                    error = "Check the microSD card.";
+                }
+            }
+            if (!error && request.command == Command::Start) {
+                error = record(highest);
+                if (tab5_storage_get_state()->sd_mounted) {
+                    hal_storage_refresh_space();
+                }
+            }
         }
         Guard lock;
         state.loading = false;
@@ -2229,6 +3030,42 @@ bool reading(uint32_t at, Finding &out) {
     if (!reviewReady() || at >= cache->length) return false;
     out = cache->rows[at];
     return out.available != 0;
+}
+
+bool isStarred(uint32_t at) {
+    Guard lock;
+    return reviewReady() && at < cache->length && cache->rows[at].sources != 0 &&
+           (cache->starred[at >> 3] & (1u << (at & 7u))) != 0;
+}
+
+bool setStarred(uint32_t at, bool starred) {
+    bool queueNow = false;
+    uint32_t sessionId = 0;
+    {
+        Guard lock;
+        if (!reviewReady() || at >= cache->length || !cache->rows[at].sources) return false;
+        const uint8_t bit = uint8_t(1u << (at & 7u));
+        if (starred) cache->starred[at >> 3] |= bit;
+        else cache->starred[at >> 3] &= ~bit;
+        if (state.temporary) return true;
+        starsDirty = true;
+        starsDirtyId = state.selected;
+        starsDirtyLength = cache->length;
+        memcpy(starsSnapshot, cache->starred, sizeof(starsSnapshot));
+        if (!starsQueued) {
+            starsQueued = true;
+            queueNow = true;
+            sessionId = state.selected;
+        }
+    }
+    if (queueNow) {
+        const Request req{Command::Stars, sessionId};
+        if (!requests || xQueueSend(requests, &req, 0) != pdTRUE) {
+            Guard lock;
+            starsQueued = false;
+        }
+    }
+    return true;
 }
 
 bool timeline(uint8_t out[320]) {

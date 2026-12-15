@@ -90,11 +90,14 @@
     const bars = type.startsWith('bar');
     const channel = type.startsWith('channel');
     const small = type.startsWith('spark');
-    const index = scope ? 0 : ({seismo:2,rf:4,temperature:5,power:6}[type] || Number(type.slice(-1)) + 1);
+    const ble = type === 'ble';
+    const index = scope ? 0 : ({seismo:2,rf:4,ble:4,temperature:5,power:6}[type] || Number(type.slice(-1)) + 1);
     const c = Ghost.channels[index - 1];
-    const color = channel && !s.night ? c.color : accent;
+    const color = ble ? (s.night ? '#ff7024' : '#62ebc6') : channel && !s.night ? c.color : accent;
     const low = [0,30,0,0,0,26,2350][index];
     const ceiling = [100,90,150,100,12,29,3000][index];
+    const series = ble ? (s.bleTrace || Array(s.trace.length).fill(0)) : null;
+    const sampleAt = (row, i) => ble ? (series[i] ?? 0) : row[index];
     const range = (small || channel) ? [0,36,52,25,6][index] : ceiling - low;
     const ceilingNow = small || channel ? Math.max(range, ...s.trace.map(r => r[index] - low)) : range;
     const norm = v => clamp((v-low) / ceilingNow);
@@ -104,7 +107,7 @@
     const bottom = h - (full ? 36 : small ? 3 : 6);
     const y = v => bottom - (bottom-top) * norm(v);
     const x = i => left + i / (s.trace.length-1) * (right-left);
-    const last = s.trace[s.trace.length-1][index];
+    const last = sampleAt(s.trace[s.trace.length-1], s.trace.length-1);
     ctx.clearRect(0,0,w,h);
     if (bars) {
       for (let j=0; j<40; j++) {
@@ -135,8 +138,8 @@
           ctx.fillText(String(i*10),left-13,py+6);
         }
       }
-      if (full || type === 'seismo' || type === 'rf') {
-        const limit = full ? 80 : type === 'rf' ? c.threshold : s.threshold;
+      if (full || type === 'seismo' || type === 'rf' || type === 'ble') {
+        const limit = full ? 80 : (type === 'rf' || type === 'ble') ? c.threshold : s.threshold;
         for (let k=left; k<right-4; k+=11) strip(ctx,k,y(limit),6,1,'#fdb871cc');
         if (type === 'seismo') {
           ctx.fillStyle = '#ffbc7e';
@@ -147,7 +150,7 @@
     }
     ctx.beginPath();
     s.trace.forEach((row,i) => {
-      const py = y(row[index]);
+      const py = y(sampleAt(row, i));
       if (i) ctx.lineTo(x(i),py);
       else ctx.moveTo(x(i),py);
     });
@@ -276,8 +279,9 @@
     };
     for (const canvas of root.querySelectorAll('canvas[data-plot]')) {
       const type = canvas.dataset.plot;
+      if (type.startsWith('spark') && state.tool === 'home' && state.design === 0 && !state.captureView) continue;
       if (type === 'wave') wave(canvas, { ...options, value: state.pke });
-      else if (/^(bar|channel|spark)\d$/.test(type) || ['scope','seismo','rf','power','temperature'].includes(type)) trace(canvas, state, type, options);
+      else if (/^(bar|channel|spark)\d$/.test(type) || ['scope','seismo','rf','ble','power','temperature'].includes(type)) trace(canvas, state, type, options);
       else if (type === 'dial') dial(canvas, state, options);
       else if (type === 'scale') scale(canvas, state);
       else if (type === 'tripwire') range(canvas, state, options);

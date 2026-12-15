@@ -272,16 +272,41 @@
     start(source, context.currentTime);
   }
 
-  function playEvent(event) {
-    if (context?.state !== 'running') return;
-    const buffer = context.createBuffer(1, 80000, 16000);
+  function playPcm(samples, sampleRate = 16000, mode = '1x') {
+    if (context?.state !== 'running' || !samples?.length) return;
+    const buffer = context.createBuffer(1, samples.length, sampleRate);
     const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Ghost.clipSample(i / 16000, event);
+    if (mode === 'reverse') {
+      for (let i = 0; i < samples.length; i++) data[i] = samples[samples.length - 1 - i];
+    } else {
+      data.set(samples);
+    }
     const source = context.createBufferSource();
     source.buffer = buffer;
+    source.playbackRate.value = (mode === '0.5x' || mode === 'half') ? 0.5 : 1;
     source.connect(context.destination);
     start(source, context.currentTime);
   }
 
-  window.GhostSound = { enable, disable, stop, cue, playClip, playEvent };
+  function playEvent(event, mode = '1x') {
+    if (context?.state !== 'running') return;
+    if (event?.pcm?.samples?.length) {
+      playPcm(event.pcm.samples, event.pcm.rate || 16000, mode);
+      return;
+    }
+    const count = 80000;
+    const buffer = context.createBuffer(1, count, 16000);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < count; i++) {
+      const idx = mode === 'reverse' ? count - 1 - i : i;
+      data[i] = Ghost.clipSample(idx / 16000, event);
+    }
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.playbackRate.value = (mode === '0.5x' || mode === 'half') ? 0.5 : 1;
+    source.connect(context.destination);
+    start(source, context.currentTime);
+  }
+
+  window.GhostSound = { enable, disable, stop, cue, playClip, playEvent, playPcm };
 })();

@@ -46,6 +46,7 @@ Trace traces[Count];
 int head;
 uint32_t lastSample;
 bool started;
+capture::Finding latestLive;
 uint8_t grid[MaxWidth];
 uint8_t points[MaxWidth];
 Stroke strokes[MaxWidth];
@@ -79,6 +80,7 @@ void sample(uint32_t now) {
         }
     }
     const auto live = capture::live();
+    latestLive = live;
     const auto mask = live.available;
     traces[Sound].history[head] = mask & capture::Sound ? scaled(live.db) : Missing;
     traces[Vibration].history[head] = mask & capture::Vibration ? scaled(live.mg, 2) : Missing;
@@ -290,6 +292,37 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
         bm_draw_string(area.x + area.w - 2, area.y + 19, "8 s", g_pal.text_muted,
                        g_pal.bg_ink, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         ui_mark_rect_dirty(area);
+    }
+    constexpr uint16_t kPortSources = capture::Emf | capture::Thermal | capture::Ncir | capture::Distance;
+    const uint16_t portAvail = latestLive.available & kPortSources;
+    const bool portTrig = (latestLive.sources & kPortSources) != 0;
+    char portText[48] = {};
+    if (portAvail & capture::Emf) {
+        if (fabsf(latestLive.emfMg - roundf(latestLive.emfMg)) >= 0.05f) {
+            snprintf(portText, sizeof(portText), "Optional Port A  EMF %.1f mG", latestLive.emfMg);
+        } else {
+            snprintf(portText, sizeof(portText), "Optional Port A  EMF %.0f mG", latestLive.emfMg);
+        }
+    } else if (portAvail & capture::Thermal) {
+        snprintf(portText, sizeof(portText), "Optional Port A  %.1f to %.1f C", latestLive.coolC, latestLive.warmC);
+    } else if (portAvail & capture::Ncir) {
+        snprintf(portText, sizeof(portText), "Optional Port A  %.1f C", latestLive.spotC);
+    } else if (portAvail & capture::Distance) {
+        snprintf(portText, sizeof(portText), "Optional Port A  %.0f mm", latestLive.distanceMm);
+    }
+    static char lastPortText[48];
+    static bool lastPortTrig;
+    if (full || lastPortTrig != portTrig || strcmp(portText, lastPortText) != 0) {
+        const int16_t bx = area.x + 224;
+        const int16_t bw = area.w - 278;
+        if (!full) bm_fill_rect(bx, area.y + 2, bw, 36, g_pal.bg_ink);
+        if (portText[0]) {
+            bm_draw_string(bx + bw, area.y + 19, portText, portTrig ? g_pal.amber : g_pal.secondary,
+                           g_pal.bg_ink, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+        if (!full) tab5_fb_mark_dirty(bx, area.y + 2, bw, 36);
+        strcpy(lastPortText, portText);
+        lastPortTrig = portTrig;
     }
     for (int id = 0; id < Count; ++id) {
         const int top = area.y + Header + (area.h - Header) * id / Count;

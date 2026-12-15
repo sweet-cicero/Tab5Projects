@@ -274,3 +274,240 @@ test('The viewer rejects damaged headers, invalid parts and different recording 
     await assert.rejects(Motion.open([base, other]), /does not match/);
   }
 });
+
+function sealCsvLine(body) {
+  let crc = -1;
+  for (const byte of Buffer.from(body, 'utf8')) {
+    crc ^= byte;
+    for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  }
+  return body + ',' + (~crc >>> 0).toString(16).padStart(8, '0') + '\n';
+}
+
+test('Standalone .GRD files (60-step 15 fps and legacy GT1 15-step 4 fps) open and render without an RGB file.', async () => {
+  const grd60 = gridFile(full);
+  const file60 = {
+    name: '00610.GRD',
+    webkitRelativePath: 'GT/00000007/M01/00610.GRD',
+    size: grd60.length,
+    async arrayBuffer() { return grd60.buffer.slice(grd60.byteOffset, grd60.byteOffset + grd60.byteLength); },
+  };
+  const clip60 = await Motion.open([file60]);
+  assert.equal(clip60.gridOnly, true);
+  assert.equal(clip60.session, 7);
+  assert.equal(clip60.second, 610);
+  assert.equal(clip60.steps, 60);
+  assert.equal(clip60.fps, 15);
+  assert.equal(clip60.trigger, 30);
+  const pixels = image();
+  assert.equal(Motion.draw(clip60, 0, pixels, clip60.grid), true);
+  assert.ok(pixels.some((v, idx) => idx % 4 < 3 && v > 40));
+
+  // Legacy GT1 15-step 4 fps .GRD (5,076 bytes).
+  const legacy = Buffer.alloc(15 * 338 + 6);
+  legacy[7 * 338] = 200;
+  legacy[7 * 338 + 336] = 29;
+  legacy[7 * 338 + 337] = 48;
+  legacy.writeUInt16LE(1 << 7, 15 * 338);
+  seal(legacy);
+  const clip15 = Motion.openGRD(legacy.buffer.slice(legacy.byteOffset, legacy.byteOffset + legacy.byteLength), {
+    name: '00042.GRD', path: '00000001/00042.GRD',
+  });
+  assert.equal(clip15.steps, 15);
+  assert.equal(clip15.fps, 4);
+  assert.equal(clip15.trigger, 7);
+  assert.equal(clip15.session, 1);
+  assert.equal(clip15.second, 42);
+  assert.equal(Motion.draw(clip15, 0, pixels, clip15.grid), false);
+  assert.equal(Motion.draw(clip15, 7, pixels, clip15.grid), true);
+});
+
+test('GTC2 reader evicts rejected slice promises from cache and holds camera frame + trail across > 1.0 s pauses.', async () => {
+  let failSecondZero = true;
+  const basePart = part(0, 60, (rec, i) => {
+    // Step 2 has a red pixel and active trail; steps 3..50 (3.2 s pause!) have no camera image (flags = 0).
+    if (i === 2) {
+      rec.writeUInt32LE(3, 4);
+      rec[8] = 240;
+      rec[344] = 35;
+      rec[345] = 60;
+      rec.writeUInt16LE(0xf800, 380);
+    } else if (i >= 3 && i <= 50) {
+      rec.writeUInt32LE(0, 4);
+    }
+    seal(rec);
+  });
+  const flakyFile = {
+    ...basePart,
+    slice(start, end) {
+      if (start > 0 && failSecondZero) {
+        return { arrayBuffer: () => Promise.reject(new Error('Transient SD read glitch')) };
+      }
+      return basePart.slice(start, end);
+    },
+  };
+  const clip = await Motion.open([flakyFile]);
+  await assert.rejects(clip.read(2), /Transient SD read glitch/);
+  // Cache must not be poisoned by the rejected promise!
+  failSecondZero = false;
+  const frame2 = await clip.read(2);
+  assert.ok(frame2.view);
+
+  // Jump directly to step 45 (2.87 s after step 2 -> > 1.0 s pause!) and verify frame + trail + previousStep hold.
+  const held45 = await clip.read(45);
+  assert.equal(held45.view, null);
+  assert.ok(held45.previous);
+  assert.equal(held45.previousStep, 2);
+  assert.ok(held45.previousGrids?.at(-1));
+  const withTrails = image();
+  const withoutTrails = image();
+  assert.equal(Motion.drawFrame(held45, withTrails, true), false);
+  assert.equal(Motion.drawFrame(held45, withoutTrails, false), false);
+  // Base pixel is red (255, 0, 0), and held trail tints green/blue channels > 0 when trails=true.
+  assert.deepEqual([...withoutTrails.slice(0, 4)], [255, 0, 0, 255]);
+  assert.ok(withTrails[1] > 20);
+});
+
+test('Motion viewer UI controller awaits concurrent show()/load() reads and navigates GT3 hunt folders.', async () => {
+  const controllerCode = html.match(/<script id="controller">([\s\S]*?)<\/script>/)[1];
+
+  function makeElement(id = '') {
+    const listeners = new Map();
+    const classes = new Set();
+    const attrs = new Map();
+    return {
+      id,
+      hidden: false,
+      disabled: false,
+      checked: false,
+      value: '0',
+      min: '0',
+      max: '1',
+      textContent: '',
+      className: '',
+      children: [],
+      parentElement: { classList: { add() {}, remove() {}, toggle() {} } },
+      style: { setProperty() {} },
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        toggle: (c, force) => {
+          const on = force === undefined ? !classes.has(c) : Boolean(force);
+          if (on) classes.add(c); else classes.delete(c);
+          return on;
+        },
+        contains: c => classes.has(c),
+      },
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => attrs.get(k) ?? null,
+      addEventListener: (ev, fn) => {
+        if (!listeners.has(ev)) listeners.set(ev, []);
+        listeners.get(ev).push(fn);
+      },
+      dispatch(ev, detail = {}) {
+        for (const fn of (listeners.get(ev) || [])) fn({ target: this, ...detail });
+      },
+      append(...nodes) { this.children.push(...nodes); },
+      replaceChildren(...nodes) { this.children = [...nodes]; },
+      focus() {},
+      click() { this.dispatch('click'); },
+      getContext: () => ({
+        createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData(img) { this.lastPixels = Uint8ClampedArray.from(img.data); },
+      }),
+    };
+  }
+
+  const elements = new Map();
+  const getEl = id => {
+    if (!elements.has(id)) elements.set(id, makeElement(id));
+    return elements.get(id);
+  };
+  for (const id of [
+    'picture', 'prompt', 'message', 'hint', 'file', 'time', 'slots', 'slider', 'mark', 'end',
+    'play', 'stop', 'trigger', 'gaps', 'notice', 'hunt', 'hunt-count', 'hunt-session', 'hunt-meta',
+    'prev-finding', 'next-finding', 'finding-list', 'session', 'second', 'frameLabel', 'frames',
+    'offset', 'motion', 'light', 'add', 'trails', 'grid', 'error', 'open-folder', 'open', 'folder', 'rgb', 'grd',
+  ]) getEl(id);
+
+  const doc = {
+    hidden: false,
+    body: {},
+    activeElement: {},
+    getElementById: getEl,
+    createElement: tag => makeElement(tag),
+    addEventListener() {},
+  };
+  const uiScope = vm.createContext({
+    Motion,
+    document: doc,
+    DOMException: class DOMException extends Error {},
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+  });
+  vm.runInContext(controllerCode + '\nthis.__ui = { load, show, selectHuntFinding };', uiScope, { filename: file });
+
+  // 1. Test show() / load() concurrency when an earlier slow slice read is still in flight.
+  let releaseSlow;
+  const slowGate = new Promise(resolve => { releaseSlow = resolve; });
+  const slowClip = part(0, 30);
+  const origSlice = slowClip.slice.bind(slowClip);
+  let delayReads = false;
+  slowClip.slice = (start, end) => {
+    const blob = origSlice(start, end);
+    if (start > 0 && delayReads) {
+      return { arrayBuffer: async () => { await slowGate; return blob.arrayBuffer(); } };
+    }
+    return blob;
+  };
+  await uiScope.__ui.load([slowClip], 'rgb');
+  delayReads = true;
+  const inFlightSeek = uiScope.__ui.show(1.2); // Starts reading second 1 while gated!
+
+  // Open a standalone .GRD while reading === true! load() MUST wait until the .GRD's frame 0 is painted.
+  const grdBytes = gridFile(full);
+  const grdObj = {
+    name: '00120.GRD',
+    webkitRelativePath: 'GT/00000009/M00/00120.GRD',
+    size: grdBytes.length,
+    async arrayBuffer() { return grdBytes.buffer.slice(grdBytes.byteOffset, grdBytes.byteOffset + grdBytes.byteLength); },
+  };
+  let loadFinished = false;
+  const loadPromise = uiScope.__ui.load([grdObj], 'rgb').then(() => { loadFinished = true; });
+  await Promise.resolve();
+  assert.equal(loadFinished, false);
+  releaseSlow();
+  await Promise.all([inFlightSeek, loadPromise]);
+  assert.equal(loadFinished, true);
+  assert.equal(getEl('file').textContent, '00120.GRD');
+  assert.equal(getEl('session').textContent, '00000009');
+  assert.equal(getEl('second').textContent, 120);
+  assert.equal(getEl('play').disabled, false);
+
+  // 2. Test opening a Tab5 GT3 22-column (with emf_mG) hunt folder and stepping through findings.
+  const cols22 = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n';
+  const csvText =
+    sealCsvLine('GT3,12,60,2026-10-31 22:00:00,15,45,10,6,8') +
+    cols22 +
+    sealCsvLine('0,260,260,0,0,24,55,0,0,0,0,50,1,0,0,1,0,0,0,0,85') +
+    sealCsvLine('1,4,4,0,0,31,52,0,0,0,0,62,1,0,0,2,0,0,0,0,0') +
+    'END\n';
+  const logFile = {
+    name: 'LOG.CSV',
+    webkitRelativePath: 'GT/00000012/LOG.CSV',
+    size: csvText.length,
+    async text() { return csvText; },
+  };
+  const grd0 = { ...grdObj, name: '00000.GRD', webkitRelativePath: 'GT/00000012/M00/00000.GRD' };
+  const rgb1 = { ...part(0, 35), name: '00001.RGB', webkitRelativePath: 'GT/00000012/M00/00001.RGB' };
+  await uiScope.__ui.load([logFile, grd0, rgb1], 'folder');
+  assert.equal(getEl('hunt').hidden, false);
+  assert.equal(getEl('finding-list').children.length, 2);
+  assert.equal(getEl('second').textContent, 0);
+  getEl('next-finding').click();
+  // Wait for async selectHuntFinding to complete.
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(getEl('file').textContent, '00001.RGB');
+  assert.equal(getEl('prev-finding').disabled, false);
+});

@@ -89,7 +89,8 @@ int main() {
     assert(!tof.measured(now + 40));
     assert(tof.probe(true) == Tof::VL53L1X && tof.distance() == 4000);
     assert(!measure(700, 4));
-    assert(!measure(39, 9) && measure(40, 9) == 40 && !measure(4001, 9));
+    assert(measure(0, 9) == 40 && measure(12, 9) == 40 && measure(39, 9) == 40 &&
+           measure(40, 9) == 40 && !measure(4001, 9));
     assert(measure(900, 9) == 900);
     assert(!tof.poll(now + 401) && !tof.distance() && tof.model() == Tof::None);
     assert(tof.probe(true) == Tof::VL53L1X && tof.poll(1000));
@@ -103,6 +104,11 @@ int main() {
     assert(tof.poll(1240) && r[0] == 1);
     r[0x13] = 4;
     assert(tof.poll(1280) && r[0] == 2);
+    r[0x13] = 4;
+    r[0x14] = 11 << 3;
+    r[0x1e] = 0;
+    r[0x1f] = 18;
+    assert(tof.poll(1300) && tof.distance() == 30 && !r[0x13]);
     r[0x13] = 4;
     r[0x14] = 11 << 3;
     r[0x1e] = 2;

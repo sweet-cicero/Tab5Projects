@@ -2,12 +2,19 @@
 
 // Use Node.js, Playwright and Chromium to bake the shared vector art for the Tab5.
 const { chromium } = require('playwright');
-const { writeFileSync } = require('node:fs');
+const { existsSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+function browserOptions() {
+  const executablePath = process.env.CHROMIUM_PATH ||
+    ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome']
+      .find(p => existsSync(p));
+  return executablePath ? { executablePath } : {};
+}
+
 async function generate() {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch(browserOptions());
   try {
     const page = await browser.newPage();
     await page.goto(pathToFileURL(join(__dirname, '..', 'mockups', 'boots.html')).href);

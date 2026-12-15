@@ -1,6 +1,7 @@
 #include "ui_common.h"
 #include "ui_trace.h"
 #include "ui_help.h"
+#include "ui_review.h"
 #include "tab5_capture.h"
 
 UiGhostPalette g_pal;
@@ -20,7 +21,7 @@ static void apply_palette(bool night_red) {
                                BM_RGB565(20, 45, 65),   BM_RGB565(6, 17, 28),     BM_RGB565(24, 51, 69),
                                BM_RGB565(43, 72, 94),   BM_RGB565(235, 246, 255), BM_RGB565(161, 187, 206),
                                BM_RGB565(4, 20, 32),    BM_RGB565(107, 214, 255), BM_RGB565(98, 235, 198),
-                               BM_RGB565(255, 194, 97), BM_RGB565(255, 105, 120), BM_RGB565(107, 214, 255)};
+                               BM_RGB565(255, 194, 97), BM_RGB565(255, 105, 120)};
         tab5_display_set_brightness(235);
     } else {
         g_pal =
@@ -28,7 +29,7 @@ static void apply_palette(bool night_red) {
                            BM_RGB565(0x36, 0x0B, 0x12), BM_RGB565(0x06, 0x01, 0x02), BM_RGB565(0x2D, 0x09, 0x0F),
                            BM_RGB565(0x62, 0x15, 0x20), BM_RGB565(0xFF, 0xD4, 0xD8), BM_RGB565(0xC8, 0x64, 0x70),
                            BM_RGB565(0x10, 0x02, 0x03), BM_RGB565(0xFF, 0x2E, 0x44), BM_RGB565(0xFF, 0x70, 0x24),
-                           BM_RGB565(0xFF, 0x9E, 0x18), BM_RGB565(0xFF, 0x48, 0x62), BM_RGB565(0xFF, 0x96, 0x00)};
+                           BM_RGB565(0xFF, 0x9E, 0x18), BM_RGB565(0xFF, 0x48, 0x62)};
         tab5_display_set_brightness(65);
     }
 }
@@ -62,8 +63,13 @@ void ui_request_full_redraw(void) {
     s_full_redraw_pending = true;
 }
 
+static bool nav_locked(void) {
+    return capture::active() || capture::status().loading ||
+           (ui_trace_panel() == TracePanel::Review && ui_review_busy());
+}
+
 void ui_navigate(Tab5ScreenId screen, bool play_click) {
-    if (screen < TAB5_SCREEN_HOME || screen >= TAB5_SCREEN_COUNT || capture::active()) return;
+    if (screen < TAB5_SCREEN_HOME || screen >= TAB5_SCREEN_COUNT || nav_locked()) return;
     if (s_active_screen != screen || s_help || ui_trace_panel() != TracePanel::Main) {
         s_active_screen = screen;
         s_full_redraw_pending = true;
@@ -123,14 +129,10 @@ void ui_draw_inset(const UiRect& r, int16_t radius) {
     bm_stroke_round_rect(r.x, r.y, r.w, r.h, radius, g_pal.line);
 }
 
-void ui_draw_button(const UiRect& r, const char* label, uint16_t bg_col, uint16_t text_col, bool pressed_visual,
+void ui_draw_button(const UiRect& r, const char* label, uint16_t bg_col, uint16_t text_col,
                     BmFontId font, int16_t radius) {
-    uint16_t fill = pressed_visual ? bm_blend565(UI_WHITE, bg_col, 95) : bg_col;
-    bm_fill_round_rect(r.x, r.y, r.w, r.h, radius, fill);
-    if (pressed_visual) {
-        bm_stroke_round_rect2(r.x, r.y, r.w, r.h, radius, UI_WHITE);
-    }
-    bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, label, text_col, fill, font, BM_ALIGN_MID_CENTER);
+    bm_fill_round_rect(r.x, r.y, r.w, r.h, radius, bg_col);
+    bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, label, text_col, bg_col, font, BM_ALIGN_MID_CENTER);
 }
 
 void ui_draw_pill(const UiRect& r, const char* label, uint16_t accent_col, bool selected, BmFontId font,
@@ -242,17 +244,22 @@ static UiRect key(Key k) {
 }
 
 static bool shell_touch(const tab5_touch_state_t* t) {
-    if (!t || s_help) return false;
+    if (!t || (s_help && ui_help_is_guide())) return false;
     const bool armed = capture::active();
     auto tapped = [&](Key k) { return ui_rect_tapped(key(k), t, 0); };
     if (tapped(Key::Help)) {
-        s_help = true;
-        const auto panel = ui_trace_panel();
-        ui_help_open(s_active_screen, panel == TracePanel::Review, armed,
-                     panel == TracePanel::Timer     ? 1
-                     : panel == TracePanel::Options ? 2
-                     : panel == TracePanel::Limits  ? 3
-                                                    : 0);
+        if (s_help) {
+            s_help = false;
+            tab5_audio_play_sfx(TAB5_SFX_CLICK);
+        } else {
+            s_help = true;
+            const auto panel = ui_trace_panel();
+            ui_help_open(s_active_screen, panel == TracePanel::Review, armed,
+                         panel == TracePanel::Timer     ? 1
+                         : panel == TracePanel::Options ? 2
+                         : panel == TracePanel::Limits  ? 3
+                                                        : 0);
+        }
         ui_request_full_redraw();
         return true;
     }
@@ -264,7 +271,7 @@ static bool shell_touch(const tab5_touch_state_t* t) {
         tab5_display_set_orientation_lock(!tab5_display_is_orientation_locked());
         return true;
     }
-    if (armed) return false;
+    if (s_help || nav_locked()) return false;
     if (main_screen() && tapped(Key::Guide)) {
         s_help = true;
         ui_help_open_guide();
@@ -333,7 +340,10 @@ static void header(bool full) {
         ui_trace_icon(TraceIcon::Help, h.x + 18, 38, accent, bg);
         bm_draw_string(h.x + 42, 38, "HELP", fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         ui_trace_icon(TraceIcon::Night, key(Key::Night).x + 36, 38, fg, bg);
-        if (!capture::active() && (main_screen() || s_active_screen != TAB5_SCREEN_TRACE)) draw_tabs();
+        if (!capture::active() && (main_screen() || s_active_screen != TAB5_SCREEN_TRACE) &&
+            (!s_help || (!main_screen() && !port))) {
+            draw_tabs();
+        }
     }
     if ((full || last_count != count) && main_screen() && !capture::active()) {
         const auto r = key(Key::Review);
@@ -440,7 +450,7 @@ static void draw_frame(bool prepare) {
     s_full_redraw_pending = false;
     if (full) ui_draw_screen_bg();
     if (s_help) {
-        if (full) header(true);
+        if (!ui_help_is_guide()) header(full);
         if (ui_help_frame(touch, full)) {
             s_help = false;
             ui_request_full_redraw();

@@ -67,7 +67,9 @@ static Reading read_meter() {
     auto* audio = tab5_audio_get_state();
     auto* cam = tab5_camera_get_state();
     auto* imu = tab5_imu_get_state();
-    auto* radio = tab5_wireless_get_state();
+    static tab5_wireless_state_t radio_snap;
+    const bool has_radio = tab5_wireless_copy_state(&radio_snap);
+    const auto* radio = has_radio ? &radio_snap : tab5_wireless_get_state();
     bool field = gr && gr->live_hw_connected && (gr->detected_i2c_mask & 1u);
     bool test = s_spike || (gr && (gr->sim_enabled || (!field && gr->emf_mag_ut > 0)));
     Reading result;
@@ -152,7 +154,7 @@ static void draw_trace(const UiRect& r, int i, bool full) {
         draw_segment(r, i, sample);
         tab5_fb_mark_dirty(x - 6, r.y, 20, r.h);
     }
-    if (x + 5 < limit) bm_vline(x + 5, r.y, r.h, g_pal.text_muted);
+    if (sample + 1 < kSamples && x + 5 < limit) bm_vline(x + 5, r.y, r.h, g_pal.text_muted);
 }
 
 static void draw_value(const UiRect& r, int i, int value) {
@@ -172,7 +174,10 @@ static void draw_readout(const UiRect& p) {
     bm_fill_rect(x, p.y + 12, w, 140, g_pal.bg_panel);
     bm_draw_string(x, p.y + 32, "SIGNAL LEVEL", g_pal.text_primary, g_pal.bg_panel,
                    BM_FONT_24, BM_ALIGN_MID_LEFT);
-    const char* status = s_reading.test ? (s_hold ? "Test on hold" : "Test signal") : (s_hold ? "Hold" : "PKE");
+    const char* status = s_reading.test ? (s_hold ? "Test on hold" : "Test signal")
+                       : s_hold         ? "Hold"
+                       : s_reading.field < 0 ? "4 built-in sensors live"
+                                             : "4 built-in + Port A";
     bm_draw_string(x + w, p.y + 32, status, s_reading.test ? g_pal.amber : g_pal.primary,
                    g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     char text[28];
@@ -182,7 +187,9 @@ static void draw_readout(const UiRect& p) {
     bm_draw_string(x + 96, p.y + 94, "/ 100", g_pal.text_muted, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_LEFT);
     snprintf(text, sizeof(text), "Peak  %d", s_peak);
     bm_draw_string(x + w, p.y + 92, text, g_pal.text_primary, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_RIGHT);
-    const uint16_t colors[] = {g_pal.secondary, g_pal.secondary, g_pal.primary, g_pal.amber, g_pal.alert};
+    const uint16_t kii_day[] = {KII_LED_1_GREEN, KII_LED_2_LIME, KII_LED_3_YELLOW, KII_LED_4_ORANGE, KII_LED_5_RED};
+    const uint16_t kii_night[] = {g_pal.secondary, g_pal.secondary, g_pal.primary, g_pal.amber, g_pal.alert};
+    const uint16_t* colors = ui_is_night_red() ? kii_night : kii_day;
     for (int i = 0; i < 5; ++i) {
         int step = (w + 8) / 5;
         uint16_t color = i < s_reading.level ? colors[i] : bm_blend565(colors[i], g_pal.bg_track, 38);
@@ -200,10 +207,11 @@ static void draw_controls(const PkeLayout& l) {
 }
 
 static void draw_port(const UiRect& r) {
-    char label[48];
+    char label[56];
     int mg = s_reading.field;
-    if (mg < 0) snprintf(label, sizeof(label), "Port A");
-    else snprintf(label, sizeof(label), "Port A   %s   %d.%d mG", s_reading.test ? "Test" : "Field change", mg / 10, mg % 10);
+    if (mg < 0) snprintf(label, sizeof(label), "Optional Port A: empty");
+    else snprintf(label, sizeof(label), "Optional Port A   %s   %d.%d mG",
+                  s_reading.test ? "Test" : "EMF", mg / 10, mg % 10);
     ui_draw_pill(r, label, g_pal.primary, false);
     ui_mark_rect_dirty(r);
 }

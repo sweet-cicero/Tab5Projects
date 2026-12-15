@@ -67,10 +67,16 @@
 .portrait .camera-lab .filmstrip > * { height: 89px; }
 .portrait .filmstrip small { font-size: 18px; }
 .portrait .viewfinder > span { font-size: 20px; }
-.portrait .rf-lab { grid-template-rows: 1.22fr 1fr; }
+.portrait .rf-lab { grid-template-rows: 1.38fr 1fr; }
 .portrait .rf-lab .instrument-panel { gap: 7px; }
-.portrait .rf-lab .instrument-panel canvas { height: 84px; }
+.portrait .rf-lab .instrument-panel canvas { height: 76px; }
 .portrait .rf-lab .lab-title { font-size: 26px; min-height: 31px; }
+.portrait .rf-tabs .rf-tab { min-height: 56px; font-size: 23px; }
+.portrait .rf-sub-title { font-size: 19px; }
+.portrait .rf-sub-val { font-size: 26px; }
+.portrait .rf-sub-right { font-size: 16px; }
+.portrait .rf-row { font-size: 17px; }
+.portrait .rf-name strong { font-size: 18px; }
 .portrait .rf-lab .chart-values { font-size: 23px; }
 .portrait .rf-lab .chart-values span { font-size: 22px; }
 .portrait .rf-lab .radar-plot canvas { height: 100%; }

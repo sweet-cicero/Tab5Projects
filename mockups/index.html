@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#111315">
-  <title>GhostTrap | Interface review</title>
+  <title>GhostTrap | Tab5 viewer &amp; simulator</title>
   <link rel="icon" href="ghosttrap/assets/ghost.svg">
   <link rel="stylesheet" href="ghosttrap/review.css">
   <link rel="stylesheet" href="ghosttrap/tablet.css">
@@ -38,16 +38,25 @@
     <div class="identity">
       <img src="ghosttrap/assets/ghost.svg" width="36" height="36" alt="">
       <h1>GhostTrap</h1>
-      <span class="mast-sub">Interface review</span>
+      <span class="mast-sub">Tab5 viewer &amp; simulator</span>
     </div>
-    <nav class="review-actions" aria-label="Review controls">
+    <nav class="review-actions" aria-label="Viewer controls">
+      <button class="primary-action" data-review="open-sd" title="Open a Tab5 microSD folder (/sdcard or GT/)">
+        <span data-icon="card"></span><span>Open Tab5 SD folder</span>
+      </button>
+      <button data-review="open-log" title="Open LOG.CSV, exported ZIP, or session.json">
+        <span data-icon="folder"></span><span>Open log</span>
+      </button>
       <button data-review="sound" aria-label="Sound" aria-pressed="false" title="Turn on sound (S)">
         <span data-icon="muted"></span><span id="sound-label">Sound off</span>
       </button>
-      <button data-review="compare" aria-label="Compare concepts" aria-pressed="false" title="Compare the four concepts (C)">
+      <button data-review="designs" aria-label="Design archive" aria-pressed="false" title="Show or hide the four design concepts">
+        <span data-icon="grid"></span><span>4 concepts</span>
+      </button>
+      <button class="concept-only" data-review="compare" aria-label="Compare concepts" aria-pressed="false" title="Compare the four concepts (C)">
         <span data-icon="grid"></span><span>Compare</span>
       </button>
-      <button data-review="notes" title="Review notes (N)" aria-label="Review notes">
+      <button class="concept-only" data-review="notes" title="Review notes (N)" aria-label="Review notes">
         <span data-icon="notes"></span><span>Notes</span>
       </button>
     </nav>
@@ -56,17 +65,17 @@
   <main>
     <div id="workbench">
       <div class="stage-area">
-        <button data-review="prev" class="pager prev" aria-label="Previous concept" title="Previous concept (Left arrow)"><span data-icon="left"></span></button>
+        <button data-review="prev" class="pager prev concept-only" aria-label="Previous concept" title="Previous concept (Left arrow)"><span data-icon="left"></span></button>
         <div id="stage">
           <div id="tablet" class="tablet" role="region" aria-label="Tab5 simulation"></div>
           <div id="boot" hidden>
             <canvas role="img" aria-label="Ghost Trap. Official DON-tech. Property of Donald Lloyd Massey III."></canvas>
           </div>
         </div>
-        <button data-review="next" class="pager next" aria-label="Next concept" title="Next concept (Right arrow)"><span data-icon="right"></span></button>
+        <button data-review="next" class="pager next concept-only" aria-label="Next concept" title="Next concept (Right arrow)"><span data-icon="right"></span></button>
       </div>
       <div class="transport">
-        <div class="dimensions"><span data-icon="tablet"></span><span>Tab5</span><span id="dimensions"></span><span class="demo">Simulation</span></div>
+        <div class="dimensions"><span data-icon="tablet"></span><span>Tab5</span><span id="dimensions"></span><span class="demo">Trace View</span></div>
         <div class="display-actions">
           <button data-review="boot" title="Replay the boot screen with sound (B)"><span data-icon="play"></span><span>Replay boot with sound</span></button>
           <button data-review="rotate" title="Rotate the display (R)" aria-label="Rotate the display"><span data-icon="rotate"></span><span>Rotate</span></button>
@@ -79,7 +88,7 @@
         <button data-review="guide" class="guide-key" aria-label="Help for Compare"><span data-icon="help"></span>Help</button><label>Tool <select id="compare-tool" aria-label="Tool to compare"></select></label></div>
       <div id="comparison-grid"></div>
     </section>
-    <nav id="concepts" aria-label="Interface concepts"></nav>
+    <nav id="concepts" class="concept-only" aria-label="Interface concepts"></nav>
   </main>
 
   <dialog id="notes" aria-labelledby="notes-title">
@@ -97,17 +106,12 @@
       <button class="export" data-review="export"><span data-icon="download"></span>Download all notes</button>
       <details>
         <summary>Help and references</summary>
-        <p>Use the arrow keys or keys 1 to 4 to switch designs. Select Help for a guide to the current screen.</p>
-        <p>Use the topic list to jump to a control. Press Esc to close the guide.</p>
-        <p>Select Capture to set up a session. Select Night demo to review eight hours of simulated data.</p>
-        <p>The browser stores session logs locally. Select Export to keep a copy. Tool files clear on reload.</p>
-        <p>In Trap Cam, select Use camera for live video and motion trails. Select Capture to check Save motion frames.</p>
-        <p>With Save motion frames on, this tab keeps up to eight color replays. Each replay includes up to two seconds before motion and two quiet seconds after motion. Long replays can replace earlier ones or use fewer frames per second.</p>
-        <p>Reloading clears the images. The saved camera log and export contain readings and short grids. They contain no camera images or audio.</p>
-        <p>Open Review. Select Open log to load an exported ZIP file or session.json.</p>
-        <p>Select Replay boot with sound to hear the boot sound. Home opens after three seconds.</p>
+        <p>Select Open Tab5 SD folder to inspect real microSD hunts (LOG.CSV, 24-bit BMP photos, WAV clips, 60-step GRD trails, GTC2 color clips, and root EVP/EVID files).</p>
+        <p>On Home, tap How to use for the illustrated First Hunt and Topics guide, or Help for the current screen.</p>
+        <p>On Home, tap Options to set Save motion frames, Save photos, and Save sound clips, or tap Alert limits to adjust sensor triggers.</p>
+        <p>Select 4 concepts in the top bar to explore the earlier interface prototypes.</p>
         <div class="key-list">
-          <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>C</kbd>Compare <kbd>B</kbd>Replay boot with sound <kbd>N</kbd>Notes <kbd>F</kbd>Expand <kbd>Esc</kbd>Return
+          <kbd>S</kbd>Sound <kbd>R</kbd>Rotate <kbd>B</kbd>Replay boot <kbd>F</kbd>Expand <kbd>H</kbd>Help <kbd>Esc</kbd>Return
         </div>
         <p>The graphs, animation, and sounds are original. See the
           <a href="https://metalgear.konami.net/manual/mc1/mgs1/pc/en/page05.html" target="_blank" rel="noopener noreferrer">Codec manual</a>,
@@ -135,9 +139,10 @@
       </section>
     </div>
   </dialog>
-  <input id="log-picker" type="file" accept=".json,.zip,application/json,application/zip" hidden>
+  <input id="sd-picker" type="file" webkitdirectory multiple hidden>
+  <input id="log-picker" type="file" accept=".json,.zip,.csv,application/json,application/zip,text/csv" hidden>
   <div class="notice" id="notice" role="status" hidden></div>
   <div class="sr-only" id="announce" aria-live="polite"></div>
-  <noscript>Enable JavaScript to review the four interactive concepts.</noscript>
+  <noscript>Enable JavaScript to use the GhostTrap Tab5 viewer and simulator.</noscript>
 </body>
 </html>

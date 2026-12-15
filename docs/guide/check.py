@@ -1,14 +1,18 @@
 """Check the print size, images, links, and page references in the field guide."""
 
+import io
 import re
 from pathlib import Path
 
+from PIL import Image
 import pdfplumber
 from pypdf import PdfReader
 from reportlab.lib.utils import ImageReader
 
 folder = Path(__file__).resolve().parents[2]
 file = folder / "output/pdf/Ghost-Trap-Field-Guide.pdf"
+size_bytes = file.stat().st_size
+assert size_bytes < 3_500_000, f"Expected slimmed PDF < 3.5 MB, got {size_bytes} bytes"
 book = PdfReader(file, strict=True)
 assert len(book.pages) == len(book.outline) == 44
 titles = {
@@ -27,17 +31,29 @@ references = {
     36: [34, 39], 38: [33, 39], 40: [41],
 }
 details = {
+    4: ["speaker or running fan"],
     12: ["1/4-20 screw", "Brass socket", "Card slot", "blue feet"],
     14: ["Ask everyone before you record", "All three switches start ON",
          "Save motion frames, Save photos and Save sound clips",
          "Tap Apply. The tablet keeps your choices for later hunts, even after a restart",
          "Turn all three switches OFF. Tap Apply"],
+    16: ["Saved hunts keep your stars on the card"],
     17: ["ask everyone for permission", "If Save sound clips is OFF, turn it ON"],
     18: ["Tap Resume", "During a gap, the last picture stays on screen",
          "up to two seconds before the first motion trigger", "low for about two seconds"],
     20: ["Ask everyone before you record", "Check the card and all three switches"],
-    34: ["00010.GRD", "Four-second grid", "00010.RGB"],
-    39: ["Open RGB file", ".RG1 to .RG8", "Only older clips need Add GRD file"],
+    21: ["Geiger off to Geiger on", "Headphone boost off and on", "Browse saved clips"],
+    22: ["four photo thumbnails"],
+    23: ["speaker or fan"],
+    24: ["Sensor connected", "portrait view"],
+    32: ["speaker or fan"],
+    34: ["00010.GRD", "Four-second grid", "00010.RGB", "/sdcard/EVP_*.WAV", "/sdcard/EVID_*.BMP"],
+    35: ["EVP_*.WAV", "EVID_*.BMP"],
+    37: ["EVP_*.WAV", "EVID_*.BMP"],
+    39: ["tools/motion-viewer.html", "Open hunt folder", "Open clip or GRD",
+         "standalone .GRD grid", ".RG1 to .RG8", "Only older clips need Add GRD file", "Save Link As"],
+    40: ["Open Tab5 SD folder"],
+    41: ["emf_mG", "EMF 256"],
     43: ["160 x 90 pixels", "15 frames per second", "26 megabytes per minute", "JOBY tripod photo"],
 }
 mounted = ["photos/joby.jpg", "photos/C145_02.webp", "screens/home.png"]
@@ -54,6 +70,7 @@ definitions = {
     "ToF": "time of flight", "NCIR": "non-contact infrared",
 }
 optional = {25: "U016 thermal camera", 26: "U172 doorway sensor", 27: "U028 non-contact infrared"}
+port_a_re = re.compile(r"\b(?:port\s*a|u016|u172|u028|u134|u174|env-iv|tripwire)\b", re.I)
 seen = set()
 with pdfplumber.open(file) as pages:
     for i, (page, target) in enumerate(zip(book.pages, book.outline), 1):
@@ -67,19 +84,32 @@ with pdfplumber.open(file) as pages:
                 assert meaning.lower() in words_in_order[:match.start()].lower(), (i, name)
                 seen.add(name)
         if i in optional:
-            assert "If you have a " + optional[i] in words_in_order, i
+            assert "If you have an optional " + optional[i] in words_in_order, i
+        if port_a_re.search(words_in_order):
+            assert "optional" in words_in_order.lower(), (i, words_in_order)
         assert titles.get(i, "") in text, (i, titles.get(i))
         for phrase in details.get(i, []):
             assert phrase in words_in_order, (i, phrase)
         images += len(pages.pages[i-1].images)
         if i in image_sources:
-            # ReportLab keeps JPEG bytes. Other images use decoded pixels.
-            streams = [obj.get_object().get_data() for obj in page["/Resources"]["/XObject"].values()]
+            # ReportLab keeps JPEG streams for .jpg/.webp photos and raw RGB pixels for lossless .png screens.
+            xobjs = [obj.get_object() for obj in page["/Resources"]["/XObject"].values()]
+            streams = [xobj.get_data() for xobj in xobjs]
             assert len(streams) == len(image_sources[i]), i
             for source in image_sources[i]:
                 path = Path(__file__).parent / source
-                expected_data = path.read_bytes() if path.suffix == ".jpg" else ImageReader(str(path)).getRGBData()
-                assert expected_data in streams, (i, source)
+                if path.suffix == ".jpg":
+                    assert path.read_bytes() in streams, (i, source)
+                elif path.suffix == ".webp":
+                    with Image.open(path) as orig:
+                        expected_size = orig.size
+                    assert any(
+                        "/DCTDecode" in str(xobj.get("/Filter"))
+                        and (int(xobj["/Width"]), int(xobj["/Height"])) == expected_size
+                        for xobj in xobjs
+                    ), (i, source)
+                else:
+                    assert ImageReader(str(path)).getRGBData() in streams, (i, source)
         assert "\ufffd" not in text
         if i > 1:
             assert f"{i:02d}   /   44" in text, i
@@ -107,7 +137,9 @@ with pdfplumber.open(file) as pages:
                 expected = ["CONTENTS", "10"] if index + 1 == 10 else [f"{index + 1:02d}"]
                 assert label[:len(expected)] == expected, (i, expected, label)
             else:
-                assert obj["/A"]["/URI"].startswith("https://")
+                uri = obj["/A"]["/URI"]
+                assert uri.startswith("https://"), (i, uri)
+                assert "/raw/" not in uri, (i, uri)
         expected = [10] if i > 1 else []
         if i == 10:
             expected.extend(contents)
@@ -115,4 +147,7 @@ with pdfplumber.open(file) as pages:
 assert seen == set(definitions)
 assert links == 43 + 28 + 21, links
 assert images == 62, images
-print(f"Checked {len(book.pages)} Letter pages, {len(book.outline)} bookmarks, {links} links and {images} image placements.")
+print(
+    f"Checked {len(book.pages)} Letter pages, {len(book.outline)} bookmarks, "
+    f"{links} links and {images} image placements ({size_bytes:,} bytes / {size_bytes / 1_000_000:.2f} MB)."
+)

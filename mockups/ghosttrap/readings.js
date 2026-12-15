@@ -42,8 +42,11 @@
     return row;
   }
 
-  function sources(row, port) {
-    const hits = channels.filter((c,i) => row[i+1] >= c.threshold).map(c => c.id);
+  function sources(row, port, limits = null) {
+    const thresholds = limits
+      ? [62 + (limits.sound - 15), limits.vibration, 20 + (limits.motion - 10), Math.max(0.5, limits.radio - 0.5)]
+      : channels.map(c => c.threshold);
+    const hits = channels.filter((_, i) => row[i + 1] >= thresholds[i]).map(c => c.id);
     if ((port === 'distance' && row[9] < 1.8) || (port === 'thermal' && row[9] < 15) ||
         (port === 'magnetic' && Math.abs(row[9] - 325) > 40)) hits.push('port');
     return hits;
@@ -73,7 +76,8 @@
 
   // Use the same test pattern and sound for playback and for the exported files.
   function framePixel(x, y, event) {
-    const cells = event.trail?.[7];
+    const trail = event.trail;
+    const cells = trail?.[trail.length === 60 ? 30 : 7];
     if (!cells) return 0;
     return cells[2 + Math.floor(y*14/360)*24 + Math.floor(x*24/640)];
   }

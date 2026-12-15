@@ -1,15 +1,17 @@
 /**
  * @file ui_audio.cpp
- * @brief EVP Lab sound spectrum, microphone balance, and clip controls.
+ * @brief EVP Lab sound spectrum, microphone balance, and saved EVP clip browser/controls.
  */
 
 #include "ui_trace.h"
+#include "tab5_capture.h"
 
 static uint16_t s_spectrum[256];
 static int16_t s_wf_wiper_x;
 
 struct EvpLayout {
     UiRect display, plot, recorder;
+    UiRect clip_box, prev_clip, next_clip;
     UiRect record, play[3], boost;
 };
 
@@ -17,16 +19,18 @@ static EvpLayout get_evp_layout() {
     if (ui_is_portrait()) {
         return {
             {16, 96, 688, 524}, {36, 158, 648, 280}, {16, 636, 688, 540},
-            {36, 872, 648, 94},
-            {{36, 980, 208, 80}, {256, 980, 208, 80}, {476, 980, 208, 80}},
-            {36, 1074, 648, 80}
+            {36, 696, 648, 130}, {36, 836, 318, 58}, {366, 836, 318, 58},
+            {36, 904, 648, 82},
+            {{36, 996, 208, 76}, {256, 996, 208, 76}, {476, 996, 208, 76}},
+            {36, 1082, 648, 74}
         };
     }
     return {
         {18, 96, 772, 606}, {38, 158, 732, 362}, {806, 96, 456, 606},
-        {826, 374, 416, 102},
-        {{826, 490, 130, 88}, {968, 490, 132, 88}, {1112, 490, 130, 88}},
-        {826, 592, 416, 88}
+        {826, 156, 416, 146}, {826, 312, 202, 58}, {1040, 312, 202, 58},
+        {826, 382, 416, 92},
+        {{826, 486, 130, 88}, {968, 486, 132, 88}, {1112, 486, 130, 88}},
+        {826, 586, 416, 86}
     };
 }
 
@@ -97,12 +101,28 @@ static const tab5_evp_mode_t kPlayModes[] = {
     TAB5_EVP_PLAY_NORMAL, TAB5_EVP_PLAY_HALF_SPEED, TAB5_EVP_PLAY_REVERSE
 };
 
-static void draw_transport(const EvpLayout& l, tab5_evp_mode_t mode, bool clip, bool mic) {
+static void draw_transport(const EvpLayout& l, tab5_evp_mode_t mode, bool clip, bool mic,
+                           bool sd_busy, bool can_browse) {
+    if (can_browse) {
+        ui_draw_pill(l.prev_clip, "< Prev clip", g_pal.primary, false);
+        ui_draw_pill(l.next_clip, "Next clip >", g_pal.primary, false);
+    } else {
+        ui_draw_button(l.prev_clip, "< Prev clip", g_pal.bg_track, g_pal.text_muted);
+        ui_draw_button(l.next_clip, "Next clip >", g_pal.bg_track, g_pal.text_muted);
+    }
+    ui_mark_rect_dirty(l.prev_clip);
+    ui_mark_rect_dirty(l.next_clip);
+
     bool recording = mode == TAB5_EVP_RECORDING;
-    const char* rec = recording ? "Stop" : (mic ? "Record 5 s" : "Mic unavailable");
-    ui_draw_button(l.record, rec, recording ? g_pal.alert : (mic ? g_pal.primary : g_pal.bg_track),
-                   mic || recording ? g_pal.text_dark : g_pal.text_muted, false, BM_FONT_24);
+    bool rec_ready = recording || (mic && !sd_busy);
+    const char* rec = recording ? "Stop"
+                    : sd_busy   ? (capture::active() ? "Capture in progress" : "Card busy")
+                    : mic       ? "Record 5 s"
+                                : "Mic unavailable";
+    ui_draw_button(l.record, rec, recording ? g_pal.alert : (rec_ready ? g_pal.primary : g_pal.bg_track),
+                   rec_ready ? g_pal.text_dark : g_pal.text_muted, BM_FONT_24);
     ui_mark_rect_dirty(l.record);
+
     const char* labels[] = {"Play 1x", "Play 0.5x", "Reverse"};
     for (int i = 0; i < 3; ++i) {
         bool playing = mode == kPlayModes[i];
@@ -115,7 +135,20 @@ static void draw_transport(const EvpLayout& l, tab5_evp_mode_t mode, bool clip, 
     }
 }
 
-static void draw_clip(const UiRect& panel, const tab5_evp_state_t* evp, tab5_evp_mode_t mode) {
+static void draw_progress(const UiRect& box, int percent, bool recording) {
+    int x = box.x + 16;
+    int y = box.y + box.h / 2 + 2;
+    uint16_t color = recording ? g_pal.alert : g_pal.primary;
+    ui_draw_gauge_bar(x, y - 8, box.w - 116, 16, percent / 100.f, color);
+    char text[16];
+    snprintf(text, sizeof(text), "%d%%", percent);
+    bm_fill_rect(box.x + box.w - 94, y - 16, 80, 32, g_pal.bg_inset);
+    bm_draw_string(box.x + box.w - 16, y, text, color, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    tab5_fb_mark_dirty(x, y - 16, box.w - 30, 32);
+}
+
+static void draw_clip(const UiRect& r, const tab5_evp_state_t* evp, tab5_evp_mode_t mode,
+                      int saved_count, int selected_idx, const char* selected_name, int progress) {
     const char* caption = "No clip";
     uint16_t color = g_pal.primary;
     if (mode == TAB5_EVP_RECORDING) {
@@ -127,36 +160,46 @@ static void draw_clip(const UiRect& panel, const tab5_evp_state_t* evp, tab5_evp
         caption = "Playing at 0.5x";
     } else if (mode == TAB5_EVP_PLAY_REVERSE) {
         caption = "Playing in reverse";
+    } else if (selected_idx >= 0 && evp && evp->has_clip) {
+        caption = "Saved clip";
     } else if (evp && evp->has_clip) {
         caption = "Clip ready";
     }
 
-    UiRect r = { (int16_t)(panel.x + 20), (int16_t)(panel.y + 68), (int16_t)(panel.w - 40),
-                 (int16_t)(ui_is_portrait() ? 148 : 188) };
     ui_draw_inset(r, 6);
-    bm_draw_string(r.x + 16, r.y + 20, caption, color, g_pal.bg_inset, BM_FONT_24);
+    bm_draw_string(r.x + 16, r.y + 14, caption, color, g_pal.bg_inset, BM_FONT_24);
+
+    char badge[32] = {};
+    uint16_t badge_col = g_pal.text_muted;
+    if (selected_idx >= 0 && saved_count > 0) {
+        snprintf(badge, sizeof(badge), "Clip %d / %d", selected_idx + 1, saved_count);
+        badge_col = g_pal.secondary;
+    } else if (evp && evp->has_clip) {
+        snprintf(badge, sizeof(badge), "Latest");
+        badge_col = g_pal.primary;
+    } else if (saved_count > 0) {
+        snprintf(badge, sizeof(badge), "%d on card", saved_count);
+    }
+    if (badge[0]) {
+        bm_draw_string(r.x + r.w - 16, r.y + 26, badge, badge_col, g_pal.bg_inset,
+                       BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    }
+
+    draw_progress(r, progress, mode == TAB5_EVP_RECORDING);
+
     bool idle = mode == TAB5_EVP_IDLE;
-    const char* file = "Tap Record to make a clip.";
-    if (!idle) file = "Tap Stop to finish.";
-    else if (evp && evp->has_clip) {
+    const char* file = saved_count > 0 ? "Tap Prev clip or Next clip to load." : "Tap Record 5 s to make a clip.";
+    if (!idle) {
+        file = "Tap Stop to finish.";
+    } else if (selected_idx >= 0 && selected_name && selected_name[0]) {
+        file = selected_name;
+    } else if (evp && evp->has_clip) {
         file = strncmp(evp->last_wav_name, "RAM:", 4) == 0 ? "Clip in memory only" : evp->last_wav_name;
     }
     BmFontId font = bm_text_width(file, BM_FONT_18) < r.w - 32 ? BM_FONT_18 : BM_FONT_14;
-    bm_draw_string(r.x + 16, r.y + r.h - 28, file, g_pal.text_primary, g_pal.bg_inset,
+    bm_draw_string(r.x + 16, r.y + r.h - 23, file, g_pal.text_primary, g_pal.bg_inset,
                    font, BM_ALIGN_MID_LEFT);
     ui_mark_rect_dirty(r);
-}
-
-static void draw_progress(const UiRect& panel, int percent, bool recording) {
-    int x = panel.x + 36;
-    int y = panel.y + (ui_is_portrait() ? 142 : 162);
-    uint16_t color = recording ? g_pal.alert : g_pal.primary;
-    ui_draw_gauge_bar(x, y - 8, panel.w - 160, 16, percent / 100.f, color);
-    char text[16];
-    snprintf(text, sizeof(text), "%d%%", percent);
-    bm_fill_rect(panel.x + panel.w - 118, y - 18, 84, 36, g_pal.bg_inset);
-    bm_draw_string(panel.x + panel.w - 36, y, text, color, g_pal.bg_inset, BM_FONT_18, BM_ALIGN_MID_RIGHT);
-    tab5_fb_mark_dirty(x, y - 18, panel.w - 70, 36);
 }
 
 static void draw_balance(const UiRect& p, int balance, bool active) {
@@ -221,20 +264,31 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     const EvpLayout l = get_evp_layout();
     const auto* aud = tab5_audio_get_state();
     const auto* evp = tab5_evp_get_state();
+    const bool sd_busy = capture::active() || capture::status().loading;
     bool mic = aud && aud->mic_available;
     bool jack = aud && aud->headphones_inserted;
     bool boost = evp && evp->live_hp_monitor;
     bool clip = evp && evp->has_clip;
     auto mode = evp ? evp->mode : TAB5_EVP_IDLE;
     bool recording = mode == TAB5_EVP_RECORDING;
-    bool output = (aud && aud->playing_tone) || (mode != TAB5_EVP_IDLE && !recording);
+    int saved_count = tab5_evp_saved_count();
+    int selected_idx = tab5_evp_selected_index();
+    bool can_browse = saved_count > 0 && !recording && !sd_busy;
 
     if (ui_rect_tapped(l.boost, touch) && (boost || jack)) {
         boost = !boost;
         tab5_evp_set_hp_monitor(boost);
+    } else if (can_browse && ui_rect_tapped(l.prev_clip, touch)) {
+        if (mode != TAB5_EVP_IDLE) tab5_evp_stop();
+        int target = (selected_idx <= 0) ? (saved_count - 1) : (selected_idx - 1);
+        if (tab5_evp_select_saved(target)) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+    } else if (can_browse && ui_rect_tapped(l.next_clip, touch)) {
+        if (mode != TAB5_EVP_IDLE) tab5_evp_stop();
+        int target = (selected_idx < 0 || selected_idx + 1 >= saved_count) ? 0 : (selected_idx + 1);
+        if (tab5_evp_select_saved(target)) tab5_audio_play_sfx(TAB5_SFX_CLICK);
     } else if (ui_rect_tapped(l.record, touch)) {
         if (recording) tab5_evp_stop();
-        else if (mic) tab5_evp_start_record(5);
+        else if (mic && !sd_busy) tab5_evp_start_record(5);
     } else if (clip && !recording) {
         for (int i = 0; i < 3; ++i) {
             if (!ui_rect_tapped(l.play[i], touch)) continue;
@@ -244,23 +298,47 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
         }
     }
 
+    evp = tab5_evp_get_state();
+    clip = evp && evp->has_clip;
+    mode = evp ? evp->mode : TAB5_EVP_IDLE;
+    recording = mode == TAB5_EVP_RECORDING;
+    saved_count = tab5_evp_saved_count();
+    selected_idx = tab5_evp_selected_index();
+    can_browse = saved_count > 0 && !recording && !sd_busy;
+    bool output = (aud && aud->playing_tone) || (mode != TAB5_EVP_IDLE && !recording);
+
+    char selected_name[40] = {};
+    if (selected_idx >= 0 && !tab5_evp_saved_name(selected_idx, selected_name) && evp) {
+        strncpy(selected_name, evp->last_wav_name, sizeof(selected_name) - 1);
+    } else if (selected_idx < 0 && evp) {
+        strncpy(selected_name, evp->last_wav_name, sizeof(selected_name) - 1);
+    }
+
     bool input = mic && !output;
     int db = input ? (int)(aud->mic_db + 0.5f) : -1;
     int rise = input && evp ? (int)(evp->anomaly_db_delta + 0.5f) : 0;
     int balance = input && evp ? (int)(ui_clampf(evp->lr_balance, -1, 1) * 50) : 0;
     int progress = evp ? (int)(100 * ui_clampf(evp->progress_0_1, 0, 1)) : 0;
-    unsigned saved = evp ? evp->saved_wav_count : 0;
+    unsigned saved = saved_count > 0 ? (unsigned)saved_count : (evp ? evp->saved_wav_count : 0u);
 
-    static int last_db, last_rise, last_balance, last_progress;
-    static bool last_output, last_jack, last_boost, last_mic, last_clip;
+    static int last_db, last_rise, last_balance, last_progress, last_saved_count = -1, last_selected_idx = -2;
+    static bool last_output, last_jack, last_boost, last_mic, last_clip, last_sd_busy, last_can_browse;
     static tab5_evp_mode_t last_mode;
     static unsigned last_saved;
-    bool changed = full_redraw || mode != last_mode || clip != last_clip || saved != last_saved;
+    static char last_name[40];
+    bool changed = full_redraw || mode != last_mode || clip != last_clip || saved != last_saved ||
+                   saved_count != last_saved_count || selected_idx != last_selected_idx ||
+                   sd_busy != last_sd_busy || strcmp(selected_name, last_name) != 0;
 
     if (full_redraw) draw_panels(l);
-    if (changed || mic != last_mic) draw_transport(l, mode, clip, mic);
-    if (changed) draw_clip(l.recorder, evp, mode);
-    if (changed || last_progress != progress) draw_progress(l.recorder, progress, recording);
+    if (changed || mic != last_mic || can_browse != last_can_browse) {
+        draw_transport(l, mode, clip, mic, sd_busy, can_browse);
+    }
+    if (changed) {
+        draw_clip(l.clip_box, evp, mode, saved_count, selected_idx, selected_name, progress);
+    } else if (last_progress != progress) {
+        draw_progress(l.clip_box, progress, recording);
+    }
     if (full_redraw || saved != last_saved) {
         int x = l.recorder.x + l.recorder.w - 20;
         int y = l.recorder.y + 32;
@@ -299,5 +377,10 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     last_clip = clip;
     last_mode = mode;
     last_saved = saved;
+    last_saved_count = saved_count;
+    last_selected_idx = selected_idx;
+    last_sd_busy = sd_busy;
+    last_can_browse = can_browse;
+    strcpy(last_name, selected_name);
     if (aud && (input || output)) step_waterfall_wiper(l.plot, aud);
 }

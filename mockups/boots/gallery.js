@@ -95,7 +95,7 @@
     playlist = sequence;
     updateControls();
     show(offset);
-    if (audible) {
+    if (audible && offset < duration) {
       const ok = await window.bootAudio.play(offset).catch(() => false);
       if (id !== generation) return;
       if (!ok) {
@@ -125,7 +125,7 @@
     audible = !audible;
     get('notice').textContent = '';
     if (!audible) window.bootAudio.stop();
-    else if (playing) play(selected, position, playlist);
+    else if (playing && position < duration) play(selected, position, playlist);
     updateControls();
   }
 

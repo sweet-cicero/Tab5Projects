@@ -15,6 +15,8 @@
 #include "ui_common.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <driver/ledc.h>
 #include <driver/isp.h>
 #include <esp_cache.h>
@@ -118,16 +120,17 @@ static uint16_t*           s_preview_next  = nullptr;
 static uint8_t*            s_prev_luma     = nullptr; /* 320x180 IIR background luma in PSRAM */
 static uint8_t*            s_motion_delta  = nullptr; /* 320x180 decayed glowing motion map in PSRAM */
 static bool                s_prev_luma_ok  = false;
-static tab5_orientation_t  s_last_cam_rot  = TAB5_ORIENT_LANDSCAPE;
+static tab5_orientation_t  s_last_cam_rot  = TAB5_ORIENT_BOOT_DEFAULT;
 static volatile float      s_motion_score  = 0.0f;    /* 0..100 motion % */
 
-/* 4-slot 160x90 RGB565 captured evidence thumbnail locker in PSRAM (slot 0 = newest) */
+/* 4-slot 160x90 thumb + 640x360 full RGB565 captured evidence locker in PSRAM (slot 0 = newest) */
 static uint16_t*           s_evid_thumbs[TAB5_CAM_EVIDENCE_SLOTS] = { nullptr, nullptr, nullptr, nullptr };
+static uint16_t*           s_evid_full[TAB5_CAM_EVIDENCE_SLOTS]   = { nullptr, nullptr, nullptr, nullptr };
 static char                s_evid_labels[TAB5_CAM_EVIDENCE_SLOTS][24];
-static volatile uint8_t    s_evid_count    = 0;
-static portMUX_TYPE        s_evid_mux      = portMUX_INITIALIZER_UNLOCKED;
-static volatile uint32_t   s_pending_sd_snap_id = 0;
-static volatile bool       s_pending_oneshot    = false;
+static volatile uint8_t    s_evid_count             = 0;
+static portMUX_TYPE        s_evid_mux               = portMUX_INITIALIZER_UNLOCKED;
+static volatile uint32_t   s_pending_sd_snap_id     = 0;
+static volatile uint8_t    s_oneshot_warmup_frames  = 0;
 
 static uint8_t*            s_csi_raw[CSI_BUF_COUNT] = { nullptr, nullptr, nullptr };
 static uint16_t            s_thermal_lut[256];
@@ -144,15 +147,16 @@ static volatile int      s_ready_idx      = -1;
 static volatile int      s_proc_idx       = -1;
 static volatile uint32_t s_csi_isr_frames = 0;
 static volatile bool     s_filter_dirty   = false;
-static volatile bool     s_csi_hw_active  = false;
-static volatile bool     s_force_internal_calloc = false;
-static DRAM_ATTR uint16_t s_cam_row_sram[TAB5_CAM_PREVIEW_W]; /* Internal-SRAM burst scanline */
+static volatile bool         s_csi_hw_active          = false;
+static volatile TaskHandle_t s_internal_calloc_task   = nullptr;
+static DRAM_ATTR uint16_t    s_cam_row_sram[TAB5_CAM_PREVIEW_W]; /* Internal-SRAM burst scanline */
 
 /* Workaround for Arduino-ESP32 prebuilt libesp_driver_cam.a where CONFIG_DW_GDMA_ISR_IRAM_SAFE=y
  * requires csi_controller_t in internal SRAM while esp_cam_new_csi_ctlr passes MALLOC_CAP_DEFAULT */
 extern "C" void* __real_heap_caps_calloc(size_t n, size_t size, uint32_t caps);
 extern "C" IRAM_ATTR void* __wrap_heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
-    if (s_force_internal_calloc && caps == MALLOC_CAP_DEFAULT && (n * size) <= 4096u) {
+    if (s_internal_calloc_task != nullptr && caps == MALLOC_CAP_DEFAULT && (n * size) <= 4096u &&
+        xTaskGetCurrentTaskHandle() == s_internal_calloc_task) {
         return __real_heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     }
     return __real_heap_caps_calloc(n, size, caps);
@@ -841,6 +845,9 @@ static bool process_latest_csi_frame(bool run_ae) {
         }
         // Keep the sensor buffer until Capture copies any selected photo.
         capture::camera(nullptr, levels, angle, motion_frame, photo ? &samples : nullptr);
+        const auto live_cap = capture::live();
+        s_motion_score      = (live_cap.available & capture::Motion) ? live_cap.motion : 0.0f;
+        s_diag.motion_pct   = s_motion_score;
         portENTER_CRITICAL(&s_csi_mux);
         s_proc_idx = -1;
         portEXIT_CRITICAL(&s_csi_mux);
@@ -910,9 +917,9 @@ static bool init_csi_and_isp_controllers(void) {
     csi_cfg.byte_swap_en           = 0;
     csi_cfg.bk_buffer_dis          = 0;
 
-    s_force_internal_calloc = true;
+    s_internal_calloc_task = xTaskGetCurrentTaskHandle();
     esp_err_t err = esp_cam_new_csi_ctlr(&csi_cfg, &s_csi_handle);
-    s_force_internal_calloc = false;
+    s_internal_calloc_task = nullptr;
     if (err != ESP_OK || !s_csi_handle) {
         Serial.printf("[TAB5-CAM] esp_cam_new_csi_ctlr failed: 0x%X\n", (unsigned)err);
         s_csi_handle = nullptr;
@@ -970,10 +977,17 @@ static void teardown_csi_and_isp_controllers(void) {
     }
 }
 
-/* Save latest s_filtered_buf to MicroSD as 24-bit 640x360 BMP asynchronously on Core 0 */
+/* Save captured 640x360 RGB565 evidence frame to MicroSD as standard bottom-up 24-bit BMP on Core 0 */
 static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     // A tripwire can queue a shot just before Capture starts.
     if (capture::active() || !s_cam.available || !s_filtered_buf) return;
+    const uint16_t* src_frame = s_filtered_buf;
+    portENTER_CRITICAL(&s_evid_mux);
+    if (s_evid_count > 0 && s_evid_full[0]) {
+        src_frame = s_evid_full[0];
+    }
+    portEXIT_CRITICAL(&s_evid_mux);
+
     const tab5_storage_state_t* st = tab5_storage_get_state();
     if (!st || !st->sd_mounted) {
         s_cam.last_snapshot_ok = true;
@@ -998,13 +1012,14 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     if (capture::active()) return;
     File f = SD_MMC.open(fname, FILE_WRITE);
     if (!f) {
+        hal_storage_mark_unmounted();
         s_cam.last_snapshot_ok = false;
         snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path), "SD write failed: %s", fname);
         return;
     }
 
     const int32_t  w = TAB5_CAM_PREVIEW_W;
-    const int32_t  h = -TAB5_CAM_PREVIEW_H;
+    const int32_t  h = TAB5_CAM_PREVIEW_H; /* Standard bottom-up 24-bit BMP matching hal_capture.cpp */
     const uint32_t image_bytes = (uint32_t)TAB5_CAM_PREVIEW_W * (uint32_t)TAB5_CAM_PREVIEW_H * 3u;
     const uint32_t file_bytes  = 54u + image_bytes;
 
@@ -1028,16 +1043,16 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     uint8_t* row_bgr = (uint8_t*)heap_caps_malloc(TAB5_CAM_PREVIEW_W * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     ok = ok && row_bgr != nullptr;
     if (row_bgr) {
-        for (int y = 0; ok && y < TAB5_CAM_PREVIEW_H; ++y) {
-            const uint16_t* srow = s_filtered_buf + (size_t)y * TAB5_CAM_PREVIEW_W;
+        for (int y = TAB5_CAM_PREVIEW_H - 1; ok && y >= 0; --y) {
+            const uint16_t* srow = src_frame + (size_t)y * TAB5_CAM_PREVIEW_W;
             for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
                 uint16_t p = srow[x];
-                row_bgr[x * 3 + 0] = (uint8_t)((p << 3) & 0xF8u);
-                row_bgr[x * 3 + 1] = (uint8_t)((p >> 3) & 0xFCu);
-                row_bgr[x * 3 + 2] = (uint8_t)((p >> 8) & 0xF8u);
+                row_bgr[x * 3 + 0] = (uint8_t)(((p & 0x1Fu) * 255u) / 31u);
+                row_bgr[x * 3 + 1] = (uint8_t)((((p >> 5) & 0x3Fu) * 255u) / 63u);
+                row_bgr[x * 3 + 2] = (uint8_t)((((p >> 11) & 0x1Fu) * 255u) / 31u);
             }
             ok = f.write(row_bgr, TAB5_CAM_PREVIEW_W * 3) == TAB5_CAM_PREVIEW_W * 3;
-            if ((y & 31) == 31) {
+            if ((y & 31) == 0) {
                 vTaskDelay(pdMS_TO_TICKS(1));
             }
         }
@@ -1047,6 +1062,8 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     ok = ok && f.size() == file_bytes;
     f.close();
     if (!ok) {
+        SD_MMC.remove(fname);
+        if (!capture::active()) hal_storage_mark_unmounted();
         s_cam.last_snapshot_ok = false;
         snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path), "SD write failed: %s", fname);
         return;
@@ -1056,6 +1073,137 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     s_cam.last_snapshot_ok = true;
     snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path), "/sdcard%s", fname);
     Serial.printf("[TAB5-CAM] Saved Evidence BMP to %s\n", s_cam.last_snapshot_path);
+}
+
+static bool is_evidence_bmp_name(const char* name) {
+    if (!name) return false;
+    const size_t len = strlen(name);
+    if (len < 9 || len >= 40) return false;
+    if (strncmp(name, "EVID_", 5) != 0 && strncmp(name, "TAB5_", 5) != 0) return false;
+    const char* ext = name + len - 4;
+    return ext[0] == '.' &&
+           toupper((unsigned char)ext[1]) == 'B' &&
+           toupper((unsigned char)ext[2]) == 'M' &&
+           toupper((unsigned char)ext[3]) == 'P';
+}
+
+static bool load_bmp_640x360_to_rgb565(const char* path, uint16_t* dst_full) {
+    if (!path || !dst_full) return false;
+    FILE* file = fopen(path, "rb");
+    if (!file) return false;
+
+    uint8_t hdr[54];
+    if (fread(hdr, 1, sizeof(hdr), file) != sizeof(hdr) || hdr[0] != 'B' || hdr[1] != 'M') {
+        fclose(file);
+        return false;
+    }
+    uint32_t data_off = 0;
+    int32_t  w = 0, h = 0;
+    uint16_t planes = 0, bpp = 0;
+    uint32_t comp = 0;
+    memcpy(&data_off, hdr + 10, 4);
+    memcpy(&w,        hdr + 18, 4);
+    memcpy(&h,        hdr + 22, 4);
+    memcpy(&planes,   hdr + 26, 2);
+    memcpy(&bpp,      hdr + 28, 2);
+    memcpy(&comp,     hdr + 30, 4);
+
+    const bool top_down = (h == -TAB5_CAM_PREVIEW_H);
+    const bool bot_up   = (h ==  TAB5_CAM_PREVIEW_H);
+    if (w != TAB5_CAM_PREVIEW_W || (!top_down && !bot_up) || planes != 1 || bpp != 24 || comp != 0 ||
+        data_off < 54u || fseek(file, (long)data_off, SEEK_SET) != 0) {
+        fclose(file);
+        return false;
+    }
+
+    uint8_t* row_bgr = (uint8_t*)heap_caps_malloc(TAB5_CAM_PREVIEW_W * 3, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!row_bgr) {
+        fclose(file);
+        return false;
+    }
+    bool ok = true;
+    for (int row = 0; row < TAB5_CAM_PREVIEW_H; ++row) {
+        if (fread(row_bgr, 1, TAB5_CAM_PREVIEW_W * 3, file) != TAB5_CAM_PREVIEW_W * 3) {
+            ok = false;
+            break;
+        }
+        const int y = top_down ? row : (TAB5_CAM_PREVIEW_H - 1 - row);
+        uint16_t* drow = dst_full + (size_t)y * TAB5_CAM_PREVIEW_W;
+        for (int x = 0; x < TAB5_CAM_PREVIEW_W; ++x) {
+            const uint8_t b = row_bgr[x * 3 + 0];
+            const uint8_t g = row_bgr[x * 3 + 1];
+            const uint8_t r = row_bgr[x * 3 + 2];
+            drow[x] = tab5_rgb565(r, g, b);
+        }
+    }
+    free(row_bgr);
+    fclose(file);
+    return ok;
+}
+
+void hal_camera_on_sd_mounted(void) {
+    if (capture::active()) return;
+    portENTER_CRITICAL(&s_evid_mux);
+    const uint8_t existing = s_evid_count;
+    portEXIT_CRITICAL(&s_evid_mux);
+    if (existing > 0) return;
+
+    char top_names[TAB5_CAM_EVIDENCE_SLOTS][40] = {};
+    int found = 0;
+    DIR* dir = opendir("/sdcard");
+    if (!dir) return;
+    while (dirent* entry = readdir(dir)) {
+        const char* nm = entry->d_name;
+        if (!is_evidence_bmp_name(nm)) continue;
+        int pos = found;
+        while (pos > 0 && strcmp(top_names[pos - 1], nm) < 0) {
+            if (pos < TAB5_CAM_EVIDENCE_SLOTS) {
+                memcpy(top_names[pos], top_names[pos - 1], 40);
+            }
+            --pos;
+        }
+        if (pos < TAB5_CAM_EVIDENCE_SLOTS) {
+            memset(top_names[pos], 0, 40);
+            strncpy(top_names[pos], nm, 39);
+        }
+        if (found < TAB5_CAM_EVIDENCE_SLOTS) ++found;
+    }
+    closedir(dir);
+
+    uint8_t loaded = 0;
+    for (int i = 0; i < found && loaded < TAB5_CAM_EVIDENCE_SLOTS; ++i) {
+        if (!s_evid_full[loaded] || !s_evid_thumbs[loaded]) break;
+        char path[56];
+        snprintf(path, sizeof(path), "/sdcard/%s", top_names[i]);
+        if (!load_bmp_640x360_to_rgb565(path, s_evid_full[loaded])) continue;
+        downsample_frame_to_thumb160x90(s_evid_full[loaded], s_evid_thumbs[loaded]);
+
+        char label[24] = {};
+        /* Format EVID_HHMMSS_NN.BMP cleanly as "EVID HH:MM:SS" when matching */
+        if (strncmp(top_names[i], "EVID_", 5) == 0 && strlen(top_names[i]) >= 15 &&
+            isdigit((unsigned char)top_names[i][5]) && isdigit((unsigned char)top_names[i][10])) {
+            snprintf(label, sizeof(label), "EVID %.2s:%.2s:%.2s",
+                     top_names[i] + 5, top_names[i] + 7, top_names[i] + 9);
+        } else {
+            size_t base_len = strlen(top_names[i]);
+            if (base_len > 4) base_len -= 4;
+            if (base_len > 22) base_len = 22;
+            memcpy(label, top_names[i], base_len);
+            label[base_len] = '\0';
+        }
+        portENTER_CRITICAL(&s_evid_mux);
+        memcpy(s_evid_labels[loaded], label, 24);
+        portEXIT_CRITICAL(&s_evid_mux);
+        ++loaded;
+    }
+
+    if (loaded > 0) {
+        portENTER_CRITICAL(&s_evid_mux);
+        if (s_evid_count == 0) {
+            s_evid_count = loaded;
+        }
+        portEXIT_CRITICAL(&s_evid_mux);
+    }
 }
 
 static void csi_worker_task(void* arg) {
@@ -1076,7 +1224,7 @@ static void csi_worker_task(void* arg) {
         }
         /* Keep index 3 == TAB5_SCREEN_CAMERA so CSI gating stays rock-solid */
         bool on_cam_screen = ((int)ui_get_active_screen() == 3);
-        bool oneshot_req   = s_pending_oneshot;
+        bool oneshot_req   = (s_oneshot_warmup_frames > 0);
         bool want_active   = on_cam_screen || oneshot_req || recording;
 
         if (!want_active) {
@@ -1131,7 +1279,7 @@ static void csi_worker_task(void* arg) {
         }
 
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(90));
-        const bool run_ae = millis() - last_ae_ms >= 180u;
+        const bool run_ae = (s_oneshot_warmup_frames > 0) || (millis() - last_ae_ms >= 180u);
         if (process_latest_csi_frame(run_ae)) {
             uint32_t now     = millis();
             if (run_ae) last_ae_ms = now;
@@ -1141,19 +1289,27 @@ static void csi_worker_task(void* arg) {
                 float inst = 1000.0f / (float)elapsed;
                 s_cam.fps = s_cam.fps > 0 ? s_cam.fps * 0.75f + inst * 0.25f : inst;
             }
-            if (s_pending_oneshot) {
-                s_pending_oneshot = false;
-                portENTER_CRITICAL(&s_evid_mux);
-                uint16_t* newest_thumb = (s_evid_count > 0) ? s_evid_thumbs[0] : nullptr;
-                portEXIT_CRITICAL(&s_evid_mux);
-                if (newest_thumb && s_filtered_buf) {
-                    downsample_frame_to_thumb160x90(s_filtered_buf, newest_thumb);
+            if (s_oneshot_warmup_frames > 0) {
+                uint8_t left = (uint8_t)(s_oneshot_warmup_frames - 1u);
+                s_oneshot_warmup_frames = left;
+                if (left == 0 && s_filtered_buf) {
+                    portENTER_CRITICAL(&s_evid_mux);
+                    uint16_t* newest_thumb = (s_evid_count > 0) ? s_evid_thumbs[0] : nullptr;
+                    uint16_t* newest_full  = (s_evid_count > 0) ? s_evid_full[0]   : nullptr;
+                    portEXIT_CRITICAL(&s_evid_mux);
+                    if (newest_full) {
+                        memcpy(newest_full, s_filtered_buf,
+                               (size_t)TAB5_CAM_PREVIEW_W * (size_t)TAB5_CAM_PREVIEW_H * sizeof(uint16_t));
+                    }
+                    if (newest_thumb) {
+                        downsample_frame_to_thumb160x90(s_filtered_buf, newest_thumb);
+                    }
                 }
             }
         }
 
         uint32_t sd_id = s_pending_sd_snap_id;
-        if (sd_id != 0 && !s_pending_oneshot) {
+        if (sd_id != 0 && s_oneshot_warmup_frames == 0) {
             s_pending_sd_snap_id = 0;
             save_evidence_bmp_on_core0(sd_id);
         }
@@ -1250,6 +1406,10 @@ void hal_camera_init(void) {
         if (s_evid_thumbs[i]) {
             memset(s_evid_thumbs[i], 0, thumb_bytes);
         }
+        s_evid_full[i] = (uint16_t*)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (s_evid_full[i]) {
+            memset(s_evid_full[i], 0, buf_bytes);
+        }
         s_evid_labels[i][0] = '\0';
     }
     s_evid_count = 0;
@@ -1330,6 +1490,10 @@ void hal_camera_get_diag(hal_camera_diag_t* out_diag) {
     *out_diag = s_diag;
     out_diag->hw_streaming   = s_csi_hw_active;
     out_diag->csi_isr_frames = s_csi_isr_frames;
+    if (capture::active()) {
+        const auto live_cap = capture::live();
+        out_diag->motion_pct = (live_cap.available & capture::Motion) ? live_cap.motion : 0.0f;
+    }
 }
 
 extern "C" const tab5_camera_state_t* tab5_camera_get_state(void) {
@@ -1366,6 +1530,10 @@ extern "C" const char* tab5_camera_filter_name(tab5_cam_filter_t filter) {
 }
 
 extern "C" float tab5_camera_get_motion_score(void) {
+    if (capture::active()) {
+        const auto live_cap = capture::live();
+        return (live_cap.available & capture::Motion) ? live_cap.motion : 0.0f;
+    }
     return s_motion_score;
 }
 
@@ -1393,36 +1561,68 @@ extern "C" uint32_t tab5_camera_trigger_evidence_snap(const char* tag) {
 
     /* Rotate 4-slot evidence ring so slot 0 holds newest capture (~0.1 us pointer rotation) */
     uint16_t* dst_thumb = nullptr;
+    uint16_t* dst_full  = nullptr;
     portENTER_CRITICAL(&s_evid_mux);
     dst_thumb = s_evid_thumbs[TAB5_CAM_EVIDENCE_SLOTS - 1];
+    dst_full  = s_evid_full[TAB5_CAM_EVIDENCE_SLOTS - 1];
     for (int i = TAB5_CAM_EVIDENCE_SLOTS - 1; i > 0; --i) {
         s_evid_thumbs[i] = s_evid_thumbs[i - 1];
+        s_evid_full[i]   = s_evid_full[i - 1];
         memcpy(s_evid_labels[i], s_evid_labels[i - 1], 24);
     }
     s_evid_thumbs[0] = dst_thumb;
+    s_evid_full[0]   = dst_full;
     memcpy(s_evid_labels[0], label, 24);
     if (s_evid_count < TAB5_CAM_EVIDENCE_SLOTS) {
         s_evid_count = (uint8_t)(s_evid_count + 1u);
     }
     portEXIT_CRITICAL(&s_evid_mux);
 
-    if (dst_thumb && s_cam.available) {
-        downsample_frame_to_thumb160x90(s_filtered_buf, dst_thumb);
+    const bool live_ready = s_csi_hw_active && s_cam.available;
+    if (live_ready) {
+        if (dst_full) {
+            memcpy(dst_full, s_filtered_buf,
+                   (size_t)TAB5_CAM_PREVIEW_W * (size_t)TAB5_CAM_PREVIEW_H * sizeof(uint16_t));
+        }
+        if (dst_thumb) {
+            downsample_frame_to_thumb160x90(s_filtered_buf, dst_thumb);
+        }
+    } else {
+        /* Clear slot 0 while 4-frame AE/AWB + motion-delta warmup runs on Core 0 (~130 ms) */
+        if (dst_thumb) {
+            memset(dst_thumb, 0, (size_t)TAB5_CAM_THUMB_W * (size_t)TAB5_CAM_THUMB_H * sizeof(uint16_t));
+        }
+        if (dst_full) {
+            memset(dst_full, 0, (size_t)TAB5_CAM_PREVIEW_W * (size_t)TAB5_CAM_PREVIEW_H * sizeof(uint16_t));
+        }
     }
 
     s_cam.last_snapshot_ok = true;
     snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path),
              "Evidence #%u [%s]", (unsigned)snap_id, label);
 
-    /* Queue non-blocking Core-0 SD BMP write (plus 1-frame live CSI grab if triggered off-screen!) */
-    s_pending_sd_snap_id = snap_id;
-    if (!s_csi_hw_active) {
-        s_pending_oneshot = true;
+    /* Queue non-blocking Core-0 SD BMP write (after 4-frame CSI warmup if triggered off-screen!) */
+    if (!live_ready) {
+        s_oneshot_warmup_frames = 4u;
     }
+    s_pending_sd_snap_id = snap_id;
     if (s_cam_task_handle != nullptr) {
         xTaskNotifyGive(s_cam_task_handle);
     }
     return snap_id;
+}
+
+extern "C" const uint16_t* tab5_camera_get_evidence_full(uint8_t slot_0_3) {
+    if (slot_0_3 >= TAB5_CAM_EVIDENCE_SLOTS) {
+        return nullptr;
+    }
+    const uint16_t* ptr = nullptr;
+    portENTER_CRITICAL(&s_evid_mux);
+    if (slot_0_3 < s_evid_count) {
+        ptr = s_evid_full[slot_0_3];
+    }
+    portEXIT_CRITICAL(&s_evid_mux);
+    return ptr;
 }
 
 extern "C" const uint16_t* tab5_camera_get_evidence_thumb(uint8_t slot_0_3, char out_label[24]) {

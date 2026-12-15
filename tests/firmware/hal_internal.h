@@ -41,14 +41,38 @@ struct Preferences {
 };
 struct Card {
     bool sd_mounted = true;
+    bool card_present = true;
+    unsigned remount_calls = 0;
+    unsigned refresh_calls = 0;
     uint64_t free = 100 << 20;
-    uint64_t totalBytes() { return free; }
+    uint64_t totalBytes() { return card_present ? free : 0; }
     uint64_t usedBytes() { return 0; }
 } SD_MMC;
 Card *tab5_storage_get_state() {
     return &SD_MMC;
 }
+void hal_storage_mark_unmounted() {
+    SD_MMC.sd_mounted = false;
+}
+bool hal_storage_probe_sd() {
+    if (!SD_MMC.sd_mounted) return false;
+    if (!SD_MMC.card_present) {
+        SD_MMC.sd_mounted = false;
+        return false;
+    }
+    return true;
+}
+void hal_storage_refresh_space() {
+    if (!SD_MMC.sd_mounted) return;
+    if (!SD_MMC.card_present) {
+        SD_MMC.sd_mounted = false;
+        return;
+    }
+    ++SD_MMC.refresh_calls;
+}
 bool tab5_storage_remount_sd() {
+    ++SD_MMC.remount_calls;
+    SD_MMC.sd_mounted = SD_MMC.card_present;
     return SD_MMC.sd_mounted;
 }
 struct tab5_rtc_time_t {
@@ -99,19 +123,24 @@ QueueHandle_t xQueueCreate(int, int) {
     static int n;
     return &n;
 }
-char requestData[32];
-bool queued = false;
-template <class T> bool xQueueSend(QueueHandle_t, T *r, int) {
-    assert(!queued);
-    queued = true;
-    memcpy(requestData, r, sizeof(T));
+constexpr unsigned kMockQueueSlots = 4;
+char requestRing[kMockQueueSlots][32];
+unsigned queueHead = 0, queued = 0;
+template <class T> bool xQueueSend(QueueHandle_t, const T *r, int) {
+    static_assert(sizeof(T) <= 32);
+    if (queued >= kMockQueueSlots) return false;
+    const unsigned slot = (queueHead + queued) % kMockQueueSlots;
+    memcpy(requestRing[slot], r, sizeof(T));
+    ++queued;
     return true;
 }
 template <class T> bool xQueueReceive(QueueHandle_t, T *r, int) {
+    static_assert(sizeof(T) <= 32);
     if (!queued)
         throw 1;
-    queued = false;
-    memcpy(r, requestData, sizeof(T));
+    memcpy(r, requestRing[queueHead], sizeof(T));
+    queueHead = (queueHead + 1) % kMockQueueSlots;
+    --queued;
     return true;
 }
 SemaphoreHandle_t xSemaphoreCreateMutex() {

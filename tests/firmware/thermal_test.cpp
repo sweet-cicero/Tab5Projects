@@ -90,6 +90,17 @@ int main() {
     assert(!thermal_read_grid(state, 2250));
     bus.registers[0x8000] = 8;
     assert(thermal_read_grid(state, 2375));
+    // Single clear-sky (< -40 C) or hot-spot (> 300 C) pixels clamp rather than dropping the frame.
+    camera->calibration.gainEE = 200;
+    frame[0] = uint16_t(-900); // ~ -75 C on subpage 0 -> clamps to -40 C
+    frame[32] = 20000;         // ~ +348 C on subpage 1 -> clamps to +300 C
+    float warm = NAN;
+    bus.registers[0x8000] = 8;
+    assert(!thermal_read_grid(state, 3200, &warm));
+    bus.registers[0x8000] = 9;
+    assert(thermal_read_grid(state, 3325, &warm));
+    assert(state.spot_temp_c == -40.0f && warm == 300.0f);
+    assert(fabsf(state.thermal_grid_c[100] - 25.0f) < 0.001f);
     bus.connected = false;
     assert(!thermal_read_grid(state, 2400));
     assert(isnan(ncir_temperature(NCIR_OBJECT)));

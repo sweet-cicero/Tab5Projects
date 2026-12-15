@@ -14,25 +14,28 @@
   * { box-sizing: border-box; }
   body { margin: 0; }
   main { max-width: 1216px; margin: auto; padding: clamp(16px, 4vw, 48px); }
-  h1, h2, p, dl, dd { margin: 0; }
-  header, .brand, .playback, .time, .info, dl div, label { display: flex; align-items: center; gap: 12px; }
-  header, .info, .time, dl div { justify-content: space-between; }
+  h1, h2, h3, p, dl, dd { margin: 0; }
+  header, .header-actions, .brand, .playback, .time, .info, dl div, label, .hunt-nav { display: flex; align-items: center; gap: 12px; }
+  header, .info, .time, dl div, .hunt-head { justify-content: space-between; }
   header { padding-bottom: 20px; flex-wrap: wrap; }
+  .header-actions { flex-wrap: wrap; }
   .brand { gap: 9px; color: var(--ice); font-weight: 800; text-transform: uppercase; letter-spacing: .09em; font-size: .9rem; }
   svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   h1 { font-size: clamp(1.65rem, 4vw, 2.15rem); letter-spacing: -.03em; line-height: 1.2; margin-top: 6px; }
   h2 { font-size: 1.2rem; }
-  button {
+  h3 { font-size: 1.02rem; color: var(--ice); }
+  button, select {
     display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 48px; padding: 8px 17px;
     font: inherit; font-weight: 700; color: var(--ice); border: 1px solid var(--ice); background: #132e42; border-radius: 5px;
   }
-  [hidden] { display: none; }
+  select { width: 100%; margin-top: 8px; color: var(--ink); border-color: var(--line); background: #091522; font-weight: 600; }
+  [hidden] { display: none !important; }
   .primary { background: var(--ice); color: #07111d; }
-  button:enabled, input:enabled, label:has(:enabled) { cursor: pointer; }
+  button:enabled, select:enabled, input:enabled, label:has(:enabled) { cursor: pointer; }
   button:enabled:hover { background: var(--ink); border-color: var(--ink); color: #07111d; }
-  button:disabled, label:has(:disabled) { opacity: .55; }
+  button:disabled, select:disabled, label:has(:disabled) { opacity: .55; }
   :focus-visible { outline: 3px solid var(--gold); outline-offset: 4px; }
-  .layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; gap: 20px; align-items: start; }
+  .layout { display: grid; grid-template-columns: minmax(0,1fr) 340px; gap: 20px; align-items: start; }
   .player, aside { min-width: 0; border: 1px solid var(--line); background: #0e1c2c; border-radius: 7px; }
   .screen {
     position: relative; display: grid; place-items: center; aspect-ratio: 16/9; overflow: hidden;
@@ -40,7 +43,8 @@
     background-image: linear-gradient(#6bd6ff0d 1px,transparent 1px),linear-gradient(90deg,#6bd6ff0d 1px,transparent 1px);
     background-size: 6.25% 11.111%; border-radius: 7px 7px 0 0;
   }
-  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: auto; }
+  canvas.grid-only { image-rendering: pixelated; }
   #prompt { z-index: 1; text-align: center; margin: 12px; color: var(--dim); }
   #prompt svg { display: block; margin: 0 auto 12px; width: clamp(44px, 9vw, 88px); height: auto; color: var(--ice); }
   #prompt strong { display: block; color: var(--ink); font-size: 1.15rem; }
@@ -79,9 +83,25 @@
   #gaps:empty, #notice:empty { display: none; }
   #notice { margin-top: 10px; font-size: .9rem; }
   aside { border-top: 3px solid var(--ice); }
+  #hunt { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+  .hunt-head { display: flex; align-items: baseline; gap: 8px; }
+  .hunt-head span { font-size: .86rem; color: var(--dim); }
+  #hunt-meta { font-size: .86rem; margin-top: 4px; }
+  .hunt-nav { margin-top: 10px; }
+  .hunt-nav button { flex: 1; min-height: 40px; padding: 6px 10px; font-size: .92rem; }
+  #finding-list {
+    margin-top: 10px; max-height: 210px; overflow-y: auto; display: grid; gap: 6px;
+  }
+  .finding-item {
+    width: 100%; min-height: 44px; padding: 8px 10px; justify-content: space-between; text-align: left;
+    font-size: .9rem; font-weight: 600; color: var(--ink); border-color: var(--line); background: #091522;
+  }
+  .finding-item[aria-current="true"] { border-color: var(--ice); background: #163750; color: var(--ice); }
+  .finding-item small { display: block; font-weight: 500; font-size: .8rem; color: var(--dim); }
+  .finding-badge { font: 600 .78rem/1.3 ui-monospace, Consolas, monospace; color: var(--ice); white-space: nowrap; }
   dl { margin: 10px 0 18px; }
   dl div { padding: 9px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; gap: 5px; }
-  aside button { width: 100%; }
+  aside > button { width: 100%; }
   label { min-height: 48px; width: fit-content; font-weight: 600; }
   #trails { margin: 0; width: 21px; height: 21px; }
   aside p, footer { font-size: .93rem; overflow-wrap: anywhere; }
@@ -100,7 +120,7 @@
     .controls, aside { padding: 15px; }
   }
   @media (max-width: 510px) {
-    header button { width: 100%; }
+    .header-actions, header button { width: 100%; }
     .info { gap: 5px; }
     .playback { display: grid; grid-template-columns: 1fr 1fr; }
     .playback button { padding-inline: 6px; }
@@ -120,11 +140,18 @@
       </div>
       <h1>Motion viewer</h1>
     </div>
-    <button class="primary" id="open">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19V5h8l2 2h9v4M2 19l3-8h18l-3 8Z"/></svg>
-      Open RGB file
-    </button>
-    <input type="file" id="rgb" accept=".RGB,.RG1,.RG2,.RG3,.RG4,.RG5,.RG6,.RG7,.RG8" multiple hidden>
+    <div class="header-actions">
+      <button class="primary" id="open-folder">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 2h9v12H3zM3 10h18"/></svg>
+        Open hunt folder
+      </button>
+      <button id="open">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 19V5h8l2 2h9v4M2 19l3-8h18l-3 8Z"/></svg>
+        Open clip or GRD
+      </button>
+    </div>
+    <input type="file" id="folder" webkitdirectory multiple hidden>
+    <input type="file" id="rgb" accept=".RGB,.RG1,.RG2,.RG3,.RG4,.RG5,.RG6,.RG7,.RG8,.GRD,.CSV" multiple hidden>
     <input type="file" id="grd" accept=".GRD" hidden>
   </header>
   <p role="alert" id="error"></p>
@@ -137,8 +164,8 @@
             <path d="M4 16V4h12m40 0h12v12M4 40v12h12m40 0h12V40"/>
             <rect x="17" y="16" width="28" height="24" rx="3"/><path d="m45 24 11-7v22l-11-7Z"/>
           </svg>
-          <strong id="message">Choose a recording</strong>
-          <span id="hint">Select the .RGB file and any matching .RG1 to .RG8 parts together.</span>
+          <strong id="message">Choose a recording or hunt folder</strong>
+          <span id="hint">Open a Tab5 hunt folder, a standalone .GRD motion grid, or a .RGB clip and its .RG1 to .RG8 parts.</span>
         </div>
       </div>
       <div class="controls">
@@ -161,6 +188,19 @@
       </div>
     </section>
     <aside aria-labelledby="details">
+      <section id="hunt" aria-labelledby="hunt-title" hidden>
+        <div class="hunt-head">
+          <h3 id="hunt-title">Hunt events</h3>
+          <span id="hunt-count"></span>
+        </div>
+        <select id="hunt-session" aria-label="Choose a hunt session" hidden></select>
+        <p id="hunt-meta"></p>
+        <div class="hunt-nav">
+          <button id="prev-finding" type="button" disabled>Prev event</button>
+          <button id="next-finding" type="button" disabled>Next event</button>
+        </div>
+        <div id="finding-list" role="list" aria-label="Motion findings"></div>
+      </section>
       <h2 id="details">Recording details</h2>
       <dl>
         <div><dt>Session</dt><dd id="session">–</dd></div>
@@ -172,12 +212,12 @@
       </dl>
       <button id="add" hidden disabled>Add GRD file</button>
       <label><input type="checkbox" id="trails" disabled>Motion trails</label>
-      <p id="grid" role="status">New clips include motion trails. For an older clip, add its matching .GRD file.</p>
+      <p id="grid" role="status">Open a Tab5 hunt folder, a standalone .GRD motion grid, or a .RGB recording.</p>
     </aside>
   </div>
   <footer>
-    <p>Select Play to watch the clip. To check one frame, move the Clip time slider or use its arrow keys.</p>
-    <p>Stop returns to the start. For a long clip, open the .RGB file and its numbered parts together.</p>
+    <p>Select Open hunt folder to pick a Tab5 microSD folder (such as GT/00000007 or the whole card) and step through every motion event.</p>
+    <p>Select Open clip or GRD to inspect a standalone .GRD grid (recorded when Save motion frames was off), a LOG.CSV file, or a .RGB clip and its .RG1 to .RG8 parts.</p>
     <p>The viewer reads files on this computer. It does not send or save your recordings.</p>
   </footer>
 </main>
@@ -186,12 +226,20 @@
 
 const Motion = (() => {
   const width = 160, height = 90, fps = 15, steps = 60, trigger = 30;
+  const oldSteps = 15, oldFps = 4, oldTrigger = 7;
   const frameSize = width * height * 2, cells = 24 * 14, gridSize = (cells + 2) * steps;
+  const oldGridSize = (cells + 2) * oldSteps, oldGRD = oldGridSize + 6;
   const maxRGB = 32 + steps * frameSize + 4, maxGRD = gridSize + 12;
   const table = Uint32Array.from({length: 256}, (_, n) => {
     for (let i = 0; i < 8; i++) n = (n >>> 1) ^ (n & 1 ? 0xedb88320 : 0);
     return n;
   });
+
+  function crcText(text) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < text.length; i++) crc = (crc >>> 8) ^ table[(crc ^ (text.charCodeAt(i) & 255)) & 255];
+    return ~crc >>> 0;
+  }
 
   function crc32(view) {
     let crc = 0xffffffff;
@@ -206,9 +254,9 @@ const Motion = (() => {
     return sum;
   }
 
-  function mask(view, offset) {
-    const bits = view.getBigUint64(offset, true);
-    if (!bits || (bits >> 60n)) throw Error('The frame list is invalid. Copy the file again.');
+  function mask(view, offset, limit = steps) {
+    const bits = limit === oldSteps ? BigInt(view.getUint16(offset, true)) : view.getBigUint64(offset, true);
+    if (!bits || (bits >> BigInt(limit))) throw Error('The frame list is invalid. Copy the file again.');
     return bits;
   }
 
@@ -226,21 +274,67 @@ const Motion = (() => {
     if (view.byteLength !== 36 + count * frameSize)
       throw Error('The RGB file size does not match the frame list. Copy the file again.');
     checksum(view);
-    return {view, frames, valid, count, steps, trigger, session: view.getUint32(4, true),
+    return {view, frames, valid, count, steps, fps, trigger, session: view.getUint32(4, true),
       second: view.getUint32(8, true), gridCRC: view.getUint32(12, true)};
   }
 
-  function readGRD(buffer, clip) {
-    if (buffer.byteLength !== maxGRD) throw Error('Choose the .GRD file from the same four-second recording.');
-    const view = new DataView(buffer), valid = mask(view, gridSize);
-    if (checksum(view) !== clip.gridCRC || (clip.valid & ~valid))
-      throw Error('The grid does not match this recording. Choose its .GRD file from the same folder.');
-    return Array.from({length: steps}, (_, i) => {
+  function decodeGrid(buffer, allowLegacy = false) {
+    const legacy = allowLegacy && buffer.byteLength === oldGRD;
+    if (!legacy && buffer.byteLength !== maxGRD)
+      throw Error('Choose the .GRD file from the same four-second recording.');
+    const limit = legacy ? oldSteps : steps;
+    const body = legacy ? oldGridSize : gridSize;
+    const view = new DataView(buffer);
+    const valid = mask(view, body, limit);
+    const sum = checksum(view);
+    let count = 0;
+    const items = Array.from({length: limit}, (_, i) => {
       const offset = i * (cells + 2);
       const motion = view.getUint8(offset + cells), light = view.getUint8(offset + cells + 1);
       if (motion > 100 || light > 100) throw Error('The grid has invalid readings. Copy the file again.');
-      return valid & (1n << BigInt(i)) ? {motion, light, data: new Uint8Array(buffer, offset, cells)} : null;
+      if (!(valid & (1n << BigInt(i)))) return null;
+      count++;
+      return {motion, light, data: new Uint8Array(buffer, offset, cells)};
     });
+    return {
+      items, valid, count, gridCRC: sum,
+      steps: limit, fps: legacy ? oldFps : fps, trigger: legacy ? oldTrigger : trigger,
+    };
+  }
+
+  function readGRD(buffer, clip) {
+    const parsed = decodeGrid(buffer, !clip);
+    if (clip && (parsed.steps !== steps || parsed.gridCRC !== clip.gridCRC || (clip.valid & ~parsed.valid)))
+      throw Error('The grid does not match this recording. Choose its .GRD file from the same folder.');
+    return parsed.items;
+  }
+
+  function parsePathMeta(path = '') {
+    const clean = String(path).replaceAll('\\', '/');
+    const sessionMatch = clean.match(/(?:^|\/)(\d{8})\/(?:M\d{2}\/)?(\d{5})\.[A-Z0-9]+$/i);
+    if (sessionMatch) return {session: Number(sessionMatch[1]), second: Number(sessionMatch[2])};
+    const secMatch = clean.match(/(?:^|\/)(\d{5})\.[A-Z0-9]+$/i);
+    return {session: 0, second: secMatch ? Number(secMatch[1]) : 0};
+  }
+
+  function openGRD(buffer, meta = {}) {
+    const parsed = decodeGrid(buffer, true);
+    const inferred = parsePathMeta(meta.path || meta.name || '');
+    return {
+      gridOnly: true,
+      grid: parsed.items,
+      frames: parsed.items.map(item => item ? 0 : null),
+      valid: parsed.valid,
+      count: parsed.count,
+      steps: parsed.steps,
+      fps: parsed.fps,
+      trigger: parsed.trigger,
+      gridCRC: parsed.gridCRC,
+      session: meta.session ?? inferred.session,
+      second: meta.second ?? inferred.second,
+      name: meta.name || 'Motion grid',
+      notice: meta.notice || '',
+    };
   }
 
   // The Tab5 starts a new part after each hour to keep its file offsets below 2 GiB.
@@ -251,35 +345,54 @@ const Motion = (() => {
     if (view.byteLength !== headerSize || view.getUint32(0) !== 0x47544332)
       throw Error('The clip header is missing. Choose the original .RGB file and its parts.');
     checksum(view);
-    const trigger = view.getUint16(22, true);
+    const clipTrigger = view.getUint16(22, true);
     if (view.getUint16(16, true) !== width || view.getUint16(18, true) !== height ||
-        view.getUint16(20, true) !== fps || trigger > 30 || view.getUint32(24, true) !== part * partSteps ||
+        view.getUint16(20, true) !== fps || clipTrigger > 30 || view.getUint32(24, true) !== part * partSteps ||
         new Uint8Array(buffer, 28, 480).some(byte => byte))
       throw Error('The clip header is invalid. Check the numbered parts and copy the recording again.');
     const size = file.size - headerSize;
     if (size < recordSize || size > recordSize * partSteps)
       throw Error('The clip part has an invalid size. Copy the recording again.');
     return {session: view.getUint32(4, true), second: view.getUint32(8, true),
-      gridCRC: view.getUint32(12, true), trigger, steps: Math.floor(size / recordSize), partial: size % recordSize !== 0};
+      gridCRC: view.getUint32(12, true), trigger: clipTrigger, fps,
+      steps: Math.floor(size / recordSize), partial: size % recordSize !== 0};
   }
 
   function record(buffer, offset, index) {
     const view = new DataView(buffer, offset, recordSize);
     const flags = view.getUint32(4, true);
-    if (crc32(view) !== view.getUint32(recordSize - 4, true)) return {error: 'The frame checksum failed.'};
-    if (view.getUint32(0, true) !== index || flags > 3) return {error: 'The frame header is invalid.'};
+    if (crc32(view) !== view.getUint32(recordSize - 4, true)) return {step: index, error: 'The frame checksum failed.'};
+    if (view.getUint32(0, true) !== index || flags > 3) return {step: index, error: 'The frame header is invalid.'};
     const motion = view.getUint8(344), light = view.getUint8(345);
-    if ((flags & 2) && (motion > 100 || light > 100)) return {error: 'The frame readings are invalid.'};
+    if ((flags & 2) && (motion > 100 || light > 100)) return {step: index, error: 'The frame readings are invalid.'};
     return {
+      step: index,
       view: flags & 1 ? new DataView(buffer, offset + 380, frameSize) : null,
       grid: flags & 2 ? {motion, light, data: new Uint8Array(buffer, offset + 8, cells)} : null,
     };
   }
 
+  function copyView(view) {
+    const copy = new Uint8Array(view.byteLength);
+    copy.set(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    return new DataView(copy.buffer);
+  }
+
+  function copyGrid(entry) {
+    const grid = entry?.data ? entry : entry?.grid;
+    if (!grid) return null;
+    const copy = new Uint8Array(grid.data.length);
+    copy.set(grid.data);
+    return {motion: grid.motion, light: grid.light, data: copy};
+  }
+
   function reader(parts, count) {
     // Keep one second on either side of the current second for trails and playback.
     const cache = new Map();
+    const trailWindow = Math.ceil(fps * .75) + 1;
     let pending = false;
+    let lastHeld = null;
+
     async function load(second) {
       const first = second * fps, n = Math.min(fps, count - first);
       const file = parts[Math.floor(first / partSteps)];
@@ -290,34 +403,125 @@ const Motion = (() => {
     }
 
     function block(second) {
-      if (!cache.has(second)) cache.set(second, load(second));
+      if (!cache.has(second)) {
+        const promise = load(second).catch(err => {
+          if (cache.get(second) === promise) cache.delete(second);
+          throw err;
+        });
+        cache.set(second, promise);
+      }
       return cache.get(second);
+    }
+
+    function trimCache(second) {
+      for (const key of cache.keys()) if (Math.abs(key - second) > 1) cache.delete(key);
     }
 
     return async (index, playing = false) => {
       if (!Number.isInteger(index) || index < 0 || index >= count) throw RangeError('Invalid frame number.');
       const second = Math.floor(index / fps);
-      for (const key of cache.keys()) if (Math.abs(key - second) > 1) cache.delete(key);
+      trimCache(second);
       const [past, current] = await Promise.all([second ? block(second - 1) : [], block(second)]);
       const next = second + 1;
       if (playing && !pending && next * fps < count && !cache.has(next)) {
         pending = true;
-        block(next).catch(() => cache.delete(next)).finally(() => { pending = false; });
+        block(next).catch(() => {}).finally(() => { pending = false; });
       }
       const history = past.concat(current.slice(0, index % fps + 1));
       const frame = history.at(-1);
-      // Mark a short gap while keeping the last real image. Never draw a grid in its place.
-      const previous = frame.view ? null : history.slice(-fps - 1, -1).reverse().find(item => item.view);
-      return {...frame, previous: previous?.view, grids: history.map(item => item.grid)};
+
+      if (frame.view) {
+        const heldGrids = history.slice(-trailWindow).map(copyGrid);
+        lastHeld = {step: frame.step, verifiedUntil: frame.step, view: copyView(frame.view), grids: heldGrids};
+        return {...frame, previous: null, previousStep: null, previousGrids: null, grids: history.map(item => item.grid)};
+      }
+      if (frame.error) {
+        return {...frame, previous: null, previousStep: null, previousGrids: null, grids: history.map(item => item.grid)};
+      }
+
+      // Check history first, then hold the last camera frame and its trail across gaps > 1.0 s.
+      let foundIndex = -1;
+      for (let i = history.length - 2; i >= 0; i--) {
+        if (history[i].view) { foundIndex = i; break; }
+        if (history[i].error) return {...frame, previous: null, previousStep: null, previousGrids: null, grids: history.map(item => item.grid)};
+      }
+      if (foundIndex >= 0) {
+        const item = history[foundIndex];
+        let heldGrids = history.slice(Math.max(0, foundIndex - trailWindow + 1), foundIndex + 1).map(copyGrid);
+        if (heldGrids.length < trailWindow && item.step >= fps) {
+          const prevSec = Math.floor(item.step / fps) - 1;
+          if (prevSec >= 0 && prevSec < second - 1) {
+            const older = await block(prevSec);
+            const needed = trailWindow - heldGrids.length;
+            heldGrids = older.slice(-needed).map(copyGrid).concat(heldGrids);
+            trimCache(second);
+          }
+        }
+        lastHeld = {step: item.step, verifiedUntil: index, view: copyView(item.view), grids: heldGrids};
+        return {
+          ...frame,
+          previous: item.view,
+          previousStep: item.step,
+          previousGrids: heldGrids,
+          grids: history.map(entry => entry.grid),
+        };
+      }
+
+      const historyStartStep = history[0].step;
+      if (lastHeld && lastHeld.step < historyStartStep && lastHeld.verifiedUntil >= historyStartStep - 1) {
+        lastHeld.verifiedUntil = Math.max(lastHeld.verifiedUntil, index);
+        return {
+          ...frame,
+          previous: lastHeld.view,
+          previousStep: lastHeld.step,
+          previousGrids: lastHeld.grids,
+          grids: history.map(entry => entry.grid),
+        };
+      }
+
+      for (let s = second - 2; s >= 0; s--) {
+        const chunk = await block(s);
+        for (let i = chunk.length - 1; i >= 0; i--) {
+          if (chunk[i].error) {
+            trimCache(second);
+            return {...frame, previous: null, previousStep: null, previousGrids: null, grids: history.map(entry => entry.grid)};
+          }
+          if (chunk[i].view) {
+            let heldGrids = chunk.slice(Math.max(0, i - trailWindow + 1), i + 1).map(copyGrid);
+            if (heldGrids.length < trailWindow && s > 0) {
+              const older = await block(s - 1);
+              heldGrids = older.slice(-(trailWindow - heldGrids.length)).map(copyGrid).concat(heldGrids);
+            }
+            lastHeld = {step: chunk[i].step, verifiedUntil: index, view: copyView(chunk[i].view), grids: heldGrids};
+            trimCache(second);
+            return {
+              ...frame,
+              previous: lastHeld.view,
+              previousStep: lastHeld.step,
+              previousGrids: lastHeld.grids,
+              grids: history.map(entry => entry.grid),
+            };
+          }
+        }
+      }
+      trimCache(second);
+      return {...frame, previous: null, previousStep: null, previousGrids: null, grids: history.map(entry => entry.grid)};
     };
   }
 
   async function open(files) {
-    const file = files.find(item => /\.RGB$/i.test(item.name));
-    if (!file || files.length > maxParts) throw Error('Select one .RGB file and its matching numbered parts together.');
+    if (files.length === 1 && /\.GRD$/i.test(files[0].name)) {
+      const grdFile = files[0];
+      if (grdFile.size > maxGRD) throw Error('This grid is too large. Choose the original .GRD file.');
+      return openGRD(await grdFile.arrayBuffer(), {name: grdFile.name, path: grdFile.webkitRelativePath || grdFile.name});
+    }
+    const grdCompanion = files.find(item => /\.GRD$/i.test(item.name));
+    const rgbFiles = files.filter(item => !/\.GRD$/i.test(item.name));
+    const file = rgbFiles.find(item => /\.RGB$/i.test(item.name));
+    if (!file || rgbFiles.length > maxParts) throw Error('Select one .RGB file and its matching numbered parts together.');
     const base = file.name.slice(0, -1).toUpperCase();
     const parts = [file];
-    for (const item of files) {
+    for (const item of rgbFiles) {
       if (item === file) continue;
       const part = Number(item.name.slice(-1));
       if (item.name.slice(0, -1).toUpperCase() !== base || !part || part >= maxParts || parts[part])
@@ -328,7 +532,11 @@ const Motion = (() => {
     if (header.byteLength < 4 || new DataView(header).getUint32(0) !== 0x47544332) {
       if (file.size > maxRGB) throw Error('This file is too large for the earlier RGB1 format. Check the recording.');
       if (parts.length > 1) throw Error('Open an earlier RGB1 recording without numbered parts.');
-      return {...readRGB(await file.arrayBuffer()), name: file.name};
+      const rgbClip = {...readRGB(await file.arrayBuffer()), name: file.name};
+      if (grdCompanion && grdCompanion.size <= maxGRD) {
+        try { rgbClip.attachedGrid = readGRD(await grdCompanion.arrayBuffer(), rgbClip); } catch { /* Optional companion */ }
+      }
+      return rgbClip;
     }
 
     const clip = readHeader(header, file, 0);
@@ -351,16 +559,220 @@ const Motion = (() => {
     return {...clip, name: file.name, notice, read: reader(parts, clip.steps)};
   }
 
+  const sourceBits = [
+    [1, 'Sound'],
+    [2, 'Vibration'],
+    [4, 'Motion'],
+    [8, 'Wi-Fi'],
+    [16, 'Bluetooth'],
+    [32, 'Thermal'],
+    [64, 'Spot IR'],
+    [128, 'Tripwire'],
+    [256, 'EMF'],
+  ];
+
+  function decodeMask(bits) {
+    return sourceBits.filter(([bit]) => bits & bit).map(([, label]) => label);
+  }
+
+  function verifyCsvLine(rawLine) {
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine;
+    if (line.length < 10 || line[line.length - 9] !== ',') return null;
+    const body = line.slice(0, -9);
+    const hex = line.slice(-8);
+    if (!/^[0-9a-f]{8}$/.test(hex)) return null;
+    if (crcText(body) !== parseInt(hex, 16)) return null;
+    return body;
+  }
+
+  const baseCols = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,';
+  const portCols21 = 'cool_C10,warm_C10,spot_C10,distance_mm,crc32';
+  const portCols22 = 'cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32';
+
+  function parseLog(text, expectedId = 0) {
+    const lines = String(text).split('\n');
+    if (lines.at(-1) === '') lines.pop();
+    if (lines.length < 2) throw Error('The LOG.CSV header is incomplete.');
+    const head = verifyCsvLine(lines[0]);
+    if (!head) throw Error('The LOG.CSV header checksum failed.');
+    const match = head.match(/^GT([1-4]),(\d+),(\d+),([0-9: -]{19}|-)(?:,(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+))?$/);
+    if (!match) throw Error('Choose a GhostTrap GT1, GT2, or GT3 LOG.CSV file.');
+    const version = Number(match[1]);
+    const id = Number(match[2]);
+    const duration = Number(match[3]);
+    if (!id || (expectedId && id !== expectedId) || duration > 28800)
+      throw Error('The LOG.CSV session header is invalid.');
+    const start = match[4] === '-' ? '' : match[4];
+    const colLine = lines[1].endsWith('\r') ? lines[1].slice(0, -1) : lines[1];
+    let colCount = 0;
+    if (version < 3 && colLine === baseCols + 'crc32') colCount = 16;
+    else if (version >= 3 && colLine === baseCols + portCols21) colCount = 20;
+    else if (version >= 3 && colLine === baseCols + portCols22) colCount = 21;
+    else throw Error('The LOG.CSV column header is unsupported.');
+
+    const hasPort = colCount >= 20;
+    const hasEmf = colCount >= 21;
+    const maxAvail = hasEmf ? 511 : hasPort ? 255 : 31;
+    const findings = [];
+    let elapsed = 0, lastCount = 0, interrupted = true;
+
+    for (let idx = 2; idx < lines.length; idx++) {
+      const clean = lines[idx].endsWith('\r') ? lines[idx].slice(0, -1) : lines[idx];
+      if (clean === 'END') {
+        interrupted = idx !== lines.length - 1;
+        break;
+      }
+      const body = verifyCsvLine(lines[idx]);
+      if (!body) break;
+      const parts = body.split(',');
+      if (parts.length !== colCount || parts.some(p => !/^-?\d+$/.test(p))) break;
+      const v = parts.map(Number);
+      if (v[0] !== elapsed || v[0] >= 28800 || v[1] < 0 || v[1] > maxAvail || (v[2] & ~v[1]) ||
+          v[3] > 1000 || v[4] > 10000 || v[5] > 100 || v[6] > 100 || v[7] > 128 || v[8] > 128 ||
+          v[9] > 16 || v[10] > 16 || v[11] > 100 || v[12] > 1 || v[13] > 1 || v[14] > 1 ||
+          v[15] !== lastCount + (v[2] ? 1 : 0)) break;
+      if (hasPort) {
+        if (v[16] < -400 || v[16] > v[17] || v[17] > 3000 || v[18] < -700 || v[18] > 3800 ||
+            (!(v[1] & 32) && (v[16] || v[17])) || (!(v[1] & 64) && v[18]) ||
+            ((v[1] & 128) ? (v[19] < 30 || v[19] > 4000) : v[19] !== 0)) break;
+      }
+      if (hasEmf && ((v[1] & 256) ? (v[20] < 0 || v[20] > 50000) : v[20] !== 0)) break;
+
+      elapsed = v[0] + 1;
+      lastCount = v[15];
+      if (v[2]) {
+        findings.push({
+          at: v[0],
+          available: v[1],
+          sourcesMask: v[2],
+          sources: decodeMask(v[2]),
+          db: v[3] / 10,
+          mg: v[4],
+          motion: v[5],
+          light: v[6],
+          wifiDelta: v[7],
+          bleDelta: v[8],
+          peak: v[11],
+          hasGrid: v[12] === 1,
+          hasPhoto: v[13] === 1,
+          hasAudio: v[14] === 1,
+          coolC: hasPort ? v[16] / 10 : 0,
+          warmC: hasPort ? v[17] / 10 : 0,
+          spotC: hasPort ? v[18] / 10 : 0,
+          distanceMm: hasPort ? v[19] : 0,
+          emfMg: hasEmf ? v[20] : 0,
+        });
+      }
+    }
+    return {version, id, duration, start, elapsed, interrupted, findings};
+  }
+
+  async function openHunt(files) {
+    const entries = files.map(file => ({
+      file,
+      path: String(file.webkitRelativePath || file.name).replaceAll('\\', '/'),
+    }));
+    const byUpper = new Map();
+    for (const entry of entries) byUpper.set(entry.path.toUpperCase(), entry.file);
+
+    const logEntries = entries.filter(e => /(?:^|\/)LOG\.(?:CSV|BAK)$/i.test(e.path));
+    const sessions = [];
+    const seenDirs = new Set();
+
+    // Prefer LOG.CSV over LOG.BAK in the same directory.
+    logEntries.sort((a, b) => a.path.toUpperCase().endsWith('.CSV') ? -1 : b.path.toUpperCase().endsWith('.CSV') ? 1 : 0);
+
+    for (const entry of logEntries) {
+      const slash = entry.path.lastIndexOf('/');
+      const dir = slash >= 0 ? entry.path.slice(0, slash) : '';
+      const dirKey = dir.toUpperCase();
+      if (seenDirs.has(dirKey)) continue;
+      const dirIdMatch = dir.match(/(?:^|\/)(\d{8})$/);
+      const expectedId = dirIdMatch ? Number(dirIdMatch[1]) : 0;
+      try {
+        const parsed = parseLog(await entry.file.text(), expectedId);
+        if (entry.path.toUpperCase().endsWith('.BAK')) parsed.interrupted = true;
+        seenDirs.add(dirKey);
+
+        const locate = (at, ext) => {
+          const stem = String(at).padStart(5, '0') + '.' + ext.toUpperCase();
+          const minDir = 'M' + String(Math.floor(at / 600)).padStart(2, '0');
+          const prefix = dirKey ? dirKey + '/' : '';
+          return byUpper.get(prefix + minDir + '/' + stem) || byUpper.get(prefix + stem) || null;
+        };
+
+        const motionEvents = [];
+        for (const f of parsed.findings) {
+          const rgb = locate(f.at, 'RGB');
+          const grd = locate(f.at, 'GRD');
+          if (!(f.sourcesMask & 4) && !f.hasGrid && !rgb && !grd) continue;
+          const parts = [];
+          if (rgb) {
+            parts.push(rgb);
+            for (let p = 1; p < maxParts; p++) {
+              const nextPart = locate(f.at, 'RG' + p);
+              if (!nextPart) break;
+              parts.push(nextPart);
+            }
+          }
+          motionEvents.push({
+            ...f,
+            rgbFiles: parts,
+            grdFile: grd,
+            mediaKind: parts.length ? 'rgb' : grd ? 'grd' : 'log',
+          });
+        }
+        sessions.push({...parsed, dir, motionEvents});
+      } catch {
+        // Ignore non-GhostTrap CSV files in a broader folder tree.
+      }
+    }
+
+    if (!sessions.length) {
+      // Fallback: folder with .RGB / .GRD media files but without LOG.CSV.
+      const mediaMap = new Map();
+      for (const entry of entries) {
+        const m = entry.path.match(/^(.*?\/)?(\d{5})\.(RGB|RG[1-8]|GRD)$/i);
+        if (!m) continue;
+        const key = (m[1] || '').toUpperCase() + m[2];
+        if (!mediaMap.has(key)) {
+          const meta = parsePathMeta(entry.path);
+          mediaMap.set(key, {at: meta.second, session: meta.session, rgbFiles: [], grdFile: null, path: entry.path});
+        }
+        const slot = mediaMap.get(key);
+        if (/\.GRD$/i.test(m[3])) slot.grdFile = entry.file;
+        else slot.rgbFiles.push(entry.file);
+      }
+      if (mediaMap.size) {
+        const items = [...mediaMap.values()].sort((a, b) => a.at - b.at);
+        const sessionId = items[0].session || 0;
+        sessions.push({
+          version: 3, id: sessionId, duration: 0, start: '', elapsed: (items.at(-1)?.at || 0) + 1,
+          interrupted: false, findings: [],
+          motionEvents: items.map(item => ({
+            at: item.at, sources: ['Motion'], motion: null, light: null, peak: null,
+            rgbFiles: item.rgbFiles, grdFile: item.grdFile,
+            mediaKind: item.rgbFiles.length ? 'rgb' : 'grd',
+          })),
+        });
+      }
+    }
+
+    if (!sessions.length) throw Error('No GhostTrap LOG.CSV, .RGB, or .GRD recordings were found in that folder.');
+    sessions.sort((a, b) => b.id - a.id);
+    return sessions;
+  }
+
   function sample(data, x, y) {
     const i = Math.floor(y) * 24 + Math.floor(x);
     const u = x % 1, v = y % 1;
     return (data[i] * (1-u) + data[i+1] * u) * (1-v) + (data[i+24] * (1-u) + data[i+25] * u) * v;
   }
 
-  function tint(pixels, grid, step, strength = 1) {
+  function tint(pixels, grid, step, strength = 1, clipFps = fps) {
     const current = grid[step].data, past = new Float32Array(cells);
     // Rebuild the trail from earlier samples so seeking gives the same result as playback.
-    const duration = Math.ceil(fps * .75);
+    const duration = Math.ceil(clipFps * .75);
     for (let age = 1; age <= duration && age <= step; age++) {
       const earlier = grid[step - age];
       if (!earlier) continue;
@@ -384,6 +796,86 @@ const Motion = (() => {
     }
   }
 
+  function drawGridOnly(grid, step, pixels, showTrails = true, clipFps = fps) {
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = 7;
+        pixels[i + 1] = 17;
+        pixels[i + 2] = 20;
+        pixels[i + 3] = 255;
+      }
+    }
+    for (let c = 1; c < 24; c++) {
+      const x = Math.round(c * width / 24);
+      const major = c % 4 === 0;
+      for (let y = 0; y < height; y++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = major ? 28 : 15;
+        pixels[i + 1] = major ? 62 : 34;
+        pixels[i + 2] = major ? 74 : 40;
+      }
+    }
+    for (let r = 1; r < 14; r++) {
+      const y = Math.round(r * height / 14);
+      const major = r === 7;
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * 4;
+        pixels[i] = major ? 28 : 15;
+        pixels[i + 1] = major ? 62 : 34;
+        pixels[i + 2] = major ? 74 : 40;
+      }
+    }
+    const item = grid?.[step];
+    if (!item) return false;
+    const past = new Float32Array(cells);
+    if (showTrails) {
+      const spanSteps = Math.ceil(clipFps * .75);
+      for (let age = 1; age <= spanSteps && age <= step; age++) {
+        const earlier = grid[step - age];
+        if (!earlier) continue;
+        const fade = 1 - age / (spanSteps + 1);
+        for (let idx = 0; idx < cells; idx++) past[idx] = Math.max(past[idx], earlier.data[idx] * fade);
+      }
+    }
+    for (let r = 0; r < 14; r++) {
+      const y0 = Math.round(r * height / 14) + 1;
+      const y1 = Math.max(y0, Math.round((r + 1) * height / 14) - 1);
+      for (let c = 0; c < 24; c++) {
+        const idx = r * 24 + c;
+        const v = item.data[idx];
+        const p = past[idx];
+        if (!v && p < 8) continue;
+        let cr = 7, cg = 17, cb = 20;
+        if (p >= 8) {
+          const pa = Math.min(1, p / 240) * 0.72;
+          cr = cr * (1 - pa);
+          cg = cg * (1 - pa) + 210 * pa;
+          cb = cb * (1 - pa) + 255 * pa;
+        }
+        if (v) {
+          const [tr, tg, tb] = v > 208 ? [255, 196, 91] : v > 162 ? [188, 255, 196] :
+            v > 98 ? [102, 255, 202] : [33, 219, 186];
+          const va = Math.min(1, v / 210);
+          cr = cr * (1 - va) + tr * va;
+          cg = cg * (1 - va) + tg * va;
+          cb = cb * (1 - va) + tb * va;
+        }
+        const x0 = Math.round(c * width / 24) + 1;
+        const x1 = Math.max(x0, Math.round((c + 1) * width / 24) - 1);
+        for (let y = y0; y <= y1 && y < height; y++) {
+          for (let x = x0; x <= x1 && x < width; x++) {
+            const pIdx = (y * width + x) * 4;
+            pixels[pIdx] = cr;
+            pixels[pIdx + 1] = cg;
+            pixels[pIdx + 2] = cb;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   function colors(view, offset, pixels) {
     if (offset == null) {
       pixels.fill(0);
@@ -400,32 +892,41 @@ const Motion = (() => {
   }
 
   function draw(clip, step, pixels, grid) {
+    if (clip.gridOnly) return drawGridOnly(clip.grid, step, pixels, Boolean(grid), clip.fps || fps);
     const present = colors(clip.view, clip.frames[step], pixels);
-    if (present && grid) tint(pixels, grid, step);
+    if (present && grid && grid[step]) tint(pixels, grid, step, 1, clip.fps || fps);
     return present;
   }
 
   function drawFrame(frame, pixels, trails) {
     const view = frame.view || frame.previous;
     colors(view, view ? 0 : null, pixels);
-    if (trails && frame.view && frame.grid) tint(pixels, frame.grids, frame.grids.length - 1, .48);
+    const grids = frame.view ? (frame.grid ? frame.grids : null) : frame.previous ? frame.previousGrids : null;
+    if (trails && view && grids?.at(-1)) tint(pixels, grids, grids.length - 1, .48);
     return Boolean(frame.view);
   }
 
-  return {width, height, steps, fps, trigger, maxRGB, maxGRD, readRGB, readGRD, draw, open, drawFrame};
+  return {
+    width, height, steps, fps, trigger, maxRGB, maxGRD,
+    readRGB, readGRD, openGRD, parseLog, openHunt, draw, open, drawFrame, drawGridOnly,
+  };
 })();
 </script>
-<script>
+<script id="controller">
 'use strict';
 
 const el = id => document.getElementById(id);
-const {width, height, fps} = Motion;
-const context = el('picture').getContext('2d');
+const {width, height} = Motion;
+const picture = el('picture');
+const context = picture.getContext('2d');
 const image = context.createImageData(width, height);
 const slider = el('slider'), play = el('play'), trails = el('trails');
 const legend = 'Orange shows current changes. Blue shows earlier changes.';
-let clip, grid, request, start, duration, position = 0, step = -1;
-let revision = 0, reading = false;
+let clip, grid, request, start, duration, position = 0, step = -1, paintedAt = -1;
+let revision = 0, reading = false, activeRead = null;
+let hunts = [], currentHunt = null, currentFindingIndex = -1;
+
+const clipRate = () => clip?.fps || Motion.fps;
 
 function time(seconds) {
   if (duration < 60) return seconds.toFixed(2);
@@ -434,21 +935,50 @@ function time(seconds) {
     ':' + (seconds % 60).toFixed(2).padStart(5, '0');
 }
 
+function formatOffset(stepIndex) {
+  const rate = clipRate();
+  const delta = stepIndex - clip.trigger;
+  if (Math.abs(delta) < 60 * rate) return (delta > 0 ? '+' : '') + (delta / rate).toFixed(2) + ' s';
+  const sign = delta < 0 ? '-' : '+';
+  const total = Math.floor(Math.abs(delta) / rate);
+  const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60, s = total % 60;
+  return sign + [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function formatHuntTime(session, at) {
+  if (session?.start) {
+    const parsed = Date.parse(session.start.replace(' ', 'T') + 'Z');
+    if (Number.isFinite(parsed)) {
+      return new Date(parsed + at * 1000).toISOString().slice(11, 19);
+    }
+  }
+  const h = Math.floor(at / 3600), m = Math.floor(at / 60) % 60, s = at % 60;
+  return [h, m, s].map(n => String(n).padStart(2, '0')).join(':');
+}
+
 function paint(frame) {
-  const present = frame ? Motion.drawFrame(frame, image.data, trails.checked) :
-    Motion.draw(clip, step, image.data, trails.checked ? grid : null);
+  const rate = clipRate();
+  const activeGrid = clip.gridOnly ? (trails.checked ? clip.grid : null) : (trails.checked ? grid : null);
+  const present = frame && !clip.gridOnly ? Motion.drawFrame(frame, image.data, trails.checked) :
+    Motion.draw(clip, step, image.data, activeGrid);
   context.putImageData(image, 0, 0);
+  picture.classList.toggle('grid-only', Boolean(clip.gridOnly));
   el('prompt').hidden = present;
   el('prompt').classList.toggle('hold', Boolean(frame?.previous));
-  el('hint').textContent = frame?.previous ?
-    (frame.error ? frame.error + ' ' : '') + 'The viewer shows the previous image.' :
-    frame?.error || 'The camera image is missing at this time.';
-  const elapsed = position === duration ? duration : step / fps;
+  if (frame?.previous) {
+    const sourceTime = Number.isInteger(frame.previousStep) ? 'Gap. Showing the frame at ' + formatOffset(frame.previousStep) + '.' :
+      'The viewer shows the previous image.';
+    el('hint').textContent = (frame.error ? frame.error + ' ' : '') + sourceTime;
+  } else {
+    el('hint').textContent = frame?.error || (clip.gridOnly ? 'No motion grid reading at this step.' : 'The camera image is missing at this time.');
+  }
+  const elapsed = position === duration ? duration : step / rate;
+  paintedAt = elapsed;
   slider.value = step;
   slider.setAttribute('aria-valuetext', elapsed.toFixed(2) + ' seconds' + (present ? '' : ', no frame'));
   el('time').textContent = time(elapsed) + ' / ' + time(duration) + (duration < 60 ? ' s' : '');
-  el('offset').textContent = (step > clip.trigger ? '+' : '') + ((step - clip.trigger) / fps).toFixed(2) + ' s';
-  const sample = frame ? frame.grid : grid?.[step];
+  el('offset').textContent = formatOffset(step);
+  const sample = frame ? frame.grid : (clip.gridOnly ? clip.grid?.[step] : grid?.[step]);
   el('motion').textContent = sample ? sample.motion + '%' : '–';
   el('light').textContent = sample ? sample.light + '%' : '–';
   if (frame) {
@@ -461,27 +991,36 @@ function paint(frame) {
 
 // Keep only the last seek while a disk read is in progress.
 async function show(seconds, force = false) {
+  if (!clip) return;
+  const rate = clipRate();
   position = Math.min(seconds, duration);
-  const index = Math.min(clip.steps - 1, Math.floor(position * fps + 1e-8));
-  if (!force && step === index && position < duration) return;
+  const index = Math.min(clip.steps - 1, Math.floor(position * rate + 1e-8));
+  const targetElapsed = position === duration ? duration : index / rate;
+  if (!force && step === index && paintedAt === targetElapsed) return activeRead;
   step = index;
   revision++;
-  if (reading) return;
+  if (activeRead) return activeRead;
   reading = true;
-  let current;
-  do {
-    current = revision;
-    try {
-      const frame = clip.read ? await clip.read(step, request != null) : null;
-      if (current === revision) paint(frame);
-    } catch {
-      if (current === revision) {
-        pause();
-        paint({error: 'Cannot read the frame. Open the recording again.'});
+  activeRead = (async () => {
+    let current;
+    do {
+      current = revision;
+      const targetClip = clip, targetStep = step;
+      try {
+        const frame = targetClip.read ? await targetClip.read(targetStep, request != null) : null;
+        if (current === revision && targetClip === clip) paint(frame);
+      } catch {
+        if (current === revision && targetClip === clip) {
+          pause();
+          paint({error: 'Cannot read the frame. Open the recording again.'});
+        }
       }
-    }
-  } while (current !== revision);
-  reading = false;
+    } while (current !== revision);
+  })().finally(() => {
+    reading = false;
+    activeRead = null;
+  });
+  return activeRead;
 }
 
 function pause() {
@@ -507,86 +1046,220 @@ play.addEventListener('click', () => {
   play.classList.add('playing');
   request = requestAnimationFrame(tick);
 });
-slider.addEventListener('input', () => { pause(); show(Number(slider.value) / fps); });
+slider.addEventListener('input', () => { pause(); show(Number(slider.value) / clipRate()); });
 el('stop').addEventListener('click', () => { pause(); show(0, true); });
-el('trigger').addEventListener('click', () => { pause(); show(clip.trigger / fps); });
+el('trigger').addEventListener('click', () => { pause(); show(clip.trigger / clipRate()); });
 trails.addEventListener('change', () => show(position, true));
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 function loadRecording(recording) {
   clip = recording;
+  const rate = clipRate();
   const embedded = Boolean(clip.read);
-  duration = clip.steps / fps;
-  grid = null;
-  trails.checked = embedded;
-  slider.max = clip.steps - 1;
+  const gridOnly = Boolean(clip.gridOnly);
+  duration = clip.steps / rate;
+  grid = clip.attachedGrid || null;
+  paintedAt = -1;
+  trails.checked = embedded || gridOnly || Boolean(grid);
+  slider.max = Math.max(0, clip.steps - 1);
   el('file').textContent = clip.name;
-  el('grid').textContent = embedded ? legend : 'For motion trails, add the .GRD file with the same name from the same folder.';
-  el('add').hidden = embedded;
-  el('session').textContent = String(clip.session).padStart(8, '0');
-  el('second').textContent = clip.second;
+  el('grid').textContent = gridOnly
+    ? 'Standalone .GRD motion grid (' + rate + ' fps, no camera pixels saved).'
+    : embedded ? legend
+    : grid ? 'Attached matching .GRD · ' + legend
+    : 'For motion trails, add the .GRD file with the same name from the same folder.';
+  el('add').hidden = embedded || gridOnly;
+  el('session').textContent = clip.session ? String(clip.session).padStart(8, '0') : '–';
+  el('second').textContent = Number.isFinite(clip.second) ? clip.second : '–';
   el('notice').textContent = clip.notice || '';
-  el('mark').textContent = 'Trigger at ' + Number((clip.trigger / fps).toFixed(2)) + ' s';
+  el('mark').textContent = 'Trigger at ' + Number((clip.trigger / rate).toFixed(2)) + ' s';
   el('end').textContent = duration < 60 ? Number(time(duration)) + ' s' : time(duration);
-  el('frameLabel').textContent = embedded ? 'Frame position' : 'Frames';
+  el('frameLabel').textContent = embedded ? 'Frame position' : gridOnly ? 'Grid steps' : 'Frames';
   el('frames').textContent = embedded ? '–' : clip.count + ' of ' + clip.steps;
   const gaps = embedded ? 0 : clip.steps - clip.count;
-  el('gaps').textContent = gaps ? gaps + (gaps === 1 ? ' missing frame' : ' missing frames') : '';
+  el('gaps').textContent = gaps ? gaps + (gaps === 1 ? (gridOnly ? ' missing step' : ' missing frame') : (gridOnly ? ' missing steps' : ' missing frames')) : '';
   el('slots').classList.toggle('stream', embedded);
   el('slots').replaceChildren(...(clip.frames || []).map(frame => {
     const slot = document.createElement('i');
     if (frame === null) slot.className = 'gap';
     return slot;
   }));
-  el('picture').parentElement.classList.add('loaded');
+  picture.parentElement.classList.add('loaded');
   el('prompt').classList.add('missing');
-  el('message').textContent = 'No frame';
+  el('message').textContent = gridOnly ? 'No reading' : 'No frame';
   return show(0, true);
 }
 
-async function load(files, rgb) {
+function updateControlsState() {
+  const controls = [el('open'), el('open-folder'), el('add'), el('trigger'), el('stop'), play, slider, trails];
+  controls.forEach(control => { if (control) control.disabled = !clip; });
+  el('open').disabled = false;
+  if (el('open-folder')) el('open-folder').disabled = false;
+  trails.disabled = !clip || (!grid && !clip.read && !clip.gridOnly);
+  el('trigger').disabled = !clip || clip.trigger >= clip.steps;
+  if (currentHunt) {
+    const total = currentHunt.motionEvents.length;
+    el('prev-finding').disabled = currentFindingIndex <= 0;
+    el('next-finding').disabled = currentFindingIndex < 0 || currentFindingIndex >= total - 1;
+  }
+}
+
+async function selectHuntFinding(index) {
+  if (!currentHunt || index < 0 || index >= currentHunt.motionEvents.length) return;
+  pause();
+  currentFindingIndex = index;
+  const event = currentHunt.motionEvents[index];
+  Array.from(el('finding-list').children).forEach((btn, i) => {
+    btn.setAttribute('aria-current', String(i === index));
+  });
+  el('error').textContent = '';
+  if (event.rgbFiles?.length) {
+    const files = event.grdFile ? [...event.rgbFiles, event.grdFile] : event.rgbFiles;
+    const opened = await Motion.open(files);
+    if (!opened.session && currentHunt.id) opened.session = currentHunt.id;
+    await loadRecording(opened);
+  } else if (event.grdFile) {
+    if (event.grdFile.size > Motion.maxGRD) throw Error('This grid is too large. Choose the original .GRD file.');
+    const opened = Motion.openGRD(await event.grdFile.arrayBuffer(), {
+      name: event.grdFile.name,
+      path: event.grdFile.webkitRelativePath || event.grdFile.name,
+      session: currentHunt.id,
+      second: event.at,
+    });
+    await loadRecording(opened);
+  } else {
+    // Standalone LOG.CSV without media files attached yet.
+    el('session').textContent = String(currentHunt.id).padStart(8, '0');
+    el('second').textContent = event.at;
+    el('motion').textContent = event.motion != null ? event.motion + '%' : '–';
+    el('light').textContent = event.light != null ? event.light + '%' : '–';
+    el('frames').textContent = 'Log only';
+    el('offset').textContent = '0.00 s';
+    el('file').textContent = 'Session ' + String(currentHunt.id).padStart(8, '0') + ' · ' + formatHuntTime(currentHunt, event.at);
+    el('notice').textContent = 'Open the hunt folder with M' + String(Math.floor(event.at / 600)).padStart(2, '0') +
+      '/' + String(event.at).padStart(5, '0') + '.GRD or .RGB to replay the motion.';
+  }
+  updateControlsState();
+}
+
+async function selectHuntSession(sessionIndex) {
+  currentHunt = hunts[sessionIndex] || null;
+  if (!currentHunt) return;
+  const events = currentHunt.motionEvents;
+  el('hunt').hidden = false;
+  el('hunt-count').textContent = events.length + (events.length === 1 ? ' event' : ' events');
+  el('hunt-meta').textContent = (currentHunt.start || ('Session ' + String(currentHunt.id).padStart(8, '0'))) +
+    (currentHunt.interrupted ? ' · Interrupted' : '');
+  const list = el('finding-list');
+  list.replaceChildren(...events.map((ev, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'finding-item';
+    btn.setAttribute('role', 'listitem');
+    const left = document.createElement('span');
+    const title = document.createElement('span');
+    title.textContent = formatHuntTime(currentHunt, ev.at) + ' · ' + ev.sources.join(' + ');
+    const sub = document.createElement('small');
+    sub.textContent = 't=' + ev.at + ' s' + (ev.motion != null ? ' · Motion ' + ev.motion + '%' : '');
+    left.append(title, sub);
+    const badge = document.createElement('span');
+    badge.className = 'finding-badge';
+    badge.textContent = ev.mediaKind === 'rgb' ? 'Color clip' : ev.mediaKind === 'grd' ? 'GRD grid' : 'CSV row';
+    btn.append(left, badge);
+    btn.addEventListener('click', () => {
+      selectHuntFinding(idx).catch(err => { el('error').textContent = err.message; updateControlsState(); });
+    });
+    return btn;
+  }));
+  if (events.length) {
+    await selectHuntFinding(0);
+  } else {
+    currentFindingIndex = -1;
+    el('notice').textContent = 'This hunt has no motion events.';
+    el('prev-finding').disabled = true;
+    el('next-finding').disabled = true;
+  }
+}
+
+el('hunt-session')?.addEventListener('change', event => {
+  selectHuntSession(Number(event.target.value)).catch(err => { el('error').textContent = err.message; updateControlsState(); });
+});
+el('prev-finding')?.addEventListener('click', () => {
+  if (currentFindingIndex > 0) selectHuntFinding(currentFindingIndex - 1).catch(err => { el('error').textContent = err.message; });
+});
+el('next-finding')?.addEventListener('click', () => {
+  if (currentHunt && currentFindingIndex + 1 < currentHunt.motionEvents.length) {
+    selectHuntFinding(currentFindingIndex + 1).catch(err => { el('error').textContent = err.message; });
+  }
+});
+
+async function load(files, mode = 'rgb') {
   if (!files.length) return;
   pause();
-  const controls = [el('open'), el('add'), el('trigger'), el('stop'), play, slider, trails];
-  controls.forEach(control => control.disabled = true);
+  const controls = [el('open'), el('open-folder'), el('add'), el('trigger'), el('stop'), play, slider, trails];
+  controls.forEach(control => { if (control) control.disabled = true; });
   el('error').textContent = '';
   try {
-    if (rgb) await loadRecording(await Motion.open(files));
-    else {
+    const hasLog = files.some(f => /(?:^|\/)LOG\.(?:CSV|BAK)$/i.test(f.webkitRelativePath || f.name) || /\.CSV$/i.test(f.name));
+    if (mode === 'folder' || hasLog) {
+      hunts = await Motion.openHunt(files);
+      const selector = el('hunt-session');
+      selector.hidden = hunts.length <= 1;
+      selector.replaceChildren(...hunts.map((h, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = String(h.id).padStart(8, '0') + (h.start ? ' · ' + h.start : '') +
+          ' (' + h.motionEvents.length + ' motion)';
+        return opt;
+      }));
+      const firstWithMotion = hunts.findIndex(h => h.motionEvents.length > 0);
+      const chosen = firstWithMotion >= 0 ? firstWithMotion : 0;
+      selector.value = String(chosen);
+      await selectHuntSession(chosen);
+    } else if (mode === 'rgb' || mode === true) {
+      hunts = [];
+      currentHunt = null;
+      el('hunt').hidden = true;
+      await loadRecording(await Motion.open(files));
+    } else {
       const file = files[0];
       if (file.size > Motion.maxGRD) throw Error('This grid is too large. Choose the original .GRD file.');
-      grid = Motion.readGRD(await file.arrayBuffer(), clip);
-      trails.checked = true;
-      el('grid').textContent = file.name + ' · ' + legend;
-      await show(position, true);
+      if (clip && !clip.gridOnly && !clip.read) {
+        grid = Motion.readGRD(await file.arrayBuffer(), clip);
+        trails.checked = true;
+        el('grid').textContent = file.name + ' · ' + legend;
+        await show(position, true);
+      } else {
+        await loadRecording(Motion.openGRD(await file.arrayBuffer(), {name: file.name, path: file.webkitRelativePath || file.name}));
+      }
     }
   } catch (error) {
     const problem = error instanceof DOMException ? 'Cannot read the file. Check your copy.' : error.message;
     el('error').textContent = problem + (clip ? ' The previous selection stays open.' : '');
   } finally {
-    controls.forEach(control => control.disabled = !clip);
-    el('open').disabled = false;
-    trails.disabled = !grid && !clip?.read;
-    el('trigger').disabled = !clip || clip.trigger >= clip.steps;
+    updateControlsState();
     if (document.activeElement === document.body) {
-      const retry = rgb ? el('open') : el('add');
-      const next = rgb ? play : trails;
-      (el('error').textContent ? retry : next).focus({preventScroll: true});
+      const isPrimary = mode === 'rgb' || mode === true || mode === 'folder';
+      const retry = mode === 'folder' ? el('open-folder') : isPrimary ? el('open') : el('add');
+      const next = clip ? (isPrimary ? play : trails) : retry;
+      (el('error').textContent ? retry : next)?.focus({preventScroll: true});
     }
   }
 }
 
-function picker(button, input) {
+function picker(button, input, mode) {
+  if (!el(button) || !el(input)) return;
   el(button).addEventListener('click', () => { pause(); el(input).click(); });
   el(input).addEventListener('change', event => {
     const files = Array.from(event.target.files);
     event.target.value = '';
-    load(files, input === 'rgb');
+    load(files, mode);
   });
 }
 
-picker('open', 'rgb');
-picker('add', 'grd');
+picker('open-folder', 'folder', 'folder');
+picker('open', 'rgb', 'rgb');
+picker('add', 'grd', 'grd');
 </script>
 </body>
 </html>

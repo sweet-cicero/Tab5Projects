@@ -7,7 +7,9 @@
   const field = (key, value = '') => `<span data-field="${key}">${value}</span>`;
   const plot = (type, width, height, name) => `<canvas data-plot="${type}" width="${width}" height="${height}" role="img" aria-label="${name}"></canvas>`;
   const action = (key, label, symbol = '', classes = '', pressed = null, disabled = false) => {
-    const [name, value = ''] = key.split(':');
+    const colon = key.indexOf(':');
+    const name = colon < 0 ? key : key.slice(0, colon);
+    const value = colon < 0 ? '' : key.slice(colon + 1);
     const title = name === 'help' ? 'Help' : name === 'adjust' ?
       (Number(value)>0?'Add one ':'Subtract one ')+(Math.abs(Number(value))===3600?'hour':'minute') : '';
     return `<button class="pad ${classes}" data-act="${name}" data-value="${value}" ${title?'aria-label="'+title+'"':''}
@@ -22,7 +24,7 @@
     const active = tools.find(t => t.id === s.tool);
     const status = s.tool === 'home' ? 'Ready' : s.tool === 'pke' ? (s.hold ? 'Hold' : 'Live') : ({
       evp: 'Stereo input', music: 'Vibration sensor', camera: s.webcam ? 'Camera test' : 'Motion test',
-      rf: 'Radio signals', port: 'External sensors',
+      rf: 'Radio signals', port: 'Optional add-ons',
     })[s.tool];
     return `<header class="system">
       <div class="tool-title">${icon(active.id)}<h2>${s.tool === 'home' ? 'GhostTrap' : active.name}</h2></div>
@@ -169,25 +171,31 @@
       </div>`,
     ];
     const last = s.records[0];
+    const optText = (s.saveMotion ? 'Motion frames ON' : 'Motion frames OFF') +
+      (s.saveFrames ? ' + photos' : '') + (s.saveAudio ? ' + sound' : '');
     return `<div class="home-face">
       <div class="home-left">
         ${graphs[s.design]()}
         <div class="home-stat">
           <span>${icon('bolt')}${field('power')} mW</span><span>${icon('temp')}${field('temp')} °C</span>
           <span>Wi-Fi ${field('wifi')} · BLE ${field('ble')}</span>
-          <span>${icon('card')}microSD</span>
+          <span>${icon('card')}${s.storage ? 'Card ready' : 'Check card'}</span>
         </div>
       </div>
       <div class="arm-panel">
-        <div class="section-title">Capture<span>${s.source==='off'?'6 sensors ready':'7 sensors ready'}</span></div>
-        <div class="set-display">${s.duration?Ghost.span(s.duration):icon('infinite')+'<span>No timer</span>'}</div>
+        <div class="section-title">Capture<span>${s.storage ? 'Card ready' : 'Memory only'} · ${s.source === 'off' ? '4 built-in sensors' : '4 built-in + optional Port A'}</span></div>
+        <div class="set-display">${s.duration ? Ghost.span(s.duration) : icon('infinite') + '<span>No timer</span>'}</div>
+        <div class="options-summary">${optText}</div>
         ${Ghost.timerSwitch(s)}
-        <div class="arm-options">${action('setup','Options','grid')+action('demo','Night demo','moon')}</div>
-        ${action('start','Arm all sensors','rec','primary arm-all')}
-        <button class="last-run" data-act="${last?'review':'sessions'}" data-value="0">${icon('folder')}
-          ${last?`<span>Last capture · ${Ghost.stamp(last,0,'short')}</span><strong>${last.events.length} found</strong>`:'<span>No captures yet</span>'}
-          ${icon('right')}
-        </button>
+        <div class="arm-options">${action('setup', 'Options', 'grid') + action('limits', 'Alert limits', 'pke')}</div>
+        ${action('start', 'Arm all sensors', 'rec', 'primary arm-all')}
+        <div class="home-links">
+          <button class="last-run" data-act="${last ? 'review' : 'sessions'}" data-value="0">${icon('folder')}
+            ${last ? `<span>Last capture · ${Ghost.stamp(last, 0, 'short')}</span><strong>${last.events.length} found</strong>` : '<span>No captures yet</span>'}
+            ${icon('right')}
+          </button>
+          ${action('testSensors', '1 min test', 'clock', 'test-key')}
+        </div>
       </div>
     </div>`;
   }
@@ -274,20 +282,77 @@
         ${action('snap',s.webcam ? 'Keep trail' : 'Save test frame','camera','primary')}
         <div class="pair">${action('motion',s.trap ? 'Disarm' : 'Arm trap', 'mark','',s.trap)}${action('move','Test motion','motion','',null,s.webcam)}</div>
         <div class="pair">${action('webcam',s.webcam ? 'Stop camera' : 'Use camera','camera','',s.webcam)}${action('evidence','Files','folder')}</div>
-        <p>${s.webcam ? 'Select Capture for color replay. Keep trail saves a grid only.' : s.filter === 3 ? 'Thermal mode uses a simulated Port A sensor.' : 'This grid is simulated. Select Use camera for live video and trails.'}</p>
+        <p>${s.webcam ? 'Tap Capture for color motion replay. Keep trail saves a grid only.' : s.filter === 3 ? 'Thermal mode previews heat with Bench sim (or an optional Port A U016 add-on).' : 'This grid is a practice preview. Tap Use camera for live video and glowing trails!'}</p>
       </div>
     </div>`;
   }
 
+  function rfBadge(item, locked) {
+    if (!locked) return '';
+    if (item.isNew) return '<span class="rf-badge new">NEW</span>';
+    const d = item.delta;
+    const cls = Math.abs(d) >= 6 ? 'high' : Math.abs(d) >= 3 ? 'mid' : 'calm';
+    return `<span class="rf-badge ${cls}">${d === 0 ? '0 dB' : (d > 0 ? '+' : '') + d + ' dB'}</span>`;
+  }
+
+  const esc = str => String(str ?? '').replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+
+  function rfRows(s, ble) {
+    const items = (ble ? s.bleList : s.wifiList).slice(0, 6);
+    return items.map((item, i) => {
+      const pct = Math.max(0, Math.min(100, Math.round((item.rssi + 100) / 70 * 100)));
+      const col1 = ble
+        ? `<strong>${esc(item.name)}</strong><small>${esc(item.sub)}</small>`
+        : `<strong>${esc(item.ssid)}</strong>`;
+      const col2 = ble
+        ? `<b>${esc(item.distText)}</b>`
+        : `<b>Ch ${item.ch}</b><small>${esc(item.auth)}</small>`;
+      return `<div class="rf-row${ble ? ' ble' : ''}" data-rf-row="${i}">
+        <div class="rf-name">${col1}</div>
+        <div class="rf-meta">${col2}</div>
+        <div class="rf-bar"><i style="width:${pct}%"></i></div>
+        <div class="rf-dbm">${item.rssi} dBm</div>
+        <div class="rf-change">${rfBadge(item, s.baseline)}</div>
+      </div>`;
+    }).join('');
+  }
+
   function rf(s) {
+    const tab = s.rfTab || 'traces';
+    const body = tab === 'traces' ? `
+        <div class="radar-plot rf-traces">
+          <div class="rf-sub wifi">
+            <div class="rf-sub-head">
+              <div><span class="rf-sub-title">Wi-Fi signal change</span><span class="rf-sub-val">${field('rfChange')} dB</span></div>
+              <div class="rf-sub-right"><span><b>${field('wifi')}</b> APs <em class="rf-new">${field('wifiNewText')}</em></span><small>${field('wifiDetail')}</small></div>
+            </div>
+            <div class="rf-canvas-box">${plot('rf',550,122,'Wi-Fi signal change over eight seconds')}</div>
+          </div>
+          <div class="rf-sub ble">
+            <div class="rf-sub-head">
+              <div><span class="rf-sub-title">BLE signal change</span><span class="rf-sub-val">${field('bleChange')} dB</span></div>
+              <div class="rf-sub-right"><span><b>${field('ble')}</b> BLE <em class="rf-new">${field('bleNewText')}</em></span><small>${field('bleDetail')}</small></div>
+            </div>
+            <div class="rf-canvas-box">${plot('ble',550,122,'BLE signal change over eight seconds')}</div>
+          </div>
+        </div>` : `
+        <div class="rf-table-wrap" data-rf-list="${tab}">
+          <div class="rf-table-head">
+            <span>${tab === 'ble' ? 'Device (closest first)' : 'Network (strongest first)'}</span>
+            <span>${tab === 'ble' ? 'Distance' : 'Ch / Lock'}</span>
+            <span>Signal</span><span>dBm</span><span>Change</span>
+          </div>
+          <div class="rf-table-body">${rfRows(s, tab === 'ble')}</div>
+        </div>`;
     return `<div class="instruments rf-lab">
       <div class="instrument-main">
-        <div class="lab-title">Wi-Fi baseline<span>${field('rfState')}</span></div>
-        <div class="radar-plot">
-          ${plot('rf',550,305,'Wi-Fi signal change over eight seconds')}
-          <div class="rf-counts">Wi-Fi <b>${field('wifi')}</b><br>BLE <b>${field('ble')}</b></div>
-          <div class="rf-diff">${field('rfChange')} dB</div>
+        <div class="lab-title">RF &amp; Drain<span>${field('rfState')}</span></div>
+        <div class="rf-tabs" role="tablist" aria-label="Radio view">
+          ${[['traces','Traces'],['wifi','Wi-Fi'],['ble','BLE']].map(([id, label]) =>
+            action('rfTab:' + id, label, '', 'rf-tab' + (id === 'ble' ? ' ble-tab' : ''), tab === id)
+          ).join('')}
         </div>
+        ${body}
         <div class="pair">${action('baseline', s.baseline ? 'Reset baseline' : 'Lock baseline', 'zero','primary')}
           ${action('antenna', s.external ? 'External MMCX' : 'Internal 3D','radio','',s.external)}</div>
         ${action('rescan', s.rescan ? 'Scanning' : 'Rescan 2.4 GHz', 'sweep','',null,!!s.rescan)}
@@ -323,20 +388,20 @@
         <div class="lab-title">${title}<span>${['mG','32 × 24','4 m'][s.module]}</span></div>
         <div class="port-display">
           ${plot(type,660,300,alt)}
-          ${on ? '' : '<div class="disconnected">No sensor<br><span>Select Bench sim or Connect.</span></div>'}
+          ${on ? '' : '<div class="disconnected">Optional Port A empty<br><span>No add-on needed! Tap Bench sim to try it.</span></div>'}
         </div>
         <div class="metric-row">${stats}</div>
         ${control}
       </div>
       <div class="instrument-panel">
-        <div class="lab-title">Grove Port A<span>${['No sensor','Bench sim','Connected'][['off','sim','connected'].indexOf(s.source)]}</span></div>
+        <div class="lab-title">Optional Port A<span>${['Empty (optional)','Bench sim','Optional add-on'][['off','sim','connected'].indexOf(s.source)]}</span></div>
         <div class="pair">
           ${action('sim','Bench sim','pke','',s.source === 'sim')}
           ${action('connect',s.source === 'connected' ? 'Disconnect' : 'Connect','port','',s.source === 'connected')}
         </div>
         <div class="modules">${['EMF meter','Thermal sensor','Tripwire'].map((label,i) => action('module:' + i,label,['radio','grid','mark'][i],'',s.module === i)).join('')}</div>
         ${action('spike','Test spike','bolt','',null,!on)}
-        <p>${s.wire ? 'The tripwire stays active when you switch tools.' : 'Connect simulates an optional sensor.'}</p>
+        <p>${s.wire ? 'The optional tripwire stays armed while you check other tools.' : 'Port A add-on sensors are optional! Tap Bench sim to practice anytime.'}</p>
       </div>
     </div>`;
   }
@@ -380,9 +445,12 @@
     root.style.setProperty('--base', concept.base);
     const main = s.captureView ? display : `${header(s)}
       <div class="desk">${toolNav(s)}<div class="workspace">${display}</div></div>`;
+    const toast = root.querySelector?.('.feedback');
+    const keepToast = Boolean(toast && !toast.hidden && root.append);
     root.innerHTML = `<div class="console${s.captureView ? ' capture-console' : ''}" ${s.panel ? 'inert' : ''}>
       ${main}
-    </div>${overlay}<div class="feedback" role="status" hidden></div>`;
+    </div>${overlay}${keepToast ? '' : '<div class="feedback" role="status" hidden></div>'}`;
+    if (keepToast) root.append(toast);
     refresh(root, s);
   }
 
@@ -413,6 +481,12 @@
     root.classList.toggle('recording', s.mode === 'record');
     root.classList.toggle('armed', s.trap || s.armed || s.wire);
     root.querySelector('.viewfinder .camera-feed')?.classList.toggle('movement', s.spike > 0);
+    const rfListEl = root.querySelector('[data-rf-list]');
+    if (rfListEl) {
+      const ble = rfListEl.dataset.rfList === 'ble';
+      const body = rfListEl.querySelector('.rf-table-body');
+      if (body) body.innerHTML = rfRows(s, ble);
+    }
   }
 
   Object.assign(Ghost, { render, refresh, filters, two, action, field, plot, glyph, sensors });

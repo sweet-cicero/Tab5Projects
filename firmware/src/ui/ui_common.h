@@ -32,7 +32,6 @@ struct UiGhostPalette {
     uint16_t secondary;
     uint16_t amber;      /* Hazard Gold / Amber */
     uint16_t alert;      /* K-II Spike Crimson Red */
-    uint16_t home_btn;   /* Unmistakable High-Contrast HOME Pill */
 };
 
 extern UiGhostPalette g_pal;
@@ -87,7 +86,7 @@ static inline float ui_clampf(float v, float lo, float hi) {
     return v;
 }
 
-static inline int16_t ui_clampi(int16_t v, int16_t lo, int16_t hi) {
+static inline int32_t ui_clampi(int32_t v, int32_t lo, int32_t hi) {
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
@@ -119,7 +118,6 @@ void ui_draw_button(const UiRect& r,
                     const char* label,
                     uint16_t bg_col,
                     uint16_t text_col,
-                    bool pressed_visual = false,
                     BmFontId font = BM_FONT_18,
                     int16_t radius = 3);
 void ui_draw_pill(const UiRect& r,
@@ -149,6 +147,7 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
 
 void ui_rf_init(void);       /* 5. RF & DRAIN */
 void ui_rf_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);
+int  ui_wireless_active_tab(void); /* Thread-safe read-only: 0=Traces, 1=Wi-Fi, 2=BLE */
 
 void ui_grove_init(void);    /* 6. PORT A */
 void ui_grove_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redraw);

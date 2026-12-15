@@ -2,12 +2,19 @@
 
 // Run with Node.js, Playwright, and Chromium after a change to the boot sound.
 const { chromium } = require('playwright');
-const { writeFileSync, mkdirSync } = require('node:fs');
+const { existsSync, writeFileSync, mkdirSync } = require('node:fs');
 const { join } = require('node:path');
 const assert = require('node:assert/strict');
 
+function browserOptions() {
+  const executablePath = process.env.CHROMIUM_PATH ||
+    ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome-stable', '/usr/bin/google-chrome']
+      .find(p => existsSync(p));
+  return executablePath ? { executablePath } : {};
+}
+
 async function generate() {
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  const browser = await chromium.launch(browserOptions());
   try {
     const page = await browser.newPage();
     for (const file of ['icons.js', 'loss.js', 'sound.js']) {

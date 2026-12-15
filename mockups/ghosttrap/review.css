@@ -110,6 +110,13 @@ body {
   white-space: nowrap;
 }
 .review-actions button { color: #dee1e4; border: 1px solid #3b3e42; background: #1b1d20; }
+.review-actions .primary-action {
+  color: #07111d;
+  background: var(--highlight);
+  border-color: var(--highlight);
+  font-weight: 700;
+}
+body:not(.show-concepts) .concept-only { display: none !important; }
 .review-actions [data-review="sound"] { width: 112px; }
 .review-actions button[aria-pressed="true"], .favorite[aria-pressed="true"] {
   color: var(--highlight);

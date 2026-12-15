@@ -31,21 +31,6 @@ static inline uint16_t bm_blend565(uint16_t fg, uint16_t bg, uint8_t alpha) {
     return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
-static inline uint16_t bm_rainbow565(uint8_t hue) {
-    uint8_t region = hue / 43u;
-    uint8_t rem    = (uint8_t)((hue - (region * 43u)) * 6u);
-    uint8_t q      = (uint8_t)(255u - rem);
-    uint8_t t      = rem;
-    switch (region) {
-        case 0:  return BM_RGB565(255, t,   40);
-        case 1:  return BM_RGB565(q,   255, 45);
-        case 2:  return BM_RGB565(20,  255, t);
-        case 3:  return BM_RGB565(15,  q,   255);
-        case 4:  return BM_RGB565(t,   35,  255);
-        default: return BM_RGB565(255, 30,  q);
-    }
-}
-
 typedef enum {
     BM_FONT_14 = 0,
     BM_FONT_18 = 1,
@@ -64,7 +49,7 @@ typedef enum {
     BM_ALIGN_BOT_CENTER
 } BmTextAlign;
 
-static constexpr uint16_t BM_TRANSPARENT_BG = 0x0021u;
+static constexpr uint32_t BM_TRANSPARENT_BG = 0x10000u;
 
 /* Lifecycle & Active Backbuffer Binding */
 void      bm_gfx_init(void);
@@ -101,20 +86,12 @@ void bm_fill_triangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1, int16_t x2
 /* Direct Row-memcpy Native RGB565 Blitter */
 void bm_blit_rgb565(int16_t dst_x, int16_t dst_y, int16_t src_w, int16_t src_h, const uint16_t* src);
 
-/* Ultra-Fast 2x2 Circular-Row SRAM Palette Waterfall Blitter */
-void bm_blit_waterfall_2x(int16_t dst_x, int16_t dst_y,
-                          int16_t grid_w, int16_t grid_h,
-                          int16_t head_row,
-                          const uint8_t* ring_idx,
-                          const uint16_t lut256[256]);
-
-/* Vector Icons (House Icon for HOME, Padlock Icon for Orientation Lock) */
-void bm_draw_house_icon(int16_t cx, int16_t cy, int16_t size, uint16_t fg_col, uint16_t door_col);
+/* Vector Icons (Padlock Icon for Orientation Lock) */
 void bm_draw_lock_icon(int16_t cx, int16_t cy, bool locked, uint16_t fg_col, uint16_t bg_col);
 
 /* Zero-Wait-State Internal-SRAM Anti-Aliased Font Metrics & Blitter */
 int16_t bm_text_width(const char* str, BmFontId font_id);
 int16_t bm_font_ascent(BmFontId font_id);
 void    bm_draw_string(int16_t x, int16_t y, const char* str,
-                       uint16_t fg_565, uint16_t bg_565,
+                       uint16_t fg_565, uint32_t bg_565,
                        BmFontId font_id, BmTextAlign align = BM_ALIGN_TOP_LEFT);

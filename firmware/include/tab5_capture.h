@@ -32,7 +32,7 @@ bool setOptions(const Options &value);
 enum class Phase : uint8_t { Idle, Starting, Running, Stopping, Done, Error };
 enum Source : uint16_t {
     Sound = 1, Vibration = 2, Motion = 4, Wifi = 8, Ble = 16,
-    Thermal = 32, Ncir = 64, Distance = 128
+    Thermal = 32, Ncir = 64, Distance = 128, Emf = 256
 };
 
 struct Status {
@@ -60,6 +60,7 @@ struct Finding {
     float coolC, warmC, spotC, distanceMm;
     uint8_t peak, light, wifiCount, bleCount;
     bool trail, photo, audio;
+    float emfMg = 0.0f;
 };
 
 struct Frame {
@@ -110,6 +111,8 @@ bool session(int index, Session &out);
 int findingCount();
 bool finding(int index, Finding &out);
 bool reading(uint32_t at, Finding &out);
+bool isStarred(uint32_t at);
+bool setStarred(uint32_t at, bool starred);
 bool timeline(uint8_t out[320]);  // Each bin contains the peak score or 255 for a gap.
 // Request a replay by finding index. Poll until the card worker finishes.
 ReplayState replay(int index, Replay &out);
@@ -143,7 +146,12 @@ bool needsPhoto();
 bool needsMotionFrame();
 void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0,
             const uint16_t *motionFrame = nullptr, const CameraSource *source = nullptr);
+struct RadioSample {
+    uint64_t id;
+    int8_t rssi;
+};
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
+void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount);
 // For Thermal, supply the lowest and highest temperatures in the same grid.
 void port(Source source, float value, float high = 0);
 

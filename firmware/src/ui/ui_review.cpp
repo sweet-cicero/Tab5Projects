@@ -16,15 +16,15 @@ enum class View {
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, Photo, Back, Trends, Mode, Seek,
+    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Mode, Seek,
     Delete, DeleteFinding, DeleteHunt, Cancel, Confirm
 };
 enum class Mode { Trails, Camera, Grid };
-enum class Playback { Idle, LoadSound, LoadPhoto, Playing };
+enum class Playback { Idle, LoadSound, LoadPhoto, Playing, Switching };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
-constexpr uint16_t PortMask = capture::Thermal | capture::Ncir | capture::Distance;
+constexpr uint16_t PortMask = capture::Thermal | capture::Ncir | capture::Distance | capture::Emf;
 constexpr uint16_t SoundColor = BM_RGB565(0x61, 0xea, 0xc1);
 constexpr uint16_t VibrationColor = BM_RGB565(0xf9, 0xc1, 0x5f);
 constexpr uint16_t MotionColor = BM_RGB565(0x72, 0xbe, 0xff);
@@ -57,7 +57,6 @@ struct Target {
 struct Match { uint16_t index, at; };
 static Match* matches;
 static int count, cursor;
-static uint8_t stars[(capture::MaxFindings + 7) / 8];
 static uint8_t peaks[320];
 static Session run;
 static Finding selected;
@@ -66,13 +65,14 @@ static View view;
 static capture::DeletePreview deletion;
 static uint32_t confirmStart;
 static bool confirmReady;
+static UiRect confirmArea;
 static Filter filter;
 static bool hasPortFindings;
 static int firstSession, sessionIndex, sessions;
 static uint32_t second;
 static bool latest, redraw, playing;
 static char error[96];
-static Target targets[28];
+static Target targets[32];
 static int targetCount;
 static UiRect grid, seekBar;
 static Mode mode;
@@ -80,6 +80,11 @@ static bool seeking;
 static capture::Replay replay;
 static ReplayState replayState;
 static capture::Media media;
+static capture::Media cachedSound;
+static bool soundExpanded;
+static uint32_t soundTargetAt = UINT32_MAX;
+static tab5_evp_mode_t activeClipMode = TAB5_EVP_IDLE;
+static tab5_evp_mode_t pendingSwitchMode = TAB5_EVP_IDLE;
 static Playback playback;
 static View photoSource;
 static const char* mediaError;
@@ -158,10 +163,22 @@ void mediaButton(UiRect r, Action action, uint32_t at, bool primary) {
     target(r, action, at);
 }
 
+void stopSoundPlaybackOnly() {
+    if (playback == Playback::Playing || playback == Playback::Switching) tab5_audio_stop_clip();
+    activeClipMode = TAB5_EVP_IDLE;
+    pendingSwitchMode = TAB5_EVP_IDLE;
+    if (playback == Playback::Playing || playback == Playback::Switching) playback = Playback::Idle;
+}
+
 void stopMedia() {
-    if (playback == Playback::Playing) tab5_audio_stop_clip();
+    if (playback == Playback::Playing || playback == Playback::Switching) tab5_audio_stop_clip();
     if (playback == Playback::LoadSound || playback == Playback::LoadPhoto) capture::cancelMedia();
     media = {};
+    cachedSound = {};
+    soundExpanded = false;
+    soundTargetAt = UINT32_MAX;
+    activeClipMode = TAB5_EVP_IDLE;
+    pendingSwitchMode = TAB5_EVP_IDLE;
     mediaError = nullptr;
     playback = Playback::Idle;
 }
@@ -170,15 +187,67 @@ void requestMedia(uint32_t at, bool sound) {
     if (capture::requestMedia(at, sound)) {
         playback = sound ? Playback::LoadSound : Playback::LoadPhoto;
     } else {
+        if (sound) activeClipMode = TAB5_EVP_IDLE;
         mediaError = "The card is busy. Try again.";
+    }
+}
+
+void startCachedPlayback(tab5_evp_mode_t clipMode) {
+    if (!cachedSound.samples || !cachedSound.count) return;
+    mediaError = nullptr;
+    const bool ok = clipMode == TAB5_EVP_PLAY_NORMAL
+        ? tab5_audio_play_clip(cachedSound.samples.get(), cachedSound.count)
+        : tab5_audio_play_clip_mode(cachedSound.samples.get(), cachedSound.count, clipMode);
+    if (!ok) {
+        activeClipMode = TAB5_EVP_IDLE;
+        pendingSwitchMode = TAB5_EVP_IDLE;
+        playback = Playback::Idle;
+        mediaError = "Cannot play the sound clip. Try again.";
+    } else {
+        activeClipMode = clipMode;
+        pendingSwitchMode = TAB5_EVP_IDLE;
+        playback = Playback::Playing;
+    }
+    redraw = true;
+}
+
+void drawSoundControls(UiRect r, uint32_t at, bool primary) {
+    if (!soundExpanded || soundTargetAt != at) {
+        mediaButton(r, Action::Play, at, primary);
+        return;
+    }
+    constexpr tab5_evp_mode_t kModes[3] = {
+        TAB5_EVP_PLAY_NORMAL, TAB5_EVP_PLAY_HALF_SPEED, TAB5_EVP_PLAY_REVERSE
+    };
+    constexpr const char* kIdleLabels[3] = {"1x", "0.5x", "Reverse"};
+    constexpr const char* kStopLabels[3] = {"Stop 1x", "Stop 0.5x", "Stop Rev"};
+    const tab5_evp_mode_t busyMode =
+        playback == Playback::Switching ? pendingSwitchMode :
+        (playback == Playback::Playing || playback == Playback::LoadSound) ? activeClipMode :
+        TAB5_EVP_IDLE;
+    const int gap = r.w < 460 ? 8 : 12;
+    for (int i = 0; i < 3; ++i) {
+        const bool isActive = busyMode == kModes[i];
+        button(column(r, i, 3, gap), isActive ? kStopLabels[i] : kIdleLabels[i],
+               Action::PlayMode, int(kModes[i]), isActive ? Primary : Active);
     }
 }
 
 void pollMedia() {
     if (playback == Playback::Idle) return;
-    if (playback == Playback::Playing) {
+    if (playback == Playback::Switching) {
+        if (tab5_audio_clip_playing()) return;
+        const auto nextMode = pendingSwitchMode;
+        pendingSwitchMode = TAB5_EVP_IDLE;
+        playback = Playback::Idle;
+        if (nextMode != TAB5_EVP_IDLE && cachedSound.samples) {
+            startCachedPlayback(nextMode);
+            return;
+        }
+    } else if (playback == Playback::Playing) {
         if (tab5_audio_clip_playing()) return;
         if (tab5_audio_clip_failed()) mediaError = "The speaker stopped. Try again.";
+        activeClipMode = TAB5_EVP_IDLE;
     } else {
         const ReplayState state = capture::pollMedia(media);
         if (state == ReplayState::Loading) return;
@@ -190,13 +259,19 @@ void pollMedia() {
                 mode = Mode::Trails;
             }
         } else if (state != ReplayState::Ready || !media.samples) {
-            mediaError = "Cannot read the sound clip. Check the card.";
-        } else if (!tab5_audio_play_clip(media.samples.get(), media.count)) {
-            mediaError = "Cannot play the sound clip. Try again.";
-        } else {
-            // The audio worker owns a copy of the samples.
             media = {};
-            playback = Playback::Playing;
+            activeClipMode = TAB5_EVP_IDLE;
+            mediaError = "Cannot read the sound clip. Check the card.";
+        } else {
+            cachedSound = std::move(media);
+            media = {};
+            playback = Playback::Idle;
+            if (activeClipMode != TAB5_EVP_IDLE) {
+                const auto chosen = activeClipMode;
+                activeClipMode = TAB5_EVP_IDLE;
+                startCachedPlayback(chosen);
+                return;
+            }
             redraw = true;
             return;
         }
@@ -285,8 +360,8 @@ void stamp(char* out, unsigned at, bool date = false) {
     }
 }
 
-bool starred(int index) {
-    return stars[index / 8] & (1u << (index % 8));
+bool starredAt(uint32_t at) {
+    return capture::isStarred(at);
 }
 
 int sourceCount(uint16_t sources) {
@@ -295,16 +370,16 @@ int sourceCount(uint16_t sources) {
     return n;
 }
 
-bool accepts(int index, uint16_t sources) {
+bool accepts(const Finding& f) {
     switch (filter) {
         case All: return true;
-        case Sound: return sources & capture::Sound;
-        case Vibration: return sources & capture::Vibration;
-        case Motion: return sources & capture::Motion;
-        case Radio: return sources & RadioMask;
-        case PortA: return sources & PortMask;
-        case Linked: return sourceCount(sources) >= 2;
-        case Starred: return starred(index);
+        case Sound: return f.sources & capture::Sound;
+        case Vibration: return f.sources & capture::Vibration;
+        case Motion: return f.sources & capture::Motion;
+        case Radio: return f.sources & RadioMask;
+        case PortA: return f.sources & PortMask;
+        case Linked: return sourceCount(f.sources) >= 2;
+        case Starred: return starredAt(f.at);
         default: return false;
     }
 }
@@ -325,7 +400,7 @@ void applyFilter(Filter choice, int position = 0) {
         Finding f;
         if (!capture::finding(i, f)) continue;
         if (f.sources & PortMask) hasPortFindings = true;
-        if (accepts(i, f.sources)) {
+        if (accepts(f)) {
             matches[count++] = {(uint16_t)i, (uint16_t)f.at};
         }
     }
@@ -344,6 +419,9 @@ bool canDelete() {
 }
 
 void previewDelete(bool whole) {
+    if (const auto* gr = tab5_grove_ghost_get_state(); gr && gr->tripwire_armed) {
+        tab5_grove_ghost_arm_tripwire(false);
+    }
     const uint32_t at = whole ? capture::WholeSession : selected.at;
     if ((!whole && !count) || !canDelete() || !capture::previewDelete(run.id, at)) {
         libraryError("Cannot check the files. Tap Refresh.");
@@ -353,20 +431,6 @@ void previewDelete(bool whole) {
     view = View::Preview;
 }
 
-void updateStars() {
-    // Each later finding moves back one index when the card worker removes a finding.
-    const int total = capture::findingCount();
-    if (total < 0 || total >= capture::MaxFindings || unsigned(total + 1) != run.findings) {
-        memset(stars, 0, sizeof(stars));
-        return;
-    }
-    for (int i = matches[cursor].index; i <= total; ++i) {
-        const uint8_t mask = 1u << (i % 8);
-        if (i < total && starred(i + 1)) stars[i / 8] |= mask;
-        else stars[i / 8] &= ~mask;
-    }
-}
-
 void openSession(int index) {
     Session next;
     if (!capture::session(index, next) ||
@@ -374,7 +438,6 @@ void openSession(int index) {
         libraryError("Cannot open the session. Select Refresh.");
         return;
     }
-    if (run.id != next.id || next.id == UINT32_MAX) memset(stars, 0, sizeof(stars));
     sessionIndex = index;
     run = next;
     view = View::Open;
@@ -386,7 +449,6 @@ void pollCard() {
     redraw = true;
     if (status.error[0]) {
         if (view == View::Preview) capture::cancelDelete();
-        if (view == View::Deleting) memset(stars, 0, sizeof(stars));
         libraryError(status.error);
     } else if (view == View::Canceling) {
         view = View::Findings;
@@ -403,7 +465,6 @@ void pollCard() {
         confirmReady = false;
         confirmStart = tab5_hal_millis();
     } else if (view == View::Deleting && deletion.at == capture::WholeSession) {
-        memset(stars, 0, sizeof(stars));
         run = {};
         selected = {};
         count = firstSession = 0;
@@ -420,7 +481,9 @@ void pollCard() {
             return;
         }
         const bool removed = view == View::Deleting;
-        if (removed) updateStars();
+        if (removed && deletion.at != capture::WholeSession && starredAt(deletion.at)) {
+            capture::setStarred(deletion.at, false);
+        }
         run = next;
         if (!matches) {
             matches = (Match*)heap_caps_malloc(capture::MaxFindings * sizeof(Match),
@@ -485,9 +548,17 @@ void drawLibrary() {
         bm_hline(row.x, row.y + row.h - 1, row.w, g_pal.line);
         target(row, Action::Open, i);
     }
-    button(column(bar, 0, 3), "Previous page", Action::Page, firstSession - rows, firstSession ? Plain : Disabled);
-    button(column(bar, 1, 3), "Next page", Action::Page, end, end < sessions ? Plain : Disabled);
-    button(column(bar, 2, 3), "Refresh", Action::Refresh, 0, Primary);
+    if (sessions <= rows) {
+        button(column(bar, 0, 2), "Home", Action::Home);
+        button(column(bar, 1, 2), "Refresh", Action::Refresh, 0, Primary);
+    } else {
+        button(column(bar, 0, 4), "Home", Action::Home);
+        button(column(bar, 1, 4), port ? "Previous" : "Previous page", Action::Page,
+               firstSession - rows, firstSession ? Plain : Disabled);
+        button(column(bar, 2, 4), port ? "Next" : "Next page", Action::Page,
+               end, end < sessions ? Plain : Disabled);
+        button(column(bar, 3, 4), "Refresh", Action::Refresh, 0, Primary);
+    }
 }
 
 UiRect timelinePlot(UiRect area) {
@@ -544,8 +615,16 @@ void drawTimeline(UiRect area) {
 void portReadings(char (&out)[96], const Finding& f, uint16_t mask) {
     const uint16_t sensors = f.available & mask;
     out[0] = 0;
+    if (sensors & capture::Emf) {
+        if (fabsf(f.emfMg - roundf(f.emfMg)) >= 0.05f) {
+            snprintf(out, sizeof(out), "EMF %.1f mG", f.emfMg);
+        } else {
+            snprintf(out, sizeof(out), "EMF %.0f mG", f.emfMg);
+        }
+    }
     if (sensors & capture::Thermal) {
-        snprintf(out, sizeof(out), "U016 %.1f to %.1f C", f.coolC, f.warmC);
+        size_t n = strlen(out);
+        snprintf(out + n, sizeof(out) - n, "%sU016 %.1f to %.1f C", n ? "    " : "", f.coolC, f.warmC);
     }
     if (sensors & capture::Ncir) {
         size_t n = strlen(out);
@@ -589,10 +668,11 @@ void drawList(UiRect r) {
             if (names[0]) strcat(names, " + ");
             strcat(names, ch.name);
         }
+        if (f.sources & capture::Emf) strcat(names, names[0] ? " + EMF" : "EMF");
         if (f.sources & capture::Thermal) strcat(names, names[0] ? " + U016" : "U016");
         if (f.sources & capture::Ncir) strcat(names, names[0] ? " + U028" : "U028");
         if (f.sources & capture::Distance) strcat(names, names[0] ? " + ToF" : "ToF");
-        if (starred(matches[i].index)) {
+        if (starredAt(f.at)) {
             bm_draw_string(row.x + 26, y + 4, "*", g_pal.amber, bg, BM_FONT_40, BM_ALIGN_MID_CENTER);
         } else {
             ui_trace_icon(icon, row.x + 26, y, tint, bg);
@@ -664,8 +744,18 @@ void drawTraces(UiRect r) {
 
 const char* soundStatus() {
     if (mediaError) return mediaError;
-    if (playback == Playback::LoadSound) return "Loading the sound clip...";
-    if (playback == Playback::Playing) return "Playing the sound clip.";
+    if (playback == Playback::LoadSound) {
+        return activeClipMode == TAB5_EVP_IDLE
+            ? "Choose speed: 1x, 0.5x, or Reverse"
+            : "Loading the sound clip...";
+    }
+    if (playback == Playback::Playing || playback == Playback::Switching) {
+        const auto m = playback == Playback::Switching ? pendingSwitchMode : activeClipMode;
+        if (m == TAB5_EVP_PLAY_HALF_SPEED) return "Playing at 0.5x...";
+        if (m == TAB5_EVP_PLAY_REVERSE) return "Playing in Reverse...";
+        return "Playing at 1x...";
+    }
+    if (soundExpanded) return "Choose speed: 1x, 0.5x, or Reverse";
     return nullptr;
 }
 
@@ -705,7 +795,7 @@ void drawSession(int x, int y) {
 }
 
 void drawEvent(UiRect r) {
-    const bool saved = starred(matches[cursor].index);
+    const bool saved = starredAt(selected.at);
     char buf[96];
     const int n = sourceCount(selected.sources);
     snprintf(buf, sizeof(buf), "Finding %d of %d     /     %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
@@ -720,7 +810,7 @@ void drawEvent(UiRect r) {
     const UiRect first = box(r.x, top, r.w, h);
     const UiRect last = box(r.x, top + h + 12, r.w, h);
     if (selected.audio) {
-        mediaButton(first, Action::Play, selected.at, true);
+        drawSoundControls(first, selected.at, true);
     } else if (selected.available & capture::Sound) {
         label(r.x, first.y + h / 2 - 16, "Sound level only. No clip for this finding.", g_pal.text_primary, BM_FONT_24);
         label(r.x, first.y + h / 2 + 17, "Next time, tap Home > Options > Save sound clips > Apply.", g_pal.text_muted);
@@ -835,8 +925,9 @@ void drawDelete() {
     center(top + 164, whole ? "Other hunts stay on the card." :
                             "All sensor readings and other findings stay.", g_pal.text_muted);
     center(top + (port ? 248 : 216), "You cannot undo this change.", g_pal.alert);
+    confirmArea = column(bar, 1, 2);
     button(column(bar, 0, 2), "Cancel", Action::Cancel, 0, Primary);
-    button(column(bar, 1, 2), whole ? "Delete hunt" : "Delete finding", Action::Confirm, 0,
+    button(confirmArea, whole ? "Delete hunt" : "Delete finding", Action::Confirm, 0,
            confirmReady ? Warning : Disabled);
 }
 
@@ -935,8 +1026,14 @@ void drawReadings() {
     }
     if (valid) {
         const auto row = box(bar.x, port ? 1050 : 520, bar.w, port ? 92 : 78);
-        if (f.audio) mediaButton(column(row, 0, f.photo ? 2 : 1), Action::Play, second, true);
-        if (f.photo) mediaButton(column(row, f.audio ? 1 : 0, f.audio ? 2 : 1), Action::Photo, second, !f.audio);
+        if (f.audio && f.photo && port && soundExpanded && soundTargetAt == second) {
+            const int soundW = row.w * 63 / 100;
+            drawSoundControls(box(row.x, row.y, soundW, row.h), second, true);
+            mediaButton(box(row.x + soundW + 10, row.y, row.w - soundW - 10, row.h), Action::Photo, second, false);
+        } else {
+            if (f.audio) drawSoundControls(column(row, 0, f.photo ? 2 : 1), second, true);
+            if (f.photo) mediaButton(column(row, f.audio ? 1 : 0, f.audio ? 2 : 1), Action::Photo, second, !f.audio);
+        }
         if (!f.audio && !f.photo) {
             center(row.y + row.h / 2, f.available & capture::Sound ?
                    "Next time, tap Home > Options > Save sound clips > Apply." :
@@ -1305,7 +1402,7 @@ void timelineTap(UiRect area, int x) {
         selectFinding(nearest);
         view = View::Findings;
     } else if (run.elapsed) {
-        second = ui_clampi(at, 0, run.elapsed - 1);
+        second = (uint32_t)ui_clampi(at, 0, (int32_t)run.elapsed - 1);
         view = View::Readings;
     }
 }
@@ -1313,10 +1410,10 @@ void timelineTap(UiRect area, int x) {
 bool activate(const Target& item, int x) {
     redraw = true;
     int value = item.value;
-    const bool stop = playback == Playback::Playing || playback == Playback::LoadSound;
     const bool replayControl = item.action == Action::Mode || item.action == Action::Seek ||
                                item.action == Action::Position || item.action == Action::Pause;
-    if (!replayControl && (item.action != Action::Star || filter == Starred)) stopMedia();
+    const bool soundControl = item.action == Action::Play || item.action == Action::PlayMode;
+    if (!replayControl && !soundControl && (item.action != Action::Star || filter == Starred)) stopMedia();
     switch (item.action) {
         case Action::Delete:
             if (canDelete()) view = View::Delete;
@@ -1328,6 +1425,9 @@ bool activate(const Target& item, int x) {
             view = capture::status().loading ? View::Canceling : View::Findings;
             break;
         case Action::Confirm:
+            if (const auto* gr = tab5_grove_ghost_get_state(); gr && gr->tripwire_armed) {
+                tab5_grove_ghost_arm_tripwire(false);
+            }
             if (confirmReady && canDelete() && capture::confirmDelete(deletion.id, deletion.at)) {
                 view = View::Deleting;
             } else {
@@ -1336,8 +1436,52 @@ bool activate(const Target& item, int x) {
             }
             break;
         case Action::Play:
-            if (!stop) requestMedia(value, true);
+            if (soundExpanded && soundTargetAt == (uint32_t)value) {
+                stopMedia();
+            } else {
+                stopMedia();
+                soundExpanded = true;
+                soundTargetAt = (uint32_t)value;
+                requestMedia(value, true);
+            }
             break;
+        case Action::PlayMode: {
+            const auto chosen = static_cast<tab5_evp_mode_t>(value);
+            const auto currentBusy =
+                playback == Playback::Switching ? pendingSwitchMode :
+                (playback == Playback::Playing || playback == Playback::LoadSound) ? activeClipMode :
+                TAB5_EVP_IDLE;
+            mediaError = nullptr;
+            if (currentBusy == chosen && chosen != TAB5_EVP_IDLE) {
+                if (playback == Playback::LoadSound) activeClipMode = TAB5_EVP_IDLE;
+                else stopSoundPlaybackOnly();
+                break;
+            }
+            if (playback == Playback::LoadSound) {
+                activeClipMode = chosen;
+                break;
+            }
+            if (playback == Playback::Playing || playback == Playback::Switching || tab5_audio_clip_playing()) {
+                tab5_audio_stop_clip();
+                if (!tab5_audio_clip_playing()) {
+                    activeClipMode = TAB5_EVP_IDLE;
+                    pendingSwitchMode = TAB5_EVP_IDLE;
+                    playback = Playback::Idle;
+                    startCachedPlayback(chosen);
+                } else {
+                    pendingSwitchMode = chosen;
+                    playback = Playback::Switching;
+                }
+                break;
+            }
+            if (cachedSound.samples && cachedSound.count) {
+                startCachedPlayback(chosen);
+            } else if (soundExpanded && soundTargetAt != UINT32_MAX) {
+                activeClipMode = chosen;
+                requestMedia(soundTargetAt, true);
+            }
+            break;
+        }
         case Action::Photo:
             if (view != View::Photo) photoSource = view;
             view = View::Photo;
@@ -1354,9 +1498,10 @@ bool activate(const Target& item, int x) {
         case Action::Timeline: timelineTap(item.area, x); break;
         case Action::Select: selectFinding(value); break;
         case Action::Star: {
-            int index = matches[cursor].index;
-            stars[index / 8] ^= 1u << (index % 8);
-            if (filter == Starred) applyFilter(Starred, cursor);
+            if (count) {
+                capture::setStarred(selected.at, !starredAt(selected.at));
+                if (filter == Starred) applyFilter(Starred, cursor);
+            }
             break;
         }
         case Action::Readings:
@@ -1365,7 +1510,7 @@ bool activate(const Target& item, int x) {
             break;
         case Action::Findings: view = View::Findings; break;
         case Action::Shift:
-            second = ui_clampi((int)second + value, 0, run.elapsed - 1);
+            second = run.elapsed ? (uint32_t)ui_clampi((int32_t)second + value, 0, (int32_t)run.elapsed - 1) : 0u;
             break;
         case Action::Motion:
             view = View::Motion;
@@ -1403,11 +1548,26 @@ bool activate(const Target& item, int x) {
     }
     return false;
 }
+bool tappedAt(const UiRect& r, const tab5_touch_state_t* touch, int16_t pad, int16_t& out_x) {
+    if (!ui_rect_tapped(r, touch, pad)) return false;
+    for (uint8_t i = 0; i < TAB5_MAX_TOUCH_POINTS; ++i) {
+        const auto& pt = touch->points[i];
+        if (pt.valid && pt.just_pressed && r.contains_padded(pt.x, pt.y, pad)) {
+            out_x = pt.x;
+            return true;
+        }
+    }
+    out_x = touch->primary_x;
+    return true;
+}
 } // namespace
+
+bool ui_review_busy() {
+    return view == View::Deleting || view == View::Canceling;
+}
 
 void ui_review_close() {
     if (view == View::Preview || view == View::Confirm) capture::cancelDelete();
-    if (view == View::Deleting) memset(stars, 0, sizeof(stars));
     stopMedia();
     playing = false;
     seeking = false;
@@ -1428,24 +1588,37 @@ void ui_review_open(bool openLatest) {
 }
 
 bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
-    if (!touch || !touch->primary_down || touch->primary_just_pressed || full) seeking = false;
-    // Reject a second tap from the choice screen. Wait until the user releases the screen.
-    if (view == View::Confirm && !confirmReady && (!touch || !touch->primary_down) &&
+    if (full || !touch || !touch->primary_down) seeking = false;
+    // Reject a second tap from the choice screen. Wait until the user releases the confirm area.
+    if (view == View::Confirm && !confirmReady &&
+        !ui_rect_held(confirmArea, touch, nullptr, nullptr, 12) &&
         tab5_hal_millis() - confirmStart >= 500) {
         confirmReady = true;
         redraw = true;
     }
+    int16_t seekX = 0;
+    if (seeking) {
+        if (view == View::Motion && ui_rect_held(seekBar, touch, &seekX, nullptr, 24)) {
+            seek(seekX);
+        } else {
+            seeking = false;
+        }
+    }
     if (view == View::Scan || view == View::Open || view == View::Deleting || view == View::Canceling) {
         pollCard();
-    } else if (seeking) {
-        seek(touch->primary_x);
-    } else if (!redraw && !full && touch && touch->primary_just_pressed) {
-        for (int i = 0; i < targetCount; ++i) {
-            const auto& item = targets[i];
-            if (item.area.contains(touch->primary_x, touch->primary_y)) {
-                if (activate(item, touch->primary_x)) return true;
-                break;
+    } else if (!seeking && !redraw && !full && touch) {
+        int16_t tapX = 0;
+        bool handled = false;
+        for (int16_t pad : {int16_t(0), int16_t(4)}) {
+            for (int i = 0; i < targetCount; ++i) {
+                const auto& item = targets[i];
+                if (tappedAt(item.area, touch, pad, tapX)) {
+                    if (activate(item, tapX)) return true;
+                    handled = true;
+                    break;
+                }
             }
+            if (handled) break;
         }
     }
 
@@ -1513,12 +1686,12 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
 const char* ui_review_help(int page) {
     if (page < 0 || page > 3) return nullptr;
     if (view == View::Findings && page == 3 && canDelete()) {
-        return "Tap Delete to see the choices.\n"
-               "Delete finding keeps all sensor readings.\n"
-               "Delete hunt removes the log and all its files.\n"
-               "Check the time and counts before you confirm.\n"
-               "Tap Cancel to keep everything.\n"
-               "You cannot undo a deletion.";
+        return "Tap Delete to clean up practice files.\n"
+               "Delete finding removes just ONE clue\n"
+               "and keeps all other clues and readings!\n"
+               "Delete hunt removes the whole session.\n"
+               "Check the date and counts carefully.\n"
+               "Tap Cancel to keep everything safe!";
     }
     if (page > 2) return nullptr;
     switch (view) {
@@ -1526,92 +1699,93 @@ const char* ui_review_help(int page) {
         case View::Preview:
         case View::Confirm:
             if (page) return nullptr;
-            return "Delete finding removes one finding and its files.\n"
-                   "The sensor readings stay in the hunt log.\n"
-                   "Delete hunt removes the log and all its files.\n"
-                   "Check the date, time, and counts.\n"
-                   "Tap Cancel to keep everything.\n"
-                   "To confirm, tap the same delete option again.";
+            return "Delete finding removes one clue's files\n"
+                   "while keeping your hunt log intact!\n"
+                   "Delete hunt erases the entire session.\n"
+                   "Check the date, time, and file counts.\n"
+                   "Tap Cancel to keep every file safe.\n"
+                   "Wait a moment, then tap delete to confirm.";
         case View::Deleting:
         case View::Canceling:
             if (page) return nullptr;
-            return "Wait for the tablet to finish.\n"
-                   "Keep the card in the tablet.";
+            return "Hang tight while your Tab5 finishes!\n"
+                   "Keep the microSD card inside the slot.";
         case View::Scan:
         case View::Open:
         case View::Library:
             if (page) return nullptr;
-            return "Select a session on the microSD card.\n"
-                   "The newest session appears first.\n"
-                   "Each row shows the duration and finding count.\n"
-                   "If the clock failed, use the session number.\n"
-                   "Select Refresh to read the card again.";
+            return "Tap any saved hunt to inspect its clues!\n"
+                   "Your newest stakeout sits at the top.\n"
+                   "Each row shows hunt length and findings.\n"
+                   "Swapped cards? Tap Refresh to rescan!";
         case View::Findings:
-            if (page == 0) return "Tap a row to select a finding.\n"
-                                  "If the row shows Sound clip, tap Play sound.\n"
-                                  "To stop the clip, tap Stop sound.\n"
-                                  "A sound level alone has no clip.\n"
-                                  "For a saved picture, tap View photo.\n"
-                                  "Tap Motion replay to see the changes.";
-            if (page == 1) return "For your next capture, tap Home.\n"
-                                  "Tap Options.\n"
-                                  "Ask everyone before you record.\n"
-                                  "Turn on Save sound clips or Save photos.\n"
-                                  "Tap Apply. Check the space on the card.\n"
-                                  "These options apply to one capture.";
-            return "Tap a sensor to filter the findings.\n"
-                   "Tap 2+ sensors for simultaneous changes.\n"
-                   "Tap Star to mark a finding.\n"
-                   "Tap Starred to see the marked findings.\n"
-                   "Tap Timeline for graphs and diamonds.\n"
-                   "Tap All readings to check each second.";
+            if (page == 0) return "Tap any clue row to see what jumped!\n"
+                                  "Tap Play sound for 1x, 0.5x, or Reverse!\n"
+                                  "Close your eyes and listen before guessing!\n"
+                                  "Tap View photo to check for pets or lights.\n"
+                                  "Tap Motion replay for 2-second time travel!\n"
+                                  "Tap Star to bookmark your favorite clues.";
+            if (page == 1) return "Missing a photo or sound clip on a clue?\n"
+                                  "Before your next hunt, tap Home > Options.\n"
+                                  "Always ask everyone before you record!\n"
+                                  "Turn ON Save motion frames, Save photos,\n"
+                                  "and Save sound clips, then tap Apply.\n"
+                                  "Your choices stay until you change them!";
+            return "Tap 2+ sensors for your strongest proof!\n"
+                   "One table knock triggers Sound + Vibration.\n"
+                   "Tap Starred to see your bookmarked clues.\n"
+                   "Tap Timeline to jump along diamond pins!\n"
+                   "Tap All readings to check second by second.\n"
+                   "Optional Port A tab shows if an add-on ran.";
         case View::Photo:
             if (page) return nullptr;
-            return "The photo shows the saved camera image.\n"
-                   "The time matches the finding.\n"
-                   "The file path identifies the photo on the card.\n"
-                   "Tap Back to return to the previous screen.";
+            return "Here is the camera photo from that clue!\n"
+                   "Check the edges for shadows, pets, or hands.\n"
+                   "The card file path is shown underneath.\n"
+                   "Tap Back to return to your clue.";
         case View::Trends:
             if (page) return nullptr;
-            return "The timeline shows the peak score.\n"
-                   "Orange bars show gaps in the log.\n"
-                   "Tap a diamond to open a finding.\n"
-                   "Tap between diamonds to see readings.\n"
-                   "The center line marks the selected finding.\n"
-                   "Each graph covers eight seconds on each side.";
+            return "Diamonds mark every finding on the hunt!\n"
+                   "Tap any diamond to jump to that clue.\n"
+                   "Tap between diamonds to check quiet seconds.\n"
+                   "Orange bars mark any pause in the log.\n"
+                   "The center line marks the clue moment\n"
+                   "with 8 seconds of graph on each side!";
         case View::Readings:
-            if (page == 1) return "If you have a U016 thermal camera,\n"
-                                  "look for the coolest and warmest spots.\n"
-                                  "If you have a U028 non-contact infrared\n"
-                                  "(NCIR) thermometer, look for one spot.\n"
-                                  "Read the temperature in degrees Celsius (C).";
-            if (page == 2) return "If you have a U172 doorway sensor,\n"
-                                  "check the distance in millimeters (mm).\n"
-                                  "Time of flight (ToF) tells how long light\n"
-                                  "takes to reach an object and come back.\n"
-                                  "A shorter distance can mean a crossing.";
+            if (page == 1) return "Optional Port A thermal add-ons:\n"
+                                  "You need no Port A add-ons to hunt!\n"
+                                  "If you have an optional U016 thermal camera,\n"
+                                  "coolest and warmest spots show in Celsius.\n"
+                                  "If you have an optional U028 non-contact\n"
+                                  "infrared (NCIR) thermometer, read one spot.";
+            if (page == 2) return "Optional Port A doorway & EMF add-ons:\n"
+                                  "If you have an optional U172 doorway sensor,\n"
+                                  "distance shows in millimeters (mm).\n"
+                                  "Time of flight (ToF) times a light pulse!\n"
+                                  "A sudden drop means something crossed.\n"
+                                  "Optional EMF add-ons log milligauss (mG).";
             if (page) return nullptr;
-            return "Use the time buttons to move one second or minute.\n"
-                   "A dash means no reading.\n"
-                   "Radio changes use decibels (dB).\n"
-                   "Bluetooth Low Energy (BLE) uses radio.\n"
-                   "The sound level is relative.\n"
-                   "For a saved clip, tap Play sound.\n"
-                   "Select Findings to return to the list.";
+            return "Tap -1 s or +1 s to step through time!\n"
+                   "0 means calm. A dash means no data.\n"
+                   "Radio and Bluetooth Low Energy (BLE)\n"
+                   "changes are measured in decibels (dB).\n"
+                   "Brightness tracks lamps or headlights.\n"
+                   "Tap Play sound or View photo if saved.\n"
+                   "Tap Findings to return to your clue list.";
         case View::Motion:
-            if (page == 1) return "Tap Trails to see current and earlier changes.\n"
-                                  "Tap Camera to see the frames without trails.\n"
-                                  "Tap Photo to see one still image.\n"
-                                  "Tap Grid to see changes in brightness.\n"
-                                  "During a gap, the last image stays on screen.\n"
-                                  "Older hunts can have only a grid.";
+            if (page == 1) return "Trails paints orange on new movement\n"
+                                  "and glowing blue on the earlier path!\n"
+                                  "Tap Camera to inspect the clean room view.\n"
+                                  "Tap Grid to see the 24 x 14 sensor zones.\n"
+                                  "During any card pause, the last frame holds.\n"
+                                  "Older hunts may show a Grid replay only.";
             if (page) return nullptr;
-            return "Zero seconds marks the trigger.\n"
-                   "Drag the time bar to inspect any step.\n"
-                   "Select Before, At trigger, or After to stop.\n"
-                   "Tap Pause to stop. Tap Resume to continue.\n"
-                   "At the end, tap Replay to start again.\n"
-                   "Tap Findings to return to the list.";
+            return "Welcome to your 2-second time machine!\n"
+                   "0.00 s marks the exact trigger peak.\n"
+                   "Drag the scrub bar to inspect any frame!\n"
+                   "Tap Before, At trigger, or After to jump.\n"
+                   "Tap Pause to freeze, or Resume / Replay.\n"
+                   "Tap Findings to return to your clue list.";
     }
     return nullptr;
 }

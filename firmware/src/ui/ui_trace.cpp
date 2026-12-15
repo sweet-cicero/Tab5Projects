@@ -59,7 +59,7 @@ void settings(const tab5_touch_state_t* t, bool full) {
              timer ? "Choose a time from 1 minute to 24 hours." : "Ask everyone before you save photos or sound.",
              g_pal.text_muted);
         ui_draw_pill(cancel, "Cancel", g_pal.primary, false, BM_FONT_24);
-        ui_draw_button(apply, timer ? "Use timer" : "Apply", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_button(apply, timer ? "Use timer" : "Apply", g_pal.primary, g_pal.text_dark, BM_FONT_24);
     }
     if (timer) {
         const int old = draft;
@@ -165,7 +165,7 @@ void alertLimits(const tab5_touch_state_t* t, bool full) {
         text(x + 24, y + 37, "ALERT LIMITS", g_pal.text_primary, BM_FONT_24);
         ui_draw_pill(cancel, "Cancel", g_pal.primary, false, BM_FONT_24);
         ui_draw_pill(defaults, "Defaults", g_pal.primary, false, BM_FONT_24);
-        ui_draw_button(apply, "Apply", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_button(apply, "Apply", g_pal.primary, g_pal.text_dark, BM_FONT_24);
     }
     if (full || save || reset) {
         bm_fill_rect(x + 24, y + 57, 632, 36, g_pal.bg_panel);
@@ -216,7 +216,7 @@ void alertLimits(const tab5_touch_state_t* t, bool full) {
             if (enabled)
                 ui_draw_pill(r, label, g_pal.primary, false, BM_FONT_40);
             else
-                ui_draw_button(r, label, g_pal.bg_inset, g_pal.text_muted, false, BM_FONT_40);
+                ui_draw_button(r, label, g_pal.bg_inset, g_pal.text_muted, BM_FONT_40);
         };
         stepButton(minus, "-", value > low);
         stepButton(plus, "+", value < high);
@@ -235,12 +235,15 @@ void footer(const UiRect& r) {
     auto p = tab5_power_get_state();
     auto imu = tab5_imu_get_state();
     const auto live = capture::live();
-    char power[24] = "-- mW", temp[24] = "-- C", radio[48], wifi[8] = "--", ble[8] = "--";
+    char power[24] = "-- mW", temp[24] = "-- C", radio[48], wifi[8] = "--";
     if (p->ina226_available) snprintf(power, sizeof power, "%.0f mW", p->power_mw);
     if (imu->available) snprintf(temp, sizeof temp, "%.1f C", imu->temp_c);
     if (live.available & capture::Wifi) snprintf(wifi, sizeof wifi, "%u", live.wifiCount);
-    if (live.available & capture::Ble) snprintf(ble, sizeof ble, "%u", live.bleCount);
-    snprintf(radio, sizeof radio, "Wi-Fi %s  /  BLE %s", wifi, ble);
+    if (live.available & capture::Ble) {
+        snprintf(radio, sizeof radio, "Wi-Fi %s  /  BLE %u", wifi, (unsigned)live.bleCount);
+    } else {
+        snprintf(radio, sizeof radio, "Wi-Fi %s", wifi);
+    }
     bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_ink);
     bm_hline(r.x, r.y, r.w, g_pal.line);
     bm_hline(r.x, r.y + r.h - 1, r.w, g_pal.line);
@@ -250,7 +253,8 @@ void footer(const UiRect& r) {
     ui_trace_icon(TraceIcon::Temp, r.x + r.w / 4, y, g_pal.primary, g_pal.bg_ink);
     text(r.x + r.w / 4 + 24, y, temp, g_pal.text_primary);
     text(r.x + r.w * 45 / 100, y, radio, g_pal.text_primary);
-    bool sd = tab5_storage_get_state()->sd_mounted;
+    const auto status = capture::status();
+    const bool sd = tab5_storage_get_state()->sd_mounted && !status.error[0] && status.phase != capture::Phase::Error;
     ui_trace_icon(TraceIcon::Card, r.x + r.w - 112, y, sd ? g_pal.primary : g_pal.amber, g_pal.bg_ink);
     text(r.x + r.w - 88, y, sd ? "microSD" : "Check SD", sd ? g_pal.text_primary : g_pal.amber);
     ui_mark_rect_dirty(r);
@@ -278,6 +282,10 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     const UiRect latest = rect(x, y + 444, w, 76);
     auto state = capture::status();
     const auto selected = capture::options();
+    const bool card = tab5_storage_get_state()->sd_mounted;
+    const bool hasError = state.error[0] != '\0' || state.phase == capture::Phase::Error;
+    const bool cardReady = card && !hasError;
+    const bool dimmed = ui_is_dimmed();
     if (!armed) {
         if (ui_rect_tapped(timer, t, 0)) {
             draft = minutes ? minutes : 60;
@@ -301,15 +309,32 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             open_panel(TracePanel::Limits);
             return;
         }
-        if (ui_rect_tapped(latest, t, 0)) {
-            if (!tab5_storage_get_state()->sd_mounted && !state.loading) {
+        if (ui_rect_tapped(rect(mid, y + 14, w / 2, 54), t, 0) && !state.loading && !cardReady) {
+            capture::refresh();
+            tab5_audio_play_sfx(TAB5_SFX_CLICK);
+            ui_request_full_redraw();
+            return;
+        }
+        if (ui_rect_tapped(latest, t, 0) && !state.loading) {
+            if (!card) {
+                if (const auto* gr = tab5_grove_ghost_get_state(); gr && gr->tripwire_armed) {
+                    tab5_grove_ghost_arm_tripwire(false);
+                }
                 capture::testSensors();
                 ui_request_full_redraw();
-            } else
+            } else if (hasError) {
+                capture::refresh();
+                tab5_audio_play_sfx(TAB5_SFX_CLICK);
+                ui_request_full_redraw();
+            } else {
                 ui_trace_review(capture::sessionCount() > 0);
+            }
             return;
         }
         if (ui_rect_tapped(arm, t, 0) && !state.loading) {
+            if (const auto* gr = tab5_grove_ghost_get_state(); gr && gr->tripwire_armed) {
+                tab5_grove_ghost_arm_tripwire(false);
+            }
             capture::start(minutes * 60);
             ui_request_full_redraw();
             return;
@@ -325,10 +350,13 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     static int count = -1;
     static uint32_t elapsed, saved, findings;
     static uint16_t sources;
-    static bool loading, mediaFull, savingFrames;
+    static bool loading, mediaFull, savingFrames, lastCard, lastDim;
+    static char lastError[sizeof(state.error)];
     const int sessions = capture::sessionCount();
     const bool changed = full || phase != state.phase || loading != state.loading || count != sessions ||
-                         mediaFull != state.mediaFull || savingFrames != state.motionFrames;
+                         mediaFull != state.mediaFull || savingFrames != state.motionFrames ||
+                         card != lastCard || dimmed != lastDim ||
+                         strncmp(lastError, state.error, sizeof(lastError)) != 0;
     if (changed || now - lastDraw >= 1000) {
         footer(rect(area.x, area.y + area.h + 6, area.w, port ? 58 : 66));
         lastDraw = now;
@@ -380,6 +408,9 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     sources = state.available;
     findings = state.findings;
     saved = state.saved;
+    lastCard = card;
+    lastDim = dimmed;
+    memcpy(lastError, state.error, sizeof(lastError));
     bm_fill_rect(r.x, r.y, r.w, r.h, bg);
     bm_fill_rect(r.x, r.y, r.w, 3, accent);
     ui_mark_rect_dirty(r);
@@ -412,8 +443,8 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         }
         const bool saving = phase == capture::Phase::Stopping;
         const char* action = state.temporary ? "END TEST" : saving ? "SAVING" : "STOP AND SAVE";
-        ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, false, BM_FONT_24);
-        center(latest, "Tap to brighten the dim screen.", g_pal.text_muted);
+        ui_draw_button(arm, action, saving ? g_pal.text_muted : g_pal.amber, g_pal.text_dark, BM_FONT_24);
+        if (dimmed) center(latest, "Tap to brighten the dim screen.", g_pal.text_muted);
         if (changed) {
             bm_fill_rect(0, 78, g_fb_w, 70, g_pal.bg_topbar);
             center(rect(0, 78, g_fb_w, 70),
@@ -427,12 +458,11 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         return;
     }
 
-    const bool card = tab5_storage_get_state()->sd_mounted;
     text(x + w, y + 41,
-         loading ? "Reading card"
-         : card  ? "Card ready"
-                 : "Check card",
-         card ? g_pal.secondary : g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+         loading     ? "Reading card"
+         : cardReady ? "Card ready"
+                     : "Check card",
+         (!loading && cardReady) ? g_pal.secondary : g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     if (minutes)
         duration(mid, y + 100, minutes * 60, false);
     else {
@@ -452,24 +482,24 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     button(options, "Options", anyMedia, TraceIcon::Grid);
     button(limits, "Alert limits", false, TraceIcon::Pke);
     ui_draw_button(arm, loading ? "READING CARD" : "ARM ALL SENSORS", loading ? g_pal.text_muted : accent,
-                   g_pal.text_dark, false, BM_FONT_24);
-    bm_fill_circle(mid - 140, arm.y + 41, 9, g_pal.text_dark);
+                   g_pal.text_dark, BM_FONT_24);
+    if (!loading) bm_fill_circle(mid - 140, arm.y + 41, 9, g_pal.text_dark);
     bm_hline(x, latest.y, w, g_pal.line);
-    if (!card && !loading) {
+    if (loading) {
+        center(latest, "Reading card...", g_pal.text_muted);
+    } else if (!card) {
         ui_trace_icon(TraceIcon::Timer, x + 16, latest.y + 38, accent, bg);
         text(x + 42, latest.y + 38, "1 min test", fg);
         text(x + w - 34, latest.y + 38, "Memory only", g_pal.amber, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         ui_trace_icon(TraceIcon::Next, x + w - 10, latest.y + 38, accent, bg);
-    } else if (state.error[0]) {
-        center(latest, state.error, g_pal.amber,
-               bm_text_width(state.error, BM_FONT_18) > w ? BM_FONT_14 : BM_FONT_18);
+    } else if (hasError) {
+        const char* err = state.error[0] ? state.error : "Check the microSD card.";
+        center(rect(x, latest.y + 6, w, 34), err, g_pal.amber,
+               bm_text_width(err, BM_FONT_18) > w ? BM_FONT_14 : BM_FONT_18);
+        center(rect(x, latest.y + 38, w, 32), "Tap to check the card", accent, BM_FONT_18);
     } else {
         ui_trace_icon(TraceIcon::Folder, x + 16, latest.y + 38, accent, bg);
-        text(x + 48, latest.y + 38,
-             count  ? "Last capture"
-             : card ? "No captures yet"
-                    : "Tap to check the card",
-             fg);
+        text(x + 48, latest.y + 38, count ? "Last capture" : "No captures yet", fg);
         capture::Session recent{};
         if (count && capture::session(0, recent)) {
             snprintf(buf, sizeof buf, "%u found", unsigned(recent.findings));

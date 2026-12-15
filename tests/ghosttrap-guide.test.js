@@ -32,7 +32,7 @@ test('Each lesson explains its sensor names before using short forms.', () => {
     for (const [model, name] of Object.entries({
       U016: 'thermal camera', U172: 'doorway sensor', U028: 'non-contact infrared (NCIR) thermometer',
     })) {
-      if (text.includes(model)) assert.ok(text.includes('If you have a ' + model + ' ' + name), text);
+      if (text.includes(model)) assert.ok(text.includes('If you have an optional ' + model + ' ' + name), text);
     }
   }
   assert.deepEqual([...seen].sort(), Object.keys(terms).sort());
@@ -47,7 +47,7 @@ test('The tripod uses a screw. The magnetic sensor is optional.', () => {
     assert.doesNotMatch(page, /magnet/i);
   }
   assert.match(guidePages[1], /brass threaded socket on the\s+bottom edge beside the card slot/);
-  assert.match(ghostLore[8], /If you have a magnetic sensor,/);
+  assert.match(ghostLore[8], /If you have an optional magnetic sensor,/);
   assert.match(ghostLore[8], /Keep it away from magnets\./);
 });
 

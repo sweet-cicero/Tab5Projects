@@ -13,6 +13,7 @@ static struct {
     bool running, temporary, loading, pending, changed, failed, quiet, removedHunt;
     int confirmed;
     uint32_t removedAt = UINT32_MAX;
+    uint64_t starredMask = 0;
     capture::DeletePreview preview;
 } card;
 
@@ -35,6 +36,36 @@ static uint16_t screen[ScreenPixels + 2];
 uint16_t *bm_gfx_fb() { return screen + 1; }
 UiGhostPalette g_pal{};
 bool ui_is_night_red() { return false; }
+const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
+    static tab5_grove_ghost_state_t g{};
+    return &g;
+}
+void tab5_grove_ghost_arm_tripwire(bool) {}
+bool ui_rect_tapped(const UiRect &r, const tab5_touch_state_t *touch, int16_t pad) {
+    if (!touch) return false;
+    for (uint8_t i = 0; i < TAB5_MAX_TOUCH_POINTS; ++i) {
+        const auto &pt = touch->points[i];
+        if (pt.valid && pt.just_pressed && r.contains_padded(pt.x, pt.y, pad)) return true;
+    }
+    return touch->primary_just_pressed && r.contains_padded(touch->primary_x, touch->primary_y, pad);
+}
+bool ui_rect_held(const UiRect &r, const tab5_touch_state_t *touch, int16_t *out_x, int16_t *out_y, int16_t pad) {
+    if (!touch || !touch->primary_down) return false;
+    for (uint8_t i = 0; i < TAB5_MAX_TOUCH_POINTS; ++i) {
+        const auto &pt = touch->points[i];
+        if (pt.valid && pt.pressed && r.contains_padded(pt.x, pt.y, pad)) {
+            if (out_x) *out_x = pt.x;
+            if (out_y) *out_y = pt.y;
+            return true;
+        }
+    }
+    if (r.contains_padded(touch->primary_x, touch->primary_y, pad)) {
+        if (out_x) *out_x = touch->primary_x;
+        if (out_y) *out_y = touch->primary_y;
+        return true;
+    }
+    return false;
+}
 void ui_trace_icon(TraceIcon, int, int, uint16_t, uint16_t) {}
 uint32_t tab5_hal_millis() { return nowMs; }
 void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -57,7 +88,7 @@ int16_t bm_text_width(const char *s, BmFontId font) {
     constexpr int widths[] = {7, 9, 12, 21};
     return widths[font] * strlen(s);
 }
-void bm_draw_string(int16_t x, int16_t y, const char *text, uint16_t, uint16_t, BmFontId, BmTextAlign) {
+void bm_draw_string(int16_t x, int16_t y, const char *text, uint16_t, uint32_t, BmFontId, BmTextAlign) {
     assert(x >= 0 && y >= 0 && x < g_fb_w && y < g_fb_h);
     labels.emplace_back(text);
 }
@@ -142,9 +173,22 @@ bool reading(uint32_t at, Finding &out) {
     return true;
 }
 bool finding(int index, Finding &out) {
-    assert(index >= 0 && index < findingCount());
+    if (index < 0 || index >= findingCount()) return false;
     const uint32_t at = index * 8;
     return reading(at >= card.removedAt ? at + 8 : at, out);
+}
+bool isStarred(uint32_t at) {
+    if (card.loading || card.removedHunt || card.quiet || at == card.removedAt || at % 8) return false;
+    const uint32_t slot = at / 8;
+    return slot < 64 && (card.starredMask & (uint64_t(1) << slot)) != 0;
+}
+bool setStarred(uint32_t at, bool value) {
+    if (card.loading || card.removedHunt || card.quiet || at == card.removedAt || at % 8) return false;
+    const uint32_t slot = at / 8;
+    if (slot >= 64) return false;
+    if (value) card.starredMask |= (uint64_t(1) << slot);
+    else card.starredMask &= ~(uint64_t(1) << slot);
+    return true;
 }
 bool timeline(uint8_t out[320]) {
     memset(out, 5, 320);
@@ -195,7 +239,9 @@ ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
 
 static bool requestPending, requestAudio, rejectRequest, emptyPhoto, rejectClip, speakerActive, speakerFailed;
 static ReplayState cardResult;
-static int clipRequests, photoDraws;
+static int clipRequests, photoDraws, mediaRequests;
+static tab5_evp_mode_t lastClipMode = TAB5_EVP_IDLE;
+static bool holdStop;
 constexpr uint32_t SampleCount = 16000;
 constexpr uint16_t PhotoColor = 0x294d;
 void bm_blit_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *src) {
@@ -209,6 +255,7 @@ void bm_blit_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *
 namespace capture {
 bool requestMedia(uint32_t at, bool audio) {
     assert(at == 24);
+    ++mediaRequests;
     requestAudio = audio;
     requestPending = !rejectRequest;
     return requestPending;
@@ -234,15 +281,21 @@ ReplayState pollMedia(Media &out) {
 }
 } // namespace capture
 
-bool tab5_audio_play_clip(const int16_t *samples, uint32_t n) {
+bool tab5_audio_play_clip_mode(const int16_t *samples, uint32_t n, tab5_evp_mode_t playMode) {
     assert(samples && n == SampleCount && samples[0] == -130 && samples[n - 1] == 72);
+    assert(playMode == TAB5_EVP_PLAY_NORMAL || playMode == TAB5_EVP_PLAY_HALF_SPEED ||
+           playMode == TAB5_EVP_PLAY_REVERSE);
     ++clipRequests;
+    lastClipMode = playMode;
     speakerActive = !rejectClip;
     return speakerActive;
 }
+bool tab5_audio_play_clip(const int16_t *samples, uint32_t n) {
+    return tab5_audio_play_clip_mode(samples, n, TAB5_EVP_PLAY_NORMAL);
+}
 bool tab5_audio_clip_playing() { return speakerActive; }
 bool tab5_audio_clip_failed() { return speakerFailed; }
-void tab5_audio_stop_clip() { speakerActive = false; }
+void tab5_audio_stop_clip() { if (!holdStop) speakerActive = false; }
 
 static void tick(uint32_t ms = 10, int x = -1, int y = -1, bool drag = false, bool full = false) {
     labels.clear();
@@ -252,6 +305,10 @@ static void tick(uint32_t ms = 10, int x = -1, int y = -1, bool drag = false, bo
     touch.primary_just_pressed = touch.primary_down && !drag;
     touch.primary_x = x;
     touch.primary_y = y;
+    if (touch.primary_down) {
+        touch.count = 1;
+        touch.points[0] = {0, true, true, touch.primary_just_pressed, false, int16_t(x), int16_t(y), 12};
+    }
     assert(!ui_review_frame(&touch, full));
     assert(screen[0] == Guard && screen[ScreenPixels + 1] == Guard);
     for (int i = 0; i < targetCount; ++i) {
@@ -283,6 +340,11 @@ static void openLatest(bool legacy) {
     tick();
     tick();
     assert(view == View::Findings && count == capture::findingCount());
+}
+
+static bool starred(int index) {
+    capture::Finding f{};
+    return capture::finding(index, f) && capture::isStarred(f.at);
 }
 
 static void checkImage(uint16_t top, uint16_t bottom) {
@@ -398,10 +460,10 @@ static void checkReadings() {
     assert(contains("U028") && contains("29.4") && contains("3942 mm"));
     assert(std::string(ui_review_help(0)).find("Bluetooth Low Energy (BLE)") != std::string::npos);
     const std::string heat = ui_review_help(1);
-    assert(heat.find("If you have a U016 thermal camera") != std::string::npos);
-    assert(heat.find("If you have a U028 non-contact infrared") != std::string::npos);
+    assert(heat.find("If you have an optional U016 thermal camera") != std::string::npos);
+    assert(heat.find("If you have an optional U028 non-contact") != std::string::npos);
     const std::string door = ui_review_help(2);
-    assert(door.find("If you have a U172 doorway sensor") != std::string::npos);
+    assert(door.find("If you have an optional U172 doorway sensor") != std::string::npos);
     assert(door.find("Time of flight (ToF)") != std::string::npos);
     assert(!ui_review_help(3));
     tap(Action::Shift, 1);
@@ -604,45 +666,93 @@ static void checkSound() {
     const int before = clipRequests;
     cardResult = ReplayState::Loading;
     tap(Action::Play);
+    assert(contains("Choose speed: 1x, 0.5x, or Reverse"));
+    assert(findTarget(Action::PlayMode, TAB5_EVP_PLAY_NORMAL).w);
+    assert(findTarget(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED).w);
+    assert(findTarget(Action::PlayMode, TAB5_EVP_PLAY_REVERSE).w);
     tick();
     assert(requestPending && requestAudio && !speakerActive);
-    tap(Action::Play);
-    assert(!requestPending && clipRequests == before);
-    tap(Action::Play);
-    assert(requestPending);
+
+    // Selecting another finding while loading cancels and collapses back to Play sound.
     tap(Action::Select, 4);
     cardResult = ReplayState::Ready;
     tick();
     assert(!requestPending && clipRequests == before);
-    assert(!findTarget(Action::Play).w && !findTarget(Action::Photo).w);
+    assert(!findTarget(Action::Play).w && !findTarget(Action::PlayMode).w && !findTarget(Action::Photo).w);
     tap(Action::Select, 3);
+    assert(findTarget(Action::Play).w && !findTarget(Action::PlayMode).w);
 
+    // Card busy & card read error handling.
     rejectRequest = true;
     tap(Action::Play);
     assert(!requestPending && clipRequests == before && contains("card is busy"));
     rejectRequest = false;
-    finishRequest(Action::Play, ReplayState::Missing);
-    assert(clipRequests == before && contains("Cannot read the sound clip"));
+    cardResult = ReplayState::Loading;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    assert(requestPending && contains("Loading the sound clip"));
+    cardResult = ReplayState::Missing;
+    tick();
+    assert(!requestPending && clipRequests == before && contains("Cannot read the sound clip"));
+
+    // Speaker rejection handling when user selects 1x while clip loads.
     rejectClip = true;
-    finishRequest(Action::Play, ReplayState::Ready);
+    cardResult = ReplayState::Loading;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    assert(requestPending);
+    cardResult = ReplayState::Ready;
+    tick();
     assert(!speakerActive && clipRequests == before + 1 && contains("Cannot play the sound clip"));
     rejectClip = false;
-    finishRequest(Action::Play, ReplayState::Ready);
-    assert(speakerActive && contains("Stop sound"));
+
+    // Cached PSRAM clip is already retained! Tapping 1x, 0.5x, and Reverse must NOT re-read MicroSD!
+    const int readsBeforeModes = mediaRequests;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_NORMAL && clipRequests == before + 2);
+    assert(mediaRequests == readsBeforeModes && contains("Playing at 1x...") && contains("Stop 1x"));
+
+    // Switch directly from 1x to 0.5x while playing (synchronous stop).
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_HALF_SPEED && clipRequests == before + 3);
+    assert(mediaRequests == readsBeforeModes && contains("Playing at 0.5x...") && contains("Stop 0.5x"));
+
+    // Switch from 0.5x to Reverse while Core-0 worker takes a frame to finish Stopping -> Idle!
+    holdStop = true;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
+    assert(speakerActive && clipRequests == before + 3);
+    holdStop = false;
+    speakerActive = false;
+    tick();
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_REVERSE && clipRequests == before + 4);
+    assert(mediaRequests == readsBeforeModes && contains("Playing in Reverse...") && contains("Stop Rev"));
+
+    // Tapping active Stop Rev while Core-0 takes a frame to stop, then immediately tapping 0.5x must queue cleanly!
+    holdStop = true;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
+    assert(contains("Choose speed: 1x, 0.5x, or Reverse"));
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    holdStop = false;
+    speakerActive = false;
+    tick();
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_HALF_SPEED && clipRequests == before + 5);
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    assert(!speakerActive && contains("Choose speed: 1x, 0.5x, or Reverse"));
+
+    // Speaker failure during playback reports error cleanly.
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    assert(speakerActive);
     speakerActive = false;
     speakerFailed = true;
     tick();
     assert(contains("speaker stopped"));
     speakerFailed = false;
-    finishRequest(Action::Play, ReplayState::Ready);
-    assert(speakerActive);
-    tap(Action::Play);
-    assert(!speakerActive);
-    finishRequest(Action::Play, ReplayState::Ready);
-    assert(speakerActive);
+
+    // Switching to another finding stops playback, frees cached clip, and collapses back to Play sound.
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_HALF_SPEED);
     tap(Action::Select, 4);
     assert(!speakerActive);
     tap(Action::Select, 3);
+    assert(findTarget(Action::Play).w && !findTarget(Action::PlayMode).w);
 }
 
 static void checkPhoto() {
@@ -666,12 +776,16 @@ static void checkPhoto() {
     tap(Action::Back);
     assert(view == View::Readings && second == 24);
     finishRequest(Action::Play, ReplayState::Ready);
-    assert(speakerActive);
+    assert(findTarget(Action::PlayMode, TAB5_EVP_PLAY_REVERSE).w && findTarget(Action::Photo).w);
+    tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_REVERSE);
     tap(Action::Shift, 1);
     assert(!speakerActive);
     tap(Action::Shift, -1);
+    assert(findTarget(Action::Play).w && !findTarget(Action::PlayMode).w);
     finishRequest(Action::Play, ReplayState::Ready);
-    assert(speakerActive);
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_NORMAL);
     ui_review_close();
     assert(!speakerActive && !requestPending);
 }
@@ -705,6 +819,8 @@ static void checkDelete() {
     openLatest(false);
     tap(Action::Select, 3);
     finishRequest(Action::Play, ReplayState::Ready);
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    assert(speakerActive);
     tap(Action::Delete);
     assert(!speakerActive && view == View::Delete);
     tap(Action::DeleteFinding);
@@ -756,6 +872,7 @@ static void checkDelete() {
     card.failed = false;
 
     openLatest(false);
+    card.starredMask = 0;
     tap(Action::Select, 1);
     tap(Action::Star);
     tap(Action::Select, 4);

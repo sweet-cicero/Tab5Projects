@@ -7,10 +7,13 @@ firmware/.pio/
 *.bin
 *.map
 
-# Python & Node Caches
+# Python & Node Caches / Environments
 __pycache__/
 *.py[cod]
 *.pyc
+.venv/
+venv/
+node_modules/
 
 # Single-file review
 /mockups/dist/GhostTrap.html

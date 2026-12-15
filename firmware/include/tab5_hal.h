@@ -41,11 +41,12 @@ extern "C" {
 #define TAB5_ORIENT_CONTRACT_DEFINED 1
 /* Matches M5.Display.setRotation(0..3) on Tab5 Panel_ST7123 (native 720x1280): */
 typedef enum {
-    TAB5_ORIENT_PORTRAIT      = 0, /* 720 x 1280 */
-    TAB5_ORIENT_LANDSCAPE     = 1, /* 1280 x 720 (boot default when lying flat) */
-    TAB5_ORIENT_PORTRAIT_INV  = 2, /* 720 x 1280 (180 deg inverted) */
-    TAB5_ORIENT_LANDSCAPE_INV = 3  /* 1280 x 720 (180 deg inverted) */
+    TAB5_ORIENT_PORTRAIT      = 0, /* 720 x 1280 (camera TOP, USB-C BOTTOM) */
+    TAB5_ORIENT_LANDSCAPE     = 1, /* 1280 x 720 (camera LEFT, tripod socket TOP) */
+    TAB5_ORIENT_PORTRAIT_INV  = 2, /* 720 x 1280 (USB-C TOP, camera BOTTOM) */
+    TAB5_ORIENT_LANDSCAPE_INV = 3  /* 1280 x 720 (tripod socket BOTTOM, boot default when flat) */
 } tab5_orientation_t;
+#define TAB5_ORIENT_BOOT_DEFAULT TAB5_ORIENT_LANDSCAPE_INV
 #endif
 
 typedef struct {
@@ -98,25 +99,33 @@ typedef struct {
 #define TAB5_MAX_BLE_DEVICES        16
 
 typedef struct {
-    char    ssid[33];        /* Null-terminated Wi-Fi SSID */
-    int8_t  rssi;            /* Signal strength in dBm (e.g. -35..-92) */
-    uint8_t channel;         /* 2.4 GHz channel (1..14) */
-    uint8_t auth_mode;       /* Raw wifi_auth_mode_t value */
-    bool    encrypted;       /* False if open network, true if locked */
-    char    auth_name[12];   /* Human-readable label: "OPEN", "WPA2", "WPA3", "WPA2/3" */
+    char     ssid[33];        /* Null-terminated Wi-Fi SSID */
+    int8_t   rssi;            /* Signal strength in dBm (e.g. -35..-92) */
+    uint8_t  channel;         /* 2.4 GHz channel (1..14) */
+    uint8_t  auth_mode;       /* Raw wifi_auth_mode_t value */
+    bool     encrypted;       /* False if open network, true if locked */
+    char     auth_name[12];   /* Human-readable label: "OPEN", "WPA2", "WPA3", "WPA2/3" */
+    uint64_t bssid_key;       /* Packed BSSID (or SSID+channel hash when the BSSID is unknown) */
+    int8_t   delta_db;        /* Signed RSSI change vs the locked baseline (0 when unlocked/new) */
+    bool     is_new;          /* Visible now but absent when the baseline was locked */
 } tab5_wifi_ap_t;
 
 typedef struct {
-    char    name[32];        /* Advertised BLE device name (or "BLE Beacon") */
-    char    mac[18];         /* Formatted address "AA:BB:CC:DD:EE:FF" */
-    int8_t  rssi;            /* Signal strength in dBm */
-    float   est_distance_m;  /* Estimated proximity in meters from RSSI */
-    bool    has_name;        /* True if advertisement carried an explicit name */
+    char     name[32];        /* Advertised name, or "Brand 3F:1A" / "BLE-3F:1A" when unnamed */
+    char     mac[18];         /* Formatted address "AA:BB:CC:DD:EE:FF" */
+    int8_t   rssi;            /* Signal strength in dBm */
+    float    est_distance_m;  /* Estimated proximity in meters from RSSI */
+    bool     has_name;        /* True if advertisement carried an explicit name */
+    char     vendor[16];      /* Bluetooth SIG Company ID brand ("Apple", "Samsung", ...) or "" */
+    uint16_t company_id;      /* Raw little-endian Company ID (0xFFFF when not advertised) */
+    int8_t   delta_db;        /* Signed RSSI change vs the locked baseline (0 when unlocked/new) */
+    bool     is_new;          /* Visible now but absent when the baseline was locked */
 } tab5_ble_dev_t;
 
 typedef struct {
     bool           c6_power_on;                         /* PI4IOE2 P0 WLAN_PWR_EN state */
     bool           c6_link_ready;                       /* ESP-Hosted SDIO link active */
+    bool           ble_available;                       /* True only when C6 BLE VHCI controller synced */
     bool           using_fallback_demo;                 /* True if showing safe fallback beacons */
     bool           external_antenna;                    /* PI4IOE1 P0: false=Internal 3D, true=MMCX */
     bool           wifi_scanning;                       /* Background Wi-Fi scan in progress */
@@ -128,7 +137,41 @@ typedef struct {
     uint32_t       last_scan_ms;                        /* Timestamp (millis) of latest scan */
     uint32_t       scan_generation;                     /* Increments whenever scan results update */
     char           status_msg[64];                      /* Short human-readable radio status */
+    uint32_t       wifi_generation;                     /* Increments after every finished Wi-Fi scan */
+    uint32_t       ble_generation;                      /* Increments after every finished real BLE scan */
+    uint16_t       wifi_seen;                           /* APs heard in the last scan (before the 16 cap) */
+    uint16_t       ble_seen;                            /* BLE devices heard in the last scan (before the 16 cap) */
+    bool           baseline_annotated;                  /* delta_db / is_new filled from a locked baseline */
 } tab5_wireless_state_t;
+
+/* Bluetooth SIG Company ID (little-endian first 2 bytes of Manufacturer Specific Data) -> brand */
+static inline const char* tab5_ble_company_name(uint16_t company_id) {
+    switch (company_id) {
+        case 0x004C: return "Apple";
+        case 0x0075: return "Samsung";
+        case 0x00E0: return "Google";
+        case 0x0006: return "Microsoft";
+        case 0x012D: return "Sony";
+        case 0x0087: return "Garmin";
+        case 0x0059: return "Nordic";
+        case 0x02E5: return "Espressif";
+        case 0x067C: return "Tile";
+        case 0x0171: return "Amazon";
+        case 0x000F: return "Broadcom";
+        case 0x0157:
+        case 0x038F: return "Xiaomi";
+        case 0x009E: return "Bose";
+        case 0x0046: return "MediaTek";
+        case 0x000D: return "TI";
+        default:     return "";
+    }
+}
+
+/* Decode the 16-bit little-endian Company ID; 0xFFFF when fewer than 2 bytes were advertised */
+static inline uint16_t tab5_ble_company_id(const uint8_t* mfg_data, size_t len) {
+    if (!mfg_data || len < 2) return 0xFFFFu;
+    return (uint16_t)((uint16_t)mfg_data[0] | ((uint16_t)mfg_data[1] << 8));
+}
 
 /* ==========================================================================
  * 4. FRONT MIPI-CSI CAMERA (SC2356 / SC202CS 2MP + KID PIXEL FILTERS)
@@ -308,6 +351,7 @@ void                      tab5_imu_calibrate(void);
 
 /* Wireless Radar (ESP32-C6 Wi-Fi 6 + BLE 5) */
 const tab5_wireless_state_t* tab5_wireless_get_state(void);
+bool                         tab5_wireless_copy_state(tab5_wireless_state_t* out);
 void                         tab5_wireless_trigger_wifi_scan(void);
 void                         tab5_wireless_trigger_ble_scan(void);
 void                         tab5_wireless_trigger_full_scan(void);
@@ -322,6 +366,7 @@ bool                       tab5_camera_take_snapshot(void);
 float                      tab5_camera_get_motion_score(void); /* 0..100 motion % */
 uint32_t                   tab5_camera_trigger_evidence_snap(const char* tag); /* saves 160x90 PSRAM thumb + SD BMP */
 const uint16_t*            tab5_camera_get_evidence_thumb(uint8_t slot_0_3, char out_label[24]);
+const uint16_t*            tab5_camera_get_evidence_full(uint8_t slot_0_3);
 uint8_t                    tab5_camera_get_evidence_count(void);
 
 /* Dual-Mic Spectrum & Speaker Synth */
@@ -332,9 +377,19 @@ void                      tab5_audio_set_volume(uint8_t volume_0_255);
 uint8_t                   tab5_audio_get_volume(void);
 void                      tab5_audio_reset_claps(void);
 
-// Review copies up to five seconds of 16 kHz mono PCM before this call returns.
+/* EVP Recorder, Dual-Mic L/R Balance & Reverse/Half-Speed Playback */
+typedef enum {
+    TAB5_EVP_IDLE = 0,
+    TAB5_EVP_RECORDING,
+    TAB5_EVP_PLAY_NORMAL,
+    TAB5_EVP_PLAY_HALF_SPEED,
+    TAB5_EVP_PLAY_REVERSE
+} tab5_evp_mode_t;
+
+// Review copies up to ten minutes of 16 kHz mono PCM before this call returns.
 // A true result means the audio worker accepted the clip.
 bool tab5_audio_play_clip(const int16_t* samples, uint32_t count);
+bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode);
 void tab5_audio_stop_clip(void);
 // Playback includes the time in the queue and the return to microphone input.
 bool tab5_audio_clip_playing(void);
@@ -360,15 +415,6 @@ void                          tab5_rs485_send_ping(const char* message);
  * 7B. GHOSTBUSTER PKE METER, EVP RECORDER, SYNTH & GROVE PORT A SUITE
  * ========================================================================== */
 
-/* EVP Recorder, Dual-Mic L/R Balance & Reverse/Half-Speed Playback */
-typedef enum {
-    TAB5_EVP_IDLE = 0,
-    TAB5_EVP_RECORDING,
-    TAB5_EVP_PLAY_NORMAL,
-    TAB5_EVP_PLAY_HALF_SPEED,
-    TAB5_EVP_PLAY_REVERSE
-} tab5_evp_mode_t;
-
 typedef struct {
     tab5_evp_mode_t mode;
     bool     has_clip;
@@ -385,6 +431,10 @@ void tab5_evp_start_record(uint16_t duration_sec);
 void tab5_evp_play(tab5_evp_mode_t play_mode);
 void tab5_evp_stop(void);
 void tab5_evp_set_hp_monitor(bool enabled);
+int  tab5_evp_saved_count(void);
+bool tab5_evp_saved_name(int index, char out_name[40]);
+int  tab5_evp_selected_index(void);
+bool tab5_evp_select_saved(int index);
 
 /* Non-blocking Core-0 Ghost Audio Synth */
 void tab5_ghost_play_geiger_click(uint8_t level_1_5);
@@ -399,14 +449,31 @@ typedef struct {
     float   imu_temp_c;           /* BMI270 die temp °C */
     float   imu_temp_delta_c;
     bool    rf_baseline_locked;
-    float   rf_disturbance_db;    /* |RSSI - baseline| multipath delta dB */
+    float   rf_disturbance_db;    /* max(wifi_disturbance_db, ble_disturbance_db) */
     float   batt_drain_spike_mw;  /* Positive mW surge above baseline */
     uint8_t kii_level_0_5;        /* 0..5 K-II LED segments active */
     float   pke_index_0_100;      /* Combined 0..100 paranormal activity score */
+    /* Independent, truly-locked Wi-Fi (per BSSID) and BLE (per MAC) baselines */
+    bool    wifi_baseline_locked;
+    bool    ble_baseline_locked;
+    float   wifi_disturbance_db;  /* Smoothed excess |RSSI - locked baseline| over matched APs */
+    float   ble_disturbance_db;   /* Smoothed excess |RSSI - locked baseline| over matched BLE devices */
+    uint8_t wifi_new_count;       /* Visible APs absent when the baseline was locked */
+    uint8_t ble_new_count;        /* Visible BLE devices absent when the baseline was locked */
+    char    wifi_top_mover[32];   /* SSID with the largest |delta| ("" when none) */
+    int8_t  wifi_top_delta_db;    /* Signed delta of wifi_top_mover */
+    char    ble_top_mover[32];    /* BLE name/brand with the largest |delta| ("" when none) */
+    int8_t  ble_top_delta_db;     /* Signed delta of ble_top_mover */
 } tab5_ghost_sensors_t;
 
 const tab5_ghost_sensors_t* tab5_ghost_get_sensors(void);
 void tab5_ghost_lock_baselines(void);
+void tab5_ghost_reset_baselines(void);
+/* Per-entry lookups against the locked baselines (false when that baseline is not locked) */
+bool tab5_ghost_wifi_delta(uint64_t bssid_key, int8_t rssi, int8_t* out_delta_db, bool* out_is_new);
+bool tab5_ghost_ble_delta(const char* mac, int8_t rssi, int8_t* out_delta_db, bool* out_is_new);
+/* Fill delta_db / is_new on every row of a copied wireless snapshot */
+bool tab5_ghost_annotate_wireless(tab5_wireless_state_t* inout);
 
 /* Snap-In Grove Port A (GPIO 53=SDA, 54=SCL, +5V) Auto-Detect + Bench Sim */
 typedef enum {

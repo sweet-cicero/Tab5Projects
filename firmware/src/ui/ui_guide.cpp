@@ -17,7 +17,7 @@ constexpr Lesson lessons[] = {
     {Icon::Grid, "All readings"}, {Icon::Pke, "Alert limits"},  {Icon::Pke, "PKE Meter"},
     {Icon::Mic, "EVP Lab"},       {Icon::Camera, "Trap Cam"},   {Icon::Note, "Music Box"},
     {Icon::Radio, "RF & Drain"},  {Icon::Port, "Optional sensor"}, {Icon::Temp, "Optional U016 camera"},
-    {Icon::Port, "Optional U172 doorway sensor"}, {Icon::Temp, "Optional U028 thermometer"}, {Icon::Folder, "Review"}
+    {Icon::Port, "Optional U172 doorway sensor"}, {Icon::Temp, "Optional U028 thermometer"}, {Icon::Folder, "Optional Port A clue"}
 };
 
 constexpr Lesson reference(int n) {
@@ -65,7 +65,7 @@ struct Example {
     }
 
     void playSound(int left) const {
-        ui_draw_button(box(left, 299, 268, 66), "Play sound", g_pal.primary, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_button(box(left, 299, 268, 66), "Play sound", g_pal.primary, g_pal.text_dark, BM_FONT_24);
         bm_fill_triangle(x + left + 26, y + 319, x + left + 26, y + 345, x + left + 46, y + 332, g_pal.text_dark);
     }
 
@@ -139,7 +139,7 @@ void Example::home() const {
     text(259, 33, "Review");
     icon(Icon::Help, 425, 33);
     text(450, 33, "Help");
-    const char* names[] = {"Home", "Score", "Voice", "Music", "Camera", "Radio", "Port A"};
+    const char* names[] = {"Home", "PKE", "EVP", "Music", "Cam", "RF", "Port A"};
     for (int i = 0; i < 7; ++i) {
         const int cx = 39 + 78 * i;
         const auto color = i ? g_pal.text_primary : g_pal.primary;
@@ -577,7 +577,7 @@ void Example::draw(int lesson) const {
         icon(Icon::Night, 144, 142);
         text(180, 142, "TIME RUNNING", muted);
         text(275, 211, "01:08:16", blue, BM_FONT_40, BM_ALIGN_MID_CENTER);
-        ui_draw_button(box(0, 290, width, 76), "STOP AND SAVE", gold, g_pal.text_dark, false, BM_FONT_24);
+        ui_draw_button(box(0, 290, width, 76), "STOP AND SAVE", gold, g_pal.text_dark, BM_FONT_24);
         break;
     case 9:
         button(0, 0, 268, "Last capture");

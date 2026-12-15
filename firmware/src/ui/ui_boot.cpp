@@ -66,6 +66,7 @@ struct Scene {
     uint16_t* lightData = nullptr;
     Span* spans = nullptr;
     uint16_t* colors = nullptr;
+    bool lightTried = false;
 
     void release() {
         free(palette);
@@ -75,12 +76,14 @@ struct Scene {
         palette = nullptr;
         lightData = colors = nullptr;
         spans = nullptr;
+        lightTried = false;
     }
 
     ~Scene() { release(); }
 
     // Store the weighted foreground once per tint. Each pixel needs one index and five bits for the background weight.
     void cacheLight() {
+        lightTried = true;
         const auto* first = reinterpret_cast<const uint16_t*>(art + 8);
         size_t words = 1;
         for (auto* p = first; *p != 65535; p += 3 + 2 * p[2]) words += 3 + p[2];
@@ -89,7 +92,11 @@ struct Scene {
         // Keep the sequential light data in PSRAM. Leave SRAM for audio and USB.
         lightData = static_cast<uint16_t*>(heap_caps_malloc(words * sizeof(uint16_t),
                                                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-        if (!lightData) return;
+        if (!lightData) {
+            free(palette);
+            palette = nullptr;
+            return;
+        }
         memset(palette, 0, 2048 * sizeof(uint32_t));
         auto* out = lightData;
         for (auto* p = first; *p != 65535; p += 3 + 2 * p[2]) {
@@ -107,7 +114,9 @@ struct Scene {
                 }
                 if (probes == 2048 || !a || !tint) {
                     free(lightData);
+                    free(palette);
                     lightData = nullptr;
+                    palette = nullptr;
                     return;
                 }
                 palette[slot] = tint;
@@ -153,17 +162,20 @@ struct Scene {
         constexpr uint8_t dither[4][4] = {{0,4,1,5}, {6,2,7,3}, {1,5,0,4}, {7,3,6,2}};
         for (int y = 0; y < height; y += 4) {
             for (int x = 0; x < width; x += 4, rgb += 3) {
-                for (int j = 0; j < 4; ++j) {
+                for (int j = 0; j < 4 && y + j < height; ++j) {
                     auto* out = background + (y + j) * width + x;
-                    for (int i = 0; i < 4; ++i) {
+                    for (int i = 0; i < 4 && x + i < width; ++i) {
                         int step = dither[j][i];
-                        out[i] = BM_RGB565(rgb[0] + step, rgb[1] + step / 2, rgb[2] + step);
+                        uint8_t r = (uint8_t)std::min(255, (int)rgb[0] + step);
+                        uint8_t g = (uint8_t)std::min(255, (int)rgb[1] + step / 2);
+                        uint8_t b = (uint8_t)std::min(255, (int)rgb[2] + step);
+                        out[i] = BM_RGB565(r, g, b);
                     }
                 }
             }
         }
         title = reinterpret_cast<const uint16_t*>(rgb);
-        if (!palette) cacheLight();
+        if (!lightTried) cacheLight();
         cacheTitle();
         previous = -1;
     }
@@ -184,9 +196,12 @@ struct Scene {
         auto* fb = bm_gfx_fb();
         if (opening) {
             int first = std::max(0, head.x - 124), stop = std::min(width, head.x + 125);
-            tab5_fb_mark_dirty(first, head.y - 42, stop - first, 85);
-            for (int j = -42; j <= 42; ++j) {
-                int row = (head.y + j) * width;
+            int y0 = std::max(0, head.y - 42), y1 = std::min(height - 1, head.y + 42);
+            if (first >= stop || y0 > y1) return;
+            tab5_fb_mark_dirty(first, y0, stop - first, y1 - y0 + 1);
+            for (int yy = y0; yy <= y1; ++yy) {
+                int j = yy - head.y;
+                int row = yy * width;
                 if (erase) {
                     memcpy(fb + row + first, background + row + first, 2 * (stop - first));
                     continue;
@@ -208,7 +223,7 @@ struct Scene {
             int y = head.y + p[0] - 210, x = head.x + p[1] - 176, count = p[2];
             p += 3;
             int first = std::max(0, -x), stop = std::min(count, width - x);
-            if (first < stop) {
+            if (y >= 0 && y < height && first < stop) {
                 tab5_fb_mark_dirty(x + first, y, stop - first, 1);
                 int index = y * width + x + first;
                 auto* line = fb + index;
@@ -240,9 +255,12 @@ struct Scene {
         const int center = width / 2;
         auto* pixels = bm_gfx_fb();
         auto restore = [&](int x, int y, int w, int h) {
-            for (int j = y; j < y + h; ++j)
-                memcpy(pixels + width * j + x, background + width * j + x, 2 * w);
-            tab5_fb_mark_dirty(x, y, w, h);
+            int x0 = std::max(0, x), y0 = std::max(0, y);
+            int x1 = std::min(width, x + w), y1 = std::min(height, y + h);
+            if (x0 >= x1 || y0 >= y1) return;
+            for (int j = y0; j < y1; ++j)
+                memcpy(pixels + width * j + x0, background + width * j + x0, 2 * (x1 - x0));
+            tab5_fb_mark_dirty(x0, y0, x1 - x0, y1 - y0);
         };
         if (full) {
             memcpy(pixels, background, Surface * 2);
@@ -266,16 +284,20 @@ struct Scene {
             if (top || y > owner - 48) {
                 const bool word = top && abs(x - center) < 182;
                 const int offset = top ? (word ? -20 * (256 - rise) / 256 : 0) : 17 * (256 - fade) / 256;
+                const int ry = y + offset;
+                if (ry < 0 || ry >= height) continue;
                 const int opacity = top ? ease(phase(ms, 0, Impact)) : fade;
                 if (!opacity) continue;
+                const int x0 = std::max(0, x), x1 = std::min(width, x + n);
+                if (x0 >= x1) continue;
                 const bool changing = top ? previous < 460 || (ms >= Shine && previous < 2394 &&
                     x + n > center - 222 && x < center + 222) : previous < 2060;
                 if (!full && !changing && (previous >= Impact + Sweep ||
-                    abs(y + offset - last.y) > 210 || x + n <= last.x - 176 || x >= last.x + 176)) continue;
-                if (!full && changing) tab5_fb_mark_dirty(x, y + offset, n, 1);
-                auto* out = pixels + (y + offset) * width;
-                const auto* bg = background + (y + offset) * width;
-                for (int i = x; i < x + n; ++i) {
+                    abs(ry - last.y) > 210 || x + n <= last.x - 176 || x >= last.x + 176)) continue;
+                if (!full && changing) tab5_fb_mark_dirty(x0, ry, x1 - x0, 1);
+                auto* out = pixels + ry * width;
+                const auto* bg = background + ry * width;
+                for (int i = x0; i < x1; ++i) {
                     int distance = abs(i - center);
                     uint16_t color = src[i - x];
                     if (top && distance >= 222 && (distance - 222) * 256 > (portrait ? 122 : 322) * rise) continue;
@@ -290,13 +312,14 @@ struct Scene {
                 continue;
             }
 
+            if (y < 0 || y >= height) continue;
             const int cy = portrait ? (y < 640 ? 526 : 736) : 347;
             if (ms < Impact || cy > head.y) continue;
             const int edge = cy < head.y ? width + 300 : head.x - (y - cy) * 16 / 100;
             const int bias = 90 + (y - cy) * 55 / 100 + (portrait && cy == 736 ? 610 : 0);
             const int glint = shine * 1593 / 256 - bias;
             auto* out = pixels + y * width;
-            int first = x, stop = x + n;
+            int first = std::max(0, x), stop = std::min(width, x + n);
             if (!full && ms < Shine) {
                 // The outline only advances. Keep completed pixels except under the previous light.
                 stop = std::min(stop, edge + 111);
@@ -353,7 +376,8 @@ void ui_boot_run(void (*prepareHome)()) {
     }
     Scene scene{bg};
     scene.load();
-    auto orientation = tab5_display_get_orientation();
+    const auto startOrientation = tab5_display_get_orientation();
+    auto orientation = startOrientation;
     scene.draw(0);
     const int64_t start = esp_timer_get_time();
     tab5_audio_play_sfx(TAB5_SFX_POWERUP);
@@ -384,6 +408,7 @@ void ui_boot_run(void (*prepareHome)()) {
     while (esp_timer_get_time() - start < DurationUs) vTaskDelay(1);
     const int64_t ready = esp_timer_get_time();
     tab5_fb_present_dirty();
-    Serial.printf("[TRACE] Ice Cut title visible for %lld ms. Frames=%u. Home transfer=%lld us\n",
-                  (ready-start)/1000,frames,esp_timer_get_time()-ready);
+    Serial.printf("[TRACE] Ice Cut title visible for %lld ms. Frames=%u. Rot=%d->%d. Home transfer=%lld us\n",
+                  (ready - start) / 1000, frames, (int)startOrientation, (int)orientation,
+                  esp_timer_get_time() - ready);
 }

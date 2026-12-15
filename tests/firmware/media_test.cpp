@@ -275,8 +275,15 @@ static void checkMedia() {
     assert(requestMedia(4, false) && requestMedia(4, true));
     waitWorker();
     assert(pollMedia(clip) == ReplayState::Ready && clip.samples && !clip.pixels);
-    assert(clip.count > 2 && clip.count <= ClipSamples && clip.samples[0] == 0);
-    assert(clip.samples[clip.count - 2] == -12000 && clip.samples[clip.count - 1] == 12000);
+    assert(clip.count > 2 && clip.samples[0] == 0 && clip.samples[clip.count - 1] == 0);
+    bool sawPulse = false;
+    for (uint32_t i = 0; i + 1 < clip.count; ++i) {
+        if (clip.samples[i] == -12000 && clip.samples[i + 1] == 12000) {
+            sawPulse = true;
+            break;
+        }
+    }
+    assert(sawPulse);
     // A late result from the photo read must not overwrite the audio request.
     assert(requestMedia(4, false));
     duringRead = [] { assert(requestMedia(4, true)); };
@@ -333,7 +340,7 @@ static void checkMedia() {
             reject();
             fs::resize_file(path, 44);
             reject();
-            fs::resize_file(path, 44 + 2 * ClipSamples + 2);
+            fs::resize_file(path, MaxWavBytes + 2);
             reject();
             fs::remove(path);
             reject();
@@ -346,7 +353,7 @@ static void checkMedia() {
     waitWorker();
     assert(!duringRead && status().id != id && status().saved == 6);
     assert(pollMedia(photo) == ReplayState::Missing && !memcmp(image, photo.pixels.get(), sizeof(image)));
-    assert(clip.samples[clip.count - 1] == 12000);
+    assert(clip.samples[clip.count - 1] == 0);
 }
 
 // Preserve RGB1 playback coverage after the writer changes to variable-length recordings.

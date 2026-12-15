@@ -16,7 +16,6 @@
 #include "ui/ui_boot.h"
 
 extern uint32_t g_prof_pres_us;
-extern uint32_t g_prof_pres_c0_us;
 extern "C" void tab5_display_log_fb_health(uint32_t frame_num);
 
 static uint32_t s_last_heartbeat_ms = 0;
@@ -36,7 +35,9 @@ static uint64_t s_win_pres_us       = 0;
  *   'M'      : play Haunted Music-Box chime melody
  *   'E'      : record 2-second live 16 kHz EVP clip
  *   'V' / 'H': play back EVP clip in Reverse ('V') or 0.5x Half-Speed ('H')
- *   'P'      : fire Geiger click + trigger ESP32-C6 Wi-Fi RF scan */
+ *   'P'      : fire Geiger click + trigger ESP32-C6 Wi-Fi RF scan
+ *   'G'      : toggle Port A Grove Bench-Sim on/off
+ *   'C'      : set RX8130CE RTC clock (!GTCYYYY-MM-DD HH:MM:SS) */
 static void poll_serial_diag_commands(void) {
     static Tab5Command command;
     while (Serial.available() > 0) {
@@ -107,6 +108,28 @@ static void poll_serial_diag_commands(void) {
             tab5_grove_module_t mod = grv ? grv->active_module : TAB5_GROVE_MODULE_EMF;
             tab5_grove_ghost_set_sim(next_sim, mod);
             Serial.printf("[TAB5-DIAG] Toggled Grove Bench-Sim=%d\n", (int)next_sim);
+        } else if (ch == 'C' || ch == 'c') {
+            int yr = 0, mo = 0, dy = 0, hr = 0, mn = 0, sc = 0;
+            if (command.parseClock(yr, mo, dy, hr, mn, sc)) {
+                tab5_rtc_time_t t = {};
+                t.available = true;
+                t.year      = (uint16_t)yr;
+                t.month     = (uint8_t)mo;
+                t.day       = (uint8_t)dy;
+                t.hour      = (uint8_t)hr;
+                t.minute    = (uint8_t)mn;
+                t.second    = (uint8_t)sc;
+                bool ok = tab5_rtc_set_time(&t);
+                Serial.printf("[TAB5-DIAG] RTC set %04d-%02d-%02d %02d:%02d:%02d -> %s\n",
+                              yr, mo, dy, hr, mn, sc, ok ? "OK" : "FAILED");
+            } else {
+                const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
+                Serial.printf("[TAB5-DIAG] Usage: !GTCYYYY-MM-DD HH:MM:SS (current: %s %04u-%02u-%02u %02u:%02u:%02u)\n",
+                              (rtc && rtc->available) ? "VALID" : "UNSET",
+                              (unsigned)(rtc ? rtc->year : 0), (unsigned)(rtc ? rtc->month : 0),
+                              (unsigned)(rtc ? rtc->day : 0), (unsigned)(rtc ? rtc->hour : 0),
+                              (unsigned)(rtc ? rtc->minute : 0), (unsigned)(rtc ? rtc->second : 0));
+            }
         }
     }
 }

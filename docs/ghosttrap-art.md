@@ -6,7 +6,7 @@
 
 The [four thumbnails](../mockups/ghosttrap/assets) show the actual Home screens. The [app icon](../mockups/ghosttrap/assets/ghost.svg) and [control icons](../mockups/ghosttrap/icons.js) use SVG paths. The [graphs](../mockups/ghosttrap/signals.js) use the same sample buffer as the meter.
 
-The radio guide shows signal bars, a waveform, and two captions. The RF screen shows signal changes over time. The tripwire shows a distance scale. No screen estimates a source position from radio strength.
+The radio guide shows signal bars, a waveform, and two captions. The RF screen shows signal changes over time. The optional Port A tripwire (or built-in `Bench sim` preview) shows a distance scale. No screen estimates a source position from radio strength.
 
 ## Sensor inputs
 
@@ -22,7 +22,7 @@ The [capture model](../mockups/ghosttrap/capture.js) stores one row per second. 
 | Radio | 5.5 dB change | Check the timing of Wi-Fi scans. A delayed scan cannot locate a person. |
 | Power | Context only | Check power changes against screen and radio activity. |
 | Chip temperature | Context only | The chip can warm up while the tablet runs. |
-| Optional Port A | 40 mG change, below 15 °C, or below 1.8 m | Select one compatible sensor for the test. |
+| Optional Port A add-on | 40 mG change, below 15 °C, or below 1.8 m | Optional future add-on (not needed to start); select one compatible sensor or preview with `Bench sim`. |
 
 The simulator groups triggers less than eight seconds from the latest peak. The list shows the peak time and all contributing sensors. The **2+ sensors** filter shows changes in more than one input. The night example includes a possible bump and a change in room lighting. These labels describe test cases.
 
@@ -33,7 +33,7 @@ The [motion analyzer](../mockups/ghosttrap/motion.js) compares image brightness 
 - **Motion trail** shows the live camera picture with fading marks over recent changes. Without camera access, the browser shows a simulated grid.
 - **Motion only** uses a high-contrast mask.
 - **Red night** changes the display color. The camera still needs light.
-- **Thermal** uses a simulated Port A sensor.
+- **Thermal** uses `Bench sim` practice mode (or an optional Port A thermal add-on on Tab5).
 - **Live view** shows the current picture only during a local camera test.
 
 The local camera test checks brightness up to 15 times per second. A change in the same direction across more than 75% of the image can indicate an exposure change. The test excludes that frame from motion triggers. The test also flags low light.
@@ -52,11 +52,11 @@ The first 100 findings in each log can include a short grid replay. Later findin
 
 Each grid has 24 × 14 cells, a motion percentage and a brightness value. A missing grid stays empty.
 
-Manual marks use grids only. The browser saves the short grids in checkpoints and exports. A local camera log contains no camera pictures, audio or simulated Tab5 readings. To view a Tab5 recording from a microSD card, use the [offline motion viewer](../tools/motion-viewer.html).
+Manual marks use grids only. The browser saves the short grids in checkpoints and exports. A local camera log contains no camera pictures, audio or simulated Tab5 readings. To open a real Tab5 microSD hunt folder or `LOG.CSV` on a computer, use **Open Tab5 SD folder** / **Open log** in the browser review page or open `.RGB` / `.GRD` / `LOG.CSV` files in the [offline motion viewer](../tools/motion-viewer.html).
 
 ## Capture files
 
-The [ZIP writer](../mockups/ghosttrap/archive.js) uses the original time zone offset. Each row also has an elapsed time. The browser can read its own ZIP file or the enclosed JSON file. The browser does not extract media files during import.
+The [archive module](../mockups/ghosttrap/archive.js) reads both real Tab5 microSD hunt folders (`GT/000000XX/LOG.CSV` in `GT1`/`GT2`/`GT3` format, 24-bit `.BMP` photos, `.WAV` sound clips, 60-step 15 fps `.GRD` grids, `GTC2`/`RGB1` `.RGB` + `.RG1..RG8` color motion recordings, and card-root `EVP_*.WAV` / `EVID_*.BMP` files) and its own exported browser `session.json` / ZIP archives. Browser ZIP exports write 24-bit `.BMP` images and 60-step 15 fps grids matching the Tab5 format.
 
 | Path | Contents |
 | --- | --- |
@@ -64,10 +64,10 @@ The [ZIP writer](../mockups/ghosttrap/archive.js) uses the original time zone of
 | `readings.csv` | Timestamp, elapsed seconds, data status, and sensor values. A gap has empty readings. |
 | `events.csv` | Timestamp, sources, peak, star, test flag, optional file paths, and note |
 | `clips/*.wav` | Optional simulated five-second mono sound, 16 kHz, 16 bits per sample |
-| `frames/*.bmp` | Optional grayscale image of a simulated motion grid |
+| `frames/*.bmp` | Optional 24-bit color BMP image of a motion frame or snapshot |
 | `README.txt` | File descriptions |
 
-The simulated Tab5 row contains the PKE score, sound, vibration, motion, radio change, chip temperature, power, Wi-Fi count, BLE count, and Port A value. The CSV omits the last column when Port A has no sensor. The local camera row contains only changed area and brightness.
+The simulated Tab5 row contains the PKE score, sound, vibration, motion, radio change, chip temperature, power, Wi-Fi count, BLE count, and optional Port A value. The CSV omits the last column when optional Port A has no sensor. The local camera row contains only changed area and brightness.
 
 The browser saves checkpoints during Capture. It starts a new log every eight hours. A duration of zero means **Until I stop**. The simulator does not manufacture readings while the browser pauses sampling. **Night demo** and **Skip to end** explicitly generate example readings.
 

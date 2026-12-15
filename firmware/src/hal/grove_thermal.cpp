@@ -138,9 +138,11 @@ bool thermal_read_grid(tab5_grove_ghost_state_t& state, uint32_t now, float* war
     MLX90640_BadPixelsCorrection(calibration.outlierPixels, sensor.grid, chess, &calibration);
     sensor.last_frame = 0;
     if (!isfinite(ambient)) return false;
-    float minimum = sensor.grid[0], maximum = minimum;
-    for (float pixel : sensor.grid) {
-        if (!isfinite(pixel) || pixel < -40 || pixel > 300) return false;
+    float minimum = 300.0f, maximum = -40.0f;
+    for (float& pixel : sensor.grid) {
+        if (!isfinite(pixel)) return false;
+        if (pixel < -40.0f) pixel = -40.0f;
+        if (pixel > 300.0f) pixel = 300.0f;
         if (pixel < minimum) minimum = pixel;
         if (pixel > maximum) maximum = pixel;
     }

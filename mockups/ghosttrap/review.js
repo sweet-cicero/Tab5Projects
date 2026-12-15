@@ -8,13 +8,13 @@
   const reviewButton = name => document.querySelector('[data-review="' + name + '"]');
   const tablet = byId('tablet'), stage = byId('stage'), notes = byId('notes');
   const boot = byId('boot'), bootCanvas = boot.querySelector('canvas');
-  const help = Ghost.createHelp(tablet,s,session.cue);
+  const help = Ghost.createHelp(tablet, s, session.cue);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   const narrow = matchMedia('(max-aspect-ratio: 4/5)');
   const key = 'ghosttrap-review-v1';
   const review = { favorite: null, comments: {} };
   let cameraRequest = 0, pendingCamera = false;
-  let compare = false, expanded = false, bootStart = 0;
+  let compare = false, expanded = false, designsOpen = false, bootStart = 0;
   let feedbackTimer, noticeTimer, previousAction, soundRequest = 0;
   let lastFrame = 0, lastPlot = 0, motionTime = 0;
   let rotation = narrow.matches ? 90 : 0;
@@ -30,21 +30,45 @@
     el.textContent = text;
     el.hidden = false;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => el.hidden = true, 2550);
+    noticeTimer = setTimeout(() => { el.hidden = true; }, 2550);
   }
 
   function feedback(text) {
     const el = tablet.querySelector('.feedback');
+    if (!el) return;
     el.textContent = text;
     el.hidden = false;
     clearTimeout(feedbackTimer);
-    feedbackTimer = setTimeout(() => el.hidden = true, 2150);
+    feedbackTimer = setTimeout(() => {
+      const current = tablet.querySelector('.feedback');
+      if (current) current.hidden = true;
+    }, 2150);
+  }
+
+  function toggleDesigns(on = !designsOpen) {
+    designsOpen = on;
+    document.body.classList.toggle('show-concepts', designsOpen);
+    const btn = reviewButton('designs');
+    if (btn) btn.setAttribute('aria-pressed', String(designsOpen));
+    if (!designsOpen) {
+      if (compare) comparison(false);
+      if (s.design !== 3) {
+        s.design = 3;
+        currentConcept();
+      }
+    }
+    fit();
   }
 
   function chooseRoute() {
     const [design, id] = location.hash.slice(1).split('/');
     const index = concepts.findIndex(c => c.id === design);
     s.design = index < 0 ? 3 : index;
+    if (index >= 0 && index !== 3 && !designsOpen) {
+      designsOpen = true;
+      document.body.classList.add('show-concepts');
+      reviewButton('designs')?.setAttribute('aria-pressed', 'true');
+    }
     session.changeTool(tools.some(t => t.id === id) ? id : 'home');
   }
 
@@ -56,9 +80,9 @@
   }
 
   function picker() {
-    byId('concepts').innerHTML = concepts.map((item,i) => `
+    byId('concepts').innerHTML = concepts.map((item, i) => `
       <button class="choice" data-review="concept" data-index="${i}" style="--tint:${item.color}"
-          aria-label="${two(i+1)} ${item.name}" aria-current="${i === s.design}" title="${item.name} (${i+1})">
+          aria-label="${two(i + 1)} ${item.name}" aria-current="${i === s.design}" title="${item.name} (${i + 1})">
         <span class="mini"><img src="${Ghost.image(item.id + '-preview')}" alt=""></span>
         <span class="choice-text"><small>${two(i + 1)}</small>${item.name}</span>
         <span class="favorite-mark" ${review.favorite === i ? '' : 'hidden'}>${icon('star')}</span>
@@ -79,8 +103,8 @@
 
     const bench = byId('workbench');
     const tray = document.querySelector('.transport');
-    const arrow = document.querySelector('.pager').offsetWidth;
-    const gap = parseFloat(getComputedStyle(document.querySelector('.stage-area')).columnGap);
+    const arrow = designsOpen ? document.querySelector('.pager').offsetWidth : 0;
+    const gap = parseFloat(getComputedStyle(document.querySelector('.stage-area')).columnGap) || 0;
     const margin = expanded ? 0 : arrow ? 2 * (gap + arrow + 18) : 20;
     const maxWidth = Math.min(bench.clientWidth - margin, expanded ? Infinity : 1440);
     const maxHeight = bench.clientHeight - tray.offsetHeight;
@@ -92,20 +116,26 @@
     tablet.style.transform = 'scale(' + scale + ')';
     tray.style.width = Math.min(bench.clientWidth - 20, Math.max(innerWidth > 720 ? 698 : 370, w * scale)) + 'px';
     byId('dimensions').textContent = w + ' × ' + h + (rotation > 90 ? ' · ' + rotation + '°' : '');
-    byId('concepts').style.width = innerWidth > 720 ? Math.min(bench.clientWidth - 52, Math.max(855, w * scale), 1190) + 'px' : '';
+    if (designsOpen) {
+      byId('concepts').style.width = innerWidth > 720 ? Math.min(bench.clientWidth - 52, Math.max(855, w * scale), 1190) + 'px' : '';
+    }
   }
 
   function paint(force = false) {
     const { dirty, notice } = session.changes();
     // Keep the help topic list open while the live clock advances.
-    if (!force && dirty && s.helpOpen && s.captureView==='live' && tablet.querySelector('.page-live')) {
+    if (!force && dirty && s.helpOpen && s.captureView === 'live' && tablet.querySelector('.page-live')) {
       tablet.querySelector('.console').innerHTML = Ghost.captureScreen(s);
-      refresh(tablet,s);
+      refresh(tablet, s);
       drawPlots(tablet, s, reduced.matches ? 1.4 : motionTime);
     } else if (force || dirty) {
       const active = document.activeElement;
       const source = document.querySelector('.dimensions .demo');
-      source.textContent = s.webcam || (s.run?.camera && ['frame','detail','results','remove'].includes(s.captureView)) ? 'Local camera' : 'Simulation';
+      source.textContent = s.run?.tab5 && ['frame', 'detail', 'results', 'remove', 'image'].includes(s.captureView)
+        ? 'Tab5 microSD'
+        : s.webcam || (s.run?.camera && ['frame', 'detail', 'results', 'remove'].includes(s.captureView))
+        ? 'Local camera'
+        : concepts[s.design].name;
       const target = tablet.contains(active) ? [active.dataset.act, active.dataset.value] : null;
       const list = tablet.querySelector('.findings-list, .session-items');
       const scroll = list?.scrollTop || 0;
@@ -119,12 +149,12 @@
         const chosen = nextList.querySelector('[aria-pressed=true]');
         const rowBounds = chosen?.getBoundingClientRect();
         const listBounds = nextList.getBoundingClientRect();
-        if (chosen && (rowBounds.top<listBounds.top || rowBounds.bottom>listBounds.bottom)) {
-          chosen.scrollIntoView({block:'nearest'});
+        if (chosen && (rowBounds.top < listBounds.top || rowBounds.bottom > listBounds.bottom)) {
+          chosen.scrollIntoView({ block: 'nearest' });
         }
       }
       if (s.panel && !oldPanel) {
-        tablet.querySelector('[data-act="close"]').focus({ preventScroll: true });
+        tablet.querySelector('[data-act="close"]')?.focus({ preventScroll: true });
       } else if (oldPanel && !s.panel) {
         const trigger = tablet.querySelector('[data-act="' + previousAction + '"]');
         (trigger || tablet.querySelector('[data-act="evidence"]'))?.focus({ preventScroll: true });
@@ -141,7 +171,7 @@
 
   function currentConcept() {
     document.documentElement.style.setProperty('--highlight', concepts[s.design].color);
-    document.querySelectorAll('.choice').forEach((el,i) => el.setAttribute('aria-current', String(i === s.design)));
+    document.querySelectorAll('.choice').forEach((el, i) => el.setAttribute('aria-current', String(i === s.design)));
     byId('announce').textContent = concepts[s.design].name + ', ' + tools.find(t => t.id === s.tool).name;
     session.tick(0);
     paint(true);
@@ -151,14 +181,14 @@
   function updateCompare() {
     const grid = byId('comparison-grid');
     grid.replaceChildren();
-    concepts.forEach((c,i) => {
+    concepts.forEach((c, i) => {
       const item = document.createElement('div');
       item.className = 'compare-item';
       item.dataset.review = 'concept';
       item.dataset.index = String(i);
       item.style.setProperty('--tint', c.color);
       item.innerHTML = `<div class="mini compare-preview" inert aria-hidden="true"><div class="tablet"></div></div>
-        <button class="compare-open"><small>${two(i+1)}</small>${c.name}${icon('arrow')}</button>`;
+        <button class="compare-open"><small>${two(i + 1)}</small>${c.name}${icon('arrow')}</button>`;
       const preview = item.querySelector('.tablet');
       const sample = { ...s, design: i, portrait: false, panel: '', captureView: '', webcam: false };
       render(preview, sample);
@@ -179,7 +209,7 @@
     if (on) {
       if (!boot.hidden) endBoot();
       stopCamera();
-      if (s.listen) session.action('listen');
+      if (s.listen || s.soundMenu) session.action('listen');
       session.closePanel();
       session.stopTape();
       GhostSound.stop();
@@ -212,7 +242,7 @@
   async function sound(replayBoot = false) {
     const request = ++soundRequest;
     if (s.sound) {
-      if (s.listen) session.action('listen');
+      if (s.listen || s.soundMenu) session.action('listen');
       s.sound = false;
       GhostSound.disable();
     } else {
@@ -222,7 +252,7 @@
       s.sound = ready;
       if (replayBoot && s.captureView !== 'live') startBoot();
       else if (ready && !boot.hidden) startBoot();
-      else if (ready && !['record','idle'].includes(s.mode)) {
+      else if (ready && !['record', 'idle'].includes(s.mode)) {
         const mode = s.mode;
         session.stopTape();
         session.action('play', mode);
@@ -281,7 +311,7 @@
     const selected = review.favorite === s.design;
     reviewButton('favorite').setAttribute('aria-pressed', String(selected));
     reviewButton('favorite').lastElementChild.textContent = selected ? 'Favorite' : 'Mark as favorite';
-    document.querySelectorAll('.favorite-mark').forEach((el,i) => el.hidden = i !== review.favorite);
+    document.querySelectorAll('.favorite-mark').forEach((el, i) => { el.hidden = i !== review.favorite; });
   }
 
   function showNotes() {
@@ -295,29 +325,43 @@
   }
 
   function downloadNotes() {
-    const text = concepts.map((c,i) => [
-      two(i+1) + ' / ' + c.name + (i === review.favorite ? ' (Favorite)' : ''),
+    const text = concepts.map((c, i) => [
+      two(i + 1) + ' / ' + c.name + (i === review.favorite ? ' (Favorite)' : ''),
       review.comments[c.id] || 'No notes.',
     ].join('\n')).join('\n\n');
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob(['GhostTrap review\n\n',text,'\n'], { type: 'text/plain' }));
+    link.href = URL.createObjectURL(new Blob(['GhostTrap review\n\n', text, '\n'], { type: 'text/plain' }));
     link.download = 'GhostTrap-notes.txt';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1500);
   }
 
-  function reviewAction(name,index) {
+  function openPicker(pickerId) {
+    if (s.captureView === 'live') {
+      notify('Stop Capture before opening a saved hunt.');
+      return;
+    }
+    if (!boot.hidden) endBoot();
+    if (compare) comparison(false);
+    stopCamera();
+    byId(pickerId)?.click();
+  }
+
+  function reviewAction(name, index) {
     const keepGuide = help.guideOpen && (name === 'rotate' || name === 'expand');
     if (s.helpOpen && !keepGuide) help.close(false);
-    if (s.captureView === 'live' && ['boot','sound','compare'].includes(name)) {
-      notify('Capture is silent. Stop Capture to use this control.');
+    if (s.captureView === 'live' && ['boot', 'sound', 'compare', 'designs', 'open-sd', 'open-log'].includes(name)) {
+      notify('Capture is active. Stop Capture first to use this control.');
       return;
     }
     switch (name) {
+      case 'open-sd': openPicker('sd-picker'); break;
+      case 'open-log': openPicker('log-picker'); break;
+      case 'designs': toggleDesigns(); break;
       case 'guide': {
-        const guide=byId('review-guide');
-        const name=notes.open ? 'notes' : 'compare';
-        for (const section of guide.querySelectorAll('[data-view]')) section.hidden=section.dataset.view!==name;
+        const guide = byId('review-guide');
+        const sectionName = notes.open ? 'notes' : 'compare';
+        for (const section of guide.querySelectorAll('[data-view]')) section.hidden = section.dataset.view !== sectionName;
         guide.showModal();
         break;
       }
@@ -346,7 +390,7 @@
     pendingCamera = false;
     session.capture.interrupt();
     Ghost.motion.stop();
-    session.action('local','off');
+    session.action('local', 'off');
     session.tick(0);
     paint();
   }
@@ -362,12 +406,12 @@
     if (id !== cameraRequest) return;
     pendingCamera = false;
     if (!ready) { notify('Camera unavailable. Check camera permission or use Test motion.'); return; }
-    interact('local','on');
+    interact('local', 'on');
   }
 
   function downloadSession() {
     const link = document.createElement('a');
-    link.download = 'GhostTrap-' + new Date(s.run.start).toISOString().slice(0,19).replaceAll(':','-')+'Z.zip';
+    link.download = 'GhostTrap-' + new Date(s.run.start).toISOString().slice(0, 19).replaceAll(':', '-') + 'Z.zip';
     link.href = URL.createObjectURL(Ghost.archive(s.run));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 8000);
@@ -376,28 +420,49 @@
   byId('log-picker').addEventListener('change', async e => {
     const file = e.target.files[0];
     e.target.value = '';
-    if (!file || s.captureView !== 'list') return;
+    if (!file || s.captureView === 'live') return;
     try {
       const contents = await Ghost.openLog(file);
-      if (s.captureView !== 'list') return;
+      if (s.captureView === 'live') return;
+      session.closePanel();
       session.capture.importLog(contents);
       paint(true);
-    } catch { notify('Invalid file. Open a GhostTrap ZIP file or session.json.'); }
+    } catch {
+      notify('Invalid file. Open a Tab5 LOG.CSV, GhostTrap ZIP file, or session.json.');
+    }
+  });
+
+  byId('sd-picker').addEventListener('change', async e => {
+    const files = Array.from(e.target.files);
+    e.target.value = '';
+    if (!files.length || s.captureView === 'live') return;
+    try {
+      const bundle = await Ghost.openTab5Folder(files);
+      if (s.captureView === 'live') return;
+      session.closePanel();
+      session.capture.importFolder(bundle);
+      paint(true);
+    } catch (err) {
+      notify(err?.message || 'No Tab5 GhostTrap files were found in that folder.');
+    }
   });
 
   function interact(name, value) {
     if (name === 'help') { help.show(); session.cue('open'); return; }
     if (name === 'guide') { help.showGuide(); session.cue('open'); return; }
     if (name === 'webcam') { cameraTest(); return; }
-    if (['tool','sessions','home','demo'].includes(name) || (pendingCamera && name === 'setup')) stopCamera();
+    if (['tool', 'sessions', 'home', 'demo', 'testSensors'].includes(name) || (pendingCamera && name === 'setup')) stopCamera();
     if (name === 'download') { downloadSession(); return; }
-    if (name === 'import') { byId('log-picker').click(); return; }
-    if (name === 'listen' && !s.sound) {
+    if (name === 'import') { openPicker('log-picker'); return; }
+    if (name === 'importFolder') { openPicker('sd-picker'); return; }
+    if ((name === 'listenMode' || name === 'playRootEvp') && !s.sound) {
       const event = Ghost.matching(s)[s.cursor];
       // A different finding can become active while the browser starts audio.
       sound().then(() => {
-        if (s.sound && !s.listen && !compare && !document.hidden && s.captureView === 'results' &&
-            Ghost.matching(s)[s.cursor] === event) interact('listen');
+        if (s.sound && !s.listen && !compare && !document.hidden) {
+          if (name === 'playRootEvp' && s.captureView === 'list') interact('playRootEvp', value);
+          else if (name === 'listenMode' && s.captureView === 'results' && Ghost.matching(s)[s.cursor] === event) interact('listenMode', value);
+        }
       });
       return;
     }
@@ -428,7 +493,13 @@
     // Keep the slider in the document until the user releases it.
     const playing = s.replay;
     session.capture.action('seek', e.target.value);
-    if (playing) tablet.querySelector('[data-act="freeze"]').innerHTML = icon('play')+'<span>Replay</span>';
+    const freezeBtn = tablet.querySelector('[data-act="freeze"]');
+    if (freezeBtn) {
+      const maxIdx = Number(e.target.max) || 0;
+      const idx = Number(e.target.value) || 0;
+      const label = idx > 0 && idx < maxIdx ? 'Resume' : 'Replay';
+      if (playing || freezeBtn.textContent.trim() !== label) freezeBtn.innerHTML = icon('play') + '<span>' + label + '</span>';
+    }
     drawPlots(tablet, s, motionTime);
   });
   byId('compare-tool').addEventListener('change', e => {
@@ -441,25 +512,31 @@
   document.addEventListener('keydown', e => {
     if (notes.open || byId('review-guide').open || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     if (help.keydown(e)) return;
-    const key = e.key.toLowerCase();
-    if ((key === '?' || key === 'h') && !compare && boot.hidden) {
+    const keyName = e.key.toLowerCase();
+    if ((keyName === '?' || keyName === 'h') && !compare && boot.hidden) {
       e.preventDefault();
       interact('help');
       return;
     }
-    if (key === 'escape') {
+    if (keyName === 'escape') {
       if (compare) comparison(false);
       else if (s.panel) interact('close');
       else if (s.captureView === 'timer') interact('cancelTime');
+      else if (s.captureView === 'setup') interact('cancelOptions');
+      else if (s.captureView === 'limits') interact('cancelLimits');
+      else if (s.captureView === 'rootImage') interact('closeRootEvid');
+      else if (s.captureView === 'remove') interact('cancelDelete');
       else if (s.captureView === 'live') interact(s.asleep ? 'wake' : 'sleep');
-      else if (s.captureView) interact(['detail','frame','image','remove'].includes(s.captureView) ? 'return' : 'home');
+      else if (s.captureView) interact(['detail', 'frame', 'image'].includes(s.captureView) ? 'return' : 'home');
       else if (expanded) expand();
       return;
     }
     if (e.target.matches('input, textarea, select')) return;
-    const shortcut = { arrowleft: 'prev', arrowright: 'next', s: 'sound', c: 'compare', r: 'rotate', f: 'expand', b: 'boot', n: 'notes' }[key];
-    if (/^[1-4]$/.test(key)) select(Number(key) - 1);
-    else if (shortcut && !(compare && ['rotate','expand','boot'].includes(shortcut)) && !(expanded && shortcut === 'compare')) {
+    const shortcut = { arrowleft: 'prev', arrowright: 'next', s: 'sound', c: 'compare', r: 'rotate', f: 'expand', b: 'boot', n: 'notes' }[keyName];
+    if (designsOpen && /^[1-4]$/.test(keyName)) select(Number(keyName) - 1);
+    else if (shortcut) {
+      if (!designsOpen && ['prev', 'next', 'compare', 'notes'].includes(shortcut)) return;
+      if ((compare && ['rotate', 'expand', 'boot'].includes(shortcut)) || (expanded && shortcut === 'compare')) return;
       e.preventDefault();
       reviewAction(shortcut);
     }
@@ -486,7 +563,7 @@
     if (s.captureView !== 'live') lastFrame = 0;
     if (document.hidden) {
       stopCamera();
-      if (s.listen) session.action('listen');
+      if (s.listen || s.soundMenu) session.action('listen');
       session.capture.checkpoint();
       GhostSound.stop();
       if (s.mode !== 'record') session.stopTape();
@@ -508,7 +585,7 @@
   });
   window.addEventListener('resize', fit);
   new ResizeObserver(fit).observe(byId('workbench'));
-  document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
+  document.querySelectorAll('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
   byId('compare-tool').innerHTML = tools.map(t => '<option value="' + t.id + '">' + t.name + '</option>').join('');
   chooseRoute();
   picker();

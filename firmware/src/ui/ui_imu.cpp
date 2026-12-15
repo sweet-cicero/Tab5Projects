@@ -4,6 +4,7 @@
  */
 
 #include "ui_trace.h"
+#include "tab5_capture.h"
 
 enum MusicBoxState { MBOX_DISARMED, MBOX_COUNTDOWN, MBOX_ARMED, MBOX_TRIGGERED };
 
@@ -105,15 +106,20 @@ static void draw_levels(const SeismoLayout& l) {
     }
 }
 
-static void draw_trigger(const SeismoLayout& l, bool available) {
+static void draw_trigger(const SeismoLayout& l, bool available, bool sd_busy) {
     const UiRect& panel = l.controls;
     const char* button = "Arm music box";
     const char* state = "Ready";
     uint16_t color = g_pal.primary;
     char countdown[20];
+    const bool enabled = available && (s_mbox_state != MBOX_DISARMED || !sd_busy);
     if (!available) {
         button = "Sensor unavailable";
         state = "Offline";
+        color = g_pal.text_muted;
+    } else if (s_mbox_state == MBOX_DISARMED && sd_busy) {
+        button = capture::active() ? "Capture in progress" : "Card busy";
+        state = "Busy";
         color = g_pal.text_muted;
     } else if (s_mbox_state == MBOX_COUNTDOWN) {
         snprintf(countdown, sizeof(countdown), "Arms in %d s", (int)ceilf(s_state_timer));
@@ -129,8 +135,8 @@ static void draw_trigger(const SeismoLayout& l, bool available) {
     bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_panel);
     bm_draw_string(r.x + r.w, r.y + 22, state, color, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_RIGHT);
     ui_mark_rect_dirty(r);
-    ui_draw_button(l.arm, button, available ? color : g_pal.bg_track,
-                   available ? g_pal.text_dark : color, false, BM_FONT_24);
+    ui_draw_button(l.arm, button, enabled ? color : g_pal.bg_track,
+                   enabled ? g_pal.text_dark : g_pal.text_muted, BM_FONT_24);
     ui_mark_rect_dirty(l.arm);
 }
 
@@ -159,10 +165,15 @@ void ui_seismo_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
         }
     }
 
+    const bool sd_busy = capture::active() || capture::status().loading;
+    static bool s_last_sd_busy;
+    bool busy_changed = sd_busy != s_last_sd_busy;
+    s_last_sd_busy = sd_busy;
+
     if (!available) {
         s_mbox_state = MBOX_DISARMED;
         s_state_timer = 0;
-    } else if (ui_rect_tapped(l.arm, touch)) {
+    } else if (ui_rect_tapped(l.arm, touch) && (s_mbox_state != MBOX_DISARMED || !sd_busy)) {
         bool arm = s_mbox_state == MBOX_DISARMED;
         s_mbox_state = arm ? MBOX_COUNTDOWN : MBOX_DISARMED;
         s_state_timer = arm ? 3.f : 0.f;
@@ -181,7 +192,7 @@ void ui_seismo_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
         s_state_timer = 3.6f;
         ++s_trigger_count;
         tab5_ghost_play_music_box();
-        if (cam && cam->sensor_detected) tab5_camera_trigger_evidence_snap("MUSIC_BOX");
+        if (!sd_busy && cam && cam->sensor_detected) tab5_camera_trigger_evidence_snap("MUSIC_BOX");
     }
 
     if (ui_rect_tapped(l.chime, touch)) tab5_ghost_play_music_box();
@@ -231,9 +242,9 @@ void ui_seismo_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
         s_wiper_x = 0;
         ui_mark_rect_dirty(l.plot);
     }
-    if (full_redraw || sensor_changed || old_state != s_mbox_state ||
+    if (full_redraw || sensor_changed || busy_changed || old_state != s_mbox_state ||
         (s_mbox_state == MBOX_COUNTDOWN && old_sec != (int)ceilf(s_state_timer))) {
-        draw_trigger(l, available);
+        draw_trigger(l, available, sd_busy);
     }
     char buf[24];
     if (full_redraw || value != s_drawn_mg) {

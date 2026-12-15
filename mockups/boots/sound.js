@@ -13,7 +13,7 @@
   async function play(ms = 0) {
     stop();
     const request = version;
-    if (ms >= 3000) return false;
+    if (ms >= 3000) return true;
     try {
       cue.currentTime = Math.max(ms, 0) / 1000;
       await cue.play();

@@ -1,4 +1,5 @@
 #include "gtx_protocol.h"
+#include "gtx_capture_bridge.h"
 #include "tab5_serial.h"
 #include "ui_usb_banner.h"
 
@@ -32,6 +33,8 @@ static int g_full_redraw_calls = 0;
 static int g_dirty_calls = 0;
 static int g_sfx_calls = 0;
 static int g_cancel_cb_calls = 0;
+static int g_del_confirm_cb_calls = 0;
+static int g_del_cancel_cb_calls = 0;
 
 void ui_request_full_redraw(void) { ++g_full_redraw_calls; }
 void tab5_audio_play_sfx(tab5_sfx_t) { ++g_sfx_calls; }
@@ -392,7 +395,8 @@ static void test_end_to_end_fs() {
         auto r = run_cmd(eng, "!GTX 1 HELLO 99", dev);
         assert(r.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Error));
         assert(r.hdr.status == static_cast<uint8_t>(gtx::Status::UnsupportedVer));
-        assert(r.hdr.req_id == 1u && r.hdr.arg0 == 1u && r.hdr.arg1 == 99u);
+        assert(r.hdr.proto_ver == 1u);
+        assert(r.hdr.req_id == 1u && r.hdr.arg0 == 2u && r.hdr.arg1 == 99u);
         assert(!eng.session_connected());
 
         auto r2 = run_cmd(eng, "!GTX", dev);
@@ -407,6 +411,7 @@ static void test_end_to_end_fs() {
 
         /* Shorthand HELLO (req_id=0) & explicit HELLO 1 */
         auto h0 = run_cmd(eng, "!GTX HELLO", dev);
+        assert(h0.hdr.proto_ver == 1u);
         assert(h0.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Hello));
         assert(h0.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
         assert(h0.hdr.req_id == 0u && h0.hdr.arg0 == 1u && h0.hdr.arg1 == 4096u);
@@ -415,7 +420,7 @@ static void test_end_to_end_fs() {
         assert(h0.text().find("device=GhostTrap-Tab5\n") != std::string::npos);
         assert(h0.text().find("id=TAB5-AABBCCDDEEFF\n") != std::string::npos);
         assert(h0.text().find("max_chunk=4096\n") != std::string::npos);
-        assert(h0.text().find("caps=READONLY,RESUME,PAGINATE,CRC32\n") != std::string::npos);
+        assert(h0.text().find("caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2\n") != std::string::npos);
         assert(eng.session_connected());
         assert(eng.ui_snapshot().state == gtx::BannerState::Connected);
     }
@@ -801,7 +806,20 @@ static void test_end_to_end_fs() {
  * ========================================================================== */
 static void test_ui_usb_banner() {
     g_cancel_cb_calls = 0;
+    g_del_confirm_cb_calls = 0;
+    g_del_cancel_cb_calls = 0;
     ui_usb_banner_set_cancel_callback([]() { ++g_cancel_cb_calls; });
+    ui_usb_banner_set_delete_callbacks([]() { ++g_del_confirm_cb_calls; },
+                                       []() { ++g_del_cancel_cb_calls; });
+
+    const UiGhostPalette normal_pal = g_pal;
+    const UiGhostPalette night_pal{
+        BM_RGB565(0x0B, 0x02, 0x04), BM_RGB565(0x18, 0x04, 0x07), BM_RGB565(0x21, 0x06, 0x0A),
+        BM_RGB565(0x36, 0x0B, 0x12), BM_RGB565(0x06, 0x01, 0x02), BM_RGB565(0x2D, 0x09, 0x0F),
+        BM_RGB565(0x62, 0x15, 0x20), BM_RGB565(0xFF, 0xD4, 0xD8), BM_RGB565(0xC8, 0x64, 0x70),
+        BM_RGB565(0x10, 0x02, 0x03), BM_RGB565(0xFF, 0x2E, 0x44), BM_RGB565(0xFF, 0x70, 0x24),
+        BM_RGB565(0xFF, 0x9E, 0x18), BM_RGB565(0xFF, 0x48, 0x62)
+    };
 
     const struct { int16_t w, h; bool main; } modes[] = {
         {1280, 720, true},
@@ -821,6 +839,7 @@ static void test_ui_usb_banner() {
     for (const auto& m : modes) {
         g_fb_w = m.w;
         g_fb_h = m.h;
+        g_pal  = normal_pal;
         const UiRect r = ui_usb_banner_rect(m.main);
         assert(r.y >= UI_TOPBAR_H);
         assert(r.x >= 0 && r.x + r.w <= m.w);
@@ -874,16 +893,676 @@ static void test_ui_usb_banner() {
         t.primary_x = static_cast<int16_t>(r.x + 10);
         assert(!ui_usb_banner_touch(&t, m.main));
 
-        /* Hiding after visible requests a full redraw to clear underlying area */
+        /* Test v2 local confirmation modal in BOTH Normal & Red Night-Watch palettes */
+        for (int pal_idx = 0; pal_idx < 2; ++pal_idx) {
+            g_pal = (pal_idx == 0) ? normal_pal : night_pal;
+
+            const UiRect modal    = ui_usb_delete_modal_rect();
+            const UiRect m_cancel = ui_usb_delete_cancel_rect(modal);
+            const UiRect m_del    = ui_usb_delete_confirm_rect(modal);
+            assert(modal.y >= UI_TOPBAR_H);
+            assert(modal.x >= 0 && modal.x + modal.w <= m.w);
+            assert(modal.y + modal.h <= m.h);
+            assert(m_cancel.h >= 54 && m_del.h >= 54);
+            assert(m_cancel.x + m_cancel.w < m_del.x); /* Separated buttons */
+
+            UiUsbBannerSnapshot msnap{};
+            msnap.state                     = gtx::BannerState::Connected;
+            msnap.delete_modal.active       = true;
+            msnap.delete_modal.committing   = false;
+            msnap.delete_modal.hunt_id      = 1u;
+            msnap.delete_modal.elapsed_s    = 75u;
+            msnap.delete_modal.file_count   = 3u;
+            msnap.delete_modal.remaining_ms = 22400u;
+            msnap.delete_modal.total_ms     = 30000u;
+            ui_usb_banner_set_state(msnap);
+            assert(ui_usb_banner_modal_active());
+
+            g_drawn_strings.clear();
+            g_dirty_calls = 0;
+            ui_usb_banner_draw(false, m.main);
+            assert(g_dirty_calls == 1);
+            assert(has_drawn("Hunt #00000001"));
+            assert(has_drawn("01:15"));
+            assert(has_drawn("(75s)"));
+            assert(has_drawn("3 files"));
+            assert(has_drawn("Cancel"));
+            assert(has_drawn("Delete finding"));
+            assert(has_drawn("Auto-cancels in 23s"));
+            assert(!has_drawn("BAD_REQ") && !has_drawn("STALE"));
+
+            /* Taps outside modal are BLOCKED (consumed=true) without firing callbacks */
+            tab5_touch_state_t mt{};
+            mt.primary_just_pressed = true;
+            mt.primary_x = 10;
+            mt.primary_y = 10;
+            const int cb_c0 = g_del_cancel_cb_calls;
+            const int cb_d0 = g_del_confirm_cb_calls;
+            assert(ui_usb_banner_touch(&mt, m.main));
+            assert(g_del_cancel_cb_calls == cb_c0 && g_del_confirm_cb_calls == cb_d0);
+
+            /* Tap Cancel button */
+            mt.primary_x = static_cast<int16_t>(m_cancel.x + m_cancel.w / 2);
+            mt.primary_y = static_cast<int16_t>(m_cancel.y + m_cancel.h / 2);
+            assert(ui_usb_banner_touch(&mt, m.main));
+            assert(g_del_cancel_cb_calls == cb_c0 + 1);
+            assert(g_del_confirm_cb_calls == cb_d0);
+
+            /* Tap Delete finding button */
+            mt.primary_x = static_cast<int16_t>(m_del.x + m_del.w / 2);
+            mt.primary_y = static_cast<int16_t>(m_del.y + m_del.h / 2);
+            assert(ui_usb_banner_touch(&mt, m.main));
+            assert(g_del_confirm_cb_calls == cb_d0 + 1);
+
+            /* While committing, touches remain blocked and buttons do not re-fire */
+            msnap.delete_modal.committing = true;
+            ui_usb_banner_set_state(msnap);
+            g_drawn_strings.clear();
+            ui_usb_banner_draw(false, m.main);
+            assert(has_drawn("Deleting finding..."));
+            assert(ui_usb_banner_touch(&mt, m.main));
+            assert(g_del_confirm_cb_calls == cb_d0 + 1);
+        }
+        g_pal = normal_pal;
+
+        /* Closing modal & hiding banner requests a full redraw to clear underlying area */
         UiUsbBannerSnapshot hidden{};
         hidden.state = gtx::BannerState::Hidden;
         ui_usb_banner_set_state(hidden);
+        assert(!ui_usb_banner_modal_active());
         const int redraws_before = g_full_redraw_calls;
         g_drawn_strings.clear();
         ui_usb_banner_draw(false, m.main);
         assert(g_drawn_strings.empty());
-        assert(g_full_redraw_calls == redraws_before + 1);
+        assert(g_full_redraw_calls >= redraws_before + 1);
     }
+}
+
+/* ==========================================================================
+ * Test 6: Protocol v2 Negotiation, Strict Validation, Preconditions & Reset
+ * ========================================================================== */
+static std::string file_crc_upper_hex(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    assert(in.good());
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    char hex[12];
+    std::snprintf(hex, sizeof(hex), "%08X", unsigned(gtx::crc32(data.data(), data.size())));
+    return hex;
+}
+
+static void test_v2_negotiation_and_validation() {
+    const fs::path sd = fs::current_path() / "sim_sd_v2";
+    fs::remove_all(sd);
+    fs::create_directories(sd);
+
+    gtx::Engine eng;
+    bool mock_review_busy = false;
+    gtx::DeleteBackend bk{};
+    bk.ctx = &mock_review_busy;
+    bk.review_delete_busy = [](void* c) { return *static_cast<bool*>(c); };
+    eng.set_delete_backend(bk);
+
+    gtx::DeviceState dev{};
+    dev.sd_root       = sd.c_str();
+    dev.fw_version    = "1.1.0";
+    dev.device_id     = "TAB5-AABBCCDDEEFF";
+    dev.sd_mounted    = true;
+    dev.storage_epoch = 5;
+    dev.now_ms        = 1000;
+
+    /* Create disposable test hunts:
+     *   00000001: complete GT3 log with findings at 0, 2, 4 (6 s)
+     *   00000002: interrupted GT3 log (missing END\n)
+     *   00000003: damaged GT3 log (corrupted row CRC)
+     *   00000004: complete GT3 log with unrecovered LOG.BAK
+     *   00000005: complete GT3 log with unrecovered LOG.TMP
+     *   00000006: LOG.BAK only (missing LOG.CSV) */
+    write_file_str(sd / "GT/00000001/LOG.CSV", make_gt_log(3, 1, "2026-12-15 10:00:00", 6, 3, true));
+    write_file_str(sd / "GT/00000002/LOG.CSV", make_gt_log(3, 2, "2026-12-15 10:01:00", 6, 2, false));
+    {
+        std::string dmg = make_gt_log(3, 3, "2026-12-15 10:02:00", 4, 1, true);
+        size_t pos = dmg.find("1,31,0,");
+        assert(pos != std::string::npos);
+        dmg[pos + 5] = '9'; /* breaks row CRC */
+        write_file_str(sd / "GT/00000003/LOG.CSV", dmg);
+    }
+    write_file_str(sd / "GT/00000004/LOG.CSV", make_gt_log(3, 4, "2026-12-15 10:03:00", 6, 2, true));
+    write_file_str(sd / "GT/00000004/LOG.BAK", "old backup\n");
+    write_file_str(sd / "GT/00000005/LOG.CSV", make_gt_log(3, 5, "2026-12-15 10:04:00", 6, 2, true));
+    write_file_str(sd / "GT/00000005/LOG.TMP", "staging\n");
+    write_file_str(sd / "GT/00000006/LOG.BAK", make_gt_log(3, 6, "2026-12-15 10:05:00", 6, 2, true));
+
+    const std::string crc1 = file_crc_upper_hex(sd / "GT/00000001/LOG.CSV");
+    const std::string crc2 = file_crc_upper_hex(sd / "GT/00000002/LOG.CSV");
+    const std::string crc3 = file_crc_upper_hex(sd / "GT/00000003/LOG.CSV");
+    const std::string crc4 = file_crc_upper_hex(sd / "GT/00000004/LOG.CSV");
+    const std::string crc5 = file_crc_upper_hex(sd / "GT/00000005/LOG.CSV");
+
+    /* 1. v1 HELLO advertises DELETE_V2 and strictly refuses DEL_FINDING */
+    auto h1 = run_cmd(eng, "!GTX 1 HELLO 1", dev);
+    assert(h1.hdr.proto_ver == 1u && h1.hdr.arg0 == 1u && h1.hdr.arg1 == 4096u);
+    assert(h1.text().find("caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2\n") != std::string::npos);
+
+    char cmd[160];
+    std::snprintf(cmd, sizeof(cmd), "!GTX 50 DEL_FINDING 00000001 2 %s", crc1.c_str());
+    auto ref1 = run_cmd(eng, cmd, dev);
+    assert(ref1.hdr.proto_ver == 1u);
+    assert(ref1.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Error));
+    assert(ref1.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+    assert(ref1.hdr.req_id == 50u);
+    assert(ref1.text() == "BAD_REQ: DEL_FINDING requires protocol v2");
+
+    /* Unsupported versions in v1 leave version unchanged */
+    for (const char* bad_hello : {"!GTX 2 HELLO 0", "!GTX 3 HELLO 3", "!GTX 4 HELLO abc", "!GTX 5 HELLO -1"}) {
+        auto u = run_cmd(eng, bad_hello, dev);
+        assert(u.hdr.proto_ver == 1u && u.hdr.status == static_cast<uint8_t>(gtx::Status::UnsupportedVer));
+        assert(eng.negotiated_proto_ver() == 1u);
+    }
+
+    /* 2. Negotiate v2 (explicit req_id and shorthand) */
+    auto h2 = run_cmd(eng, "!GTX 10 HELLO 2", dev);
+    assert(h2.hdr.proto_ver == 2u && h2.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Hello));
+    assert(h2.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+    assert(h2.hdr.req_id == 10u && h2.hdr.arg0 == 2u && h2.hdr.arg1 == 4096u);
+    assert(h2.text().find("proto=2\n") != std::string::npos);
+    assert(h2.text().find("caps=RESUME,PAGINATE,CRC32,DELETE_V2\n") != std::string::npos);
+    assert(h2.text().find("READONLY") == std::string::npos);
+    assert(eng.negotiated_proto_ver() == 2u);
+
+    /* Shorthand !GTX HELLO 2 -> req_id=0 */
+    auto h2s = run_cmd(eng, "!GTX HELLO 2", dev);
+    assert(h2s.hdr.proto_ver == 2u && h2s.hdr.req_id == 0u && h2s.hdr.arg0 == 2u);
+
+    /* Unsupported versions in v2 keep version = 2 and reply with byte-4 = 2 */
+    for (const char* bad_hello : {"!GTX 11 HELLO 0", "!GTX 12 HELLO 3", "!GTX 13 HELLO v2"}) {
+        auto u = run_cmd(eng, bad_hello, dev);
+        assert(u.hdr.proto_ver == 2u && u.hdr.status == static_cast<uint8_t>(gtx::Status::UnsupportedVer));
+        assert(eng.negotiated_proto_ver() == 2u);
+    }
+
+    /* Subsequent v2 commands carry offset-4 byte = 2 */
+    auto st2 = run_cmd(eng, "!GTX 14 STATUS", dev);
+    assert(st2.hdr.proto_ver == 2u && st2.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+    auto ls2 = run_cmd(eng, "!GTX 15 LIST", dev);
+    assert(ls2.hdr.proto_ver == 2u && ls2.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+
+    /* 3. Strict argument validation rejections (all BAD_REQ with proto_ver = 2) */
+    std::string lower_crc = crc1;
+    for (char& ch : lower_crc) {
+        if (ch >= 'A' && ch <= 'F') ch = static_cast<char>(ch - 'A' + 'a');
+    }
+    if (lower_crc == crc1) lower_crc = "aabbccdd";
+
+    const std::vector<std::string> bad_del_cmds = {
+        "!GTX 20 DEL_FINDING",
+        "!GTX 21 DEL_FINDING 00000001 2",
+        "!GTX 22 DEL_FINDING 00000001 2 " + crc1 + " extra",
+        "!GTX 23 DEL_FINDING 00000000 2 " + crc1,
+        "!GTX 24 DEL_FINDING 0000001 2 " + crc1,
+        "!GTX 25 DEL_FINDING 000000001 2 " + crc1,
+        "!GTX 26 DEL_FINDING 4294967295 2 " + crc1,
+        "!GTX 27 DEL_FINDING ../00000001 2 " + crc1,
+        "!GTX 28 DEL_FINDING 00000001/LOG.CSV 2 " + crc1,
+        "!GTX 29 DEL_FINDING 0000000* 2 " + crc1,
+        "!GTX 30 DEL_FINDING 00000001 4294967295 " + crc1,  /* WholeSession rejected! */
+        "!GTX 31 DEL_FINDING 00000001 28800 " + crc1,       /* >= kMaxSessionPartSec */
+        "!GTX 32 DEL_FINDING 00000001 -1 " + crc1,
+        "!GTX 33 DEL_FINDING 00000001 +2 " + crc1,
+        "!GTX 34 DEL_FINDING 00000001 00002.WAV " + crc1,
+        "!GTX 35 DEL_FINDING 00000001 * " + crc1,
+        "!GTX 36 DEL_FINDING 00000001 2 " + lower_crc,      /* lowercase hex rejected! */
+        "!GTX 37 DEL_FINDING 00000001 2 1234567",
+        "!GTX 38 DEL_FINDING 00000001 2 123456789",
+        "!GTX 39 DEL_FINDING 00000001 2 0x12345678",
+        "!GTX 40 DEL_FINDING 00000001 2 ZZZZZZZZ",
+    };
+    for (const auto& c : bad_del_cmds) {
+        auto res = run_cmd(eng, c.c_str(), dev);
+        assert(res.hdr.proto_ver == 2u);
+        assert(res.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+    }
+
+    /* 4. Preconditions: active capture BUSY, local Review delete BUSY, missing SD NO_SD */
+    {
+        gtx::DeviceState cap = dev;
+        cap.capture_active = true;
+        auto b = run_cmd(eng, cmd, cap);
+        assert(b.hdr.proto_ver == 2u && b.hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+
+        mock_review_busy = true;
+        auto rb = run_cmd(eng, cmd, dev);
+        assert(rb.hdr.proto_ver == 2u && rb.hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+        mock_review_busy = false;
+
+        gtx::DeviceState nosd = dev;
+        nosd.sd_mounted = false;
+        auto ns = run_cmd(eng, cmd, nosd);
+        assert(ns.hdr.proto_ver == 2u && ns.hdr.status == static_cast<uint8_t>(gtx::Status::NoSd));
+    }
+
+    /* 5. Missing hunt / missing LOG.CSV -> NOT_FOUND; wrong CRC -> STALE */
+    {
+        auto nf1 = run_cmd(eng, "!GTX 60 DEL_FINDING 99999999 0 AABBCCDD", dev);
+        assert(nf1.hdr.proto_ver == 2u && nf1.hdr.status == static_cast<uint8_t>(gtx::Status::NotFound));
+
+        auto nf2 = run_cmd(eng, "!GTX 61 DEL_FINDING 00000006 0 AABBCCDD", dev);
+        assert(nf2.hdr.proto_ver == 2u && nf2.hdr.status == static_cast<uint8_t>(gtx::Status::NotFound));
+
+        std::string wrong_crc = (crc1 == "11223344") ? "55667788" : "11223344";
+        std::snprintf(cmd, sizeof(cmd), "!GTX 62 DEL_FINDING 00000001 2 %s", wrong_crc.c_str());
+        auto st = run_cmd(eng, cmd, dev);
+        assert(st.hdr.proto_ver == 2u && st.hdr.status == static_cast<uint8_t>(gtx::Status::Stale));
+        assert(st.hdr.arg0 == static_cast<uint32_t>(std::strtoul(wrong_crc.c_str(), nullptr, 16)));
+        assert(st.hdr.arg1 == static_cast<uint32_t>(std::strtoul(crc1.c_str(), nullptr, 16)));
+    }
+
+    /* 6. Interrupted, damaged, LOG.BAK, LOG.TMP -> BAD_REQ; quiet/missing finding -> NOT_FOUND */
+    {
+        std::snprintf(cmd, sizeof(cmd), "!GTX 70 DEL_FINDING 00000002 0 %s", crc2.c_str());
+        auto r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+
+        std::snprintf(cmd, sizeof(cmd), "!GTX 71 DEL_FINDING 00000003 0 %s", crc3.c_str());
+        r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+
+        std::snprintf(cmd, sizeof(cmd), "!GTX 72 DEL_FINDING 00000004 0 %s", crc4.c_str());
+        r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+
+        std::snprintf(cmd, sizeof(cmd), "!GTX 73 DEL_FINDING 00000005 0 %s", crc5.c_str());
+        r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+
+        /* Quiet second (elapsed_s = 1 has sources == 0) & out-of-range (elapsed_s = 50) -> NOT_FOUND */
+        std::snprintf(cmd, sizeof(cmd), "!GTX 74 DEL_FINDING 00000001 1 %s", crc1.c_str());
+        r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::NotFound));
+
+        std::snprintf(cmd, sizeof(cmd), "!GTX 75 DEL_FINDING 00000001 50 %s", crc1.c_str());
+        r = run_cmd(eng, cmd, dev);
+        assert(r.hdr.proto_ver == 2u && r.hdr.status == static_cast<uint8_t>(gtx::Status::NotFound));
+    }
+
+    /* 7. Version reset back to 1 on BYE, HELLO 1, 15s idle timeout, and USB disconnect */
+    {
+        /* Reset via BYE */
+        auto bye = run_cmd(eng, "!GTX 80 BYE", dev);
+        assert(bye.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Ack));
+        assert(bye.hdr.proto_ver == 1u);
+        assert(eng.negotiated_proto_ver() == 1u);
+        std::snprintf(cmd, sizeof(cmd), "!GTX 81 DEL_FINDING 00000001 2 %s", crc1.c_str());
+        auto refused = run_cmd(eng, cmd, dev);
+        assert(refused.hdr.proto_ver == 1u && refused.hdr.status == static_cast<uint8_t>(gtx::Status::BadReq));
+
+        /* Reset via HELLO 1 */
+        assert(run_cmd(eng, "!GTX 82 HELLO 2", dev).hdr.proto_ver == 2u);
+        auto back1 = run_cmd(eng, "!GTX 83 HELLO 1", dev);
+        assert(back1.hdr.proto_ver == 1u && eng.negotiated_proto_ver() == 1u);
+
+        /* Reset via 15s idle timeout */
+        dev.now_ms = 20000;
+        assert(run_cmd(eng, "!GTX 84 HELLO 2", dev).hdr.proto_ver == 2u);
+        gtx::DeviceState tdev = dev;
+        tdev.now_ms = 20000 + gtx::kIdleTimeoutMs;
+        eng.tick(tdev, true);
+        assert(!eng.session_connected() && eng.negotiated_proto_ver() == 1u);
+
+        /* Reset via USB disconnect */
+        dev.now_ms = 50000;
+        assert(run_cmd(eng, "!GTX 85 HELLO 2", dev).hdr.proto_ver == 2u);
+        tdev = dev;
+        tdev.now_ms = 50100;
+        eng.tick(tdev, false);
+        assert(!eng.session_connected() && eng.negotiated_proto_ver() == 1u);
+    }
+
+    fs::remove_all(sd);
+}
+
+/* ==========================================================================
+ * Test 7: Async Workflow, Cancel/Timeout/Abort Paths & Real End-to-End Delete
+ *         (wired to REAL hal_capture.cpp via gtx_capture_bridge!)
+ * ========================================================================== */
+static void test_v2_async_and_real_e2e_delete() {
+    /* Capture bridge writes to ./GT/ relative to current working directory (isolated temp card dir). */
+    const fs::path card_root = fs::current_path();
+    fs::remove_all(card_root / "GT");
+    test_capture_bridge::init();
+
+    const uint32_t hunt1 = test_capture_bridge::record_real_hunt_two_findings();
+    assert(hunt1 == 1u);
+    assert(test_capture_bridge::finding_count() == 2);
+    /* Star BOTH findings (at 4s and 12s) so we can verify star at 4s is removed and star at 12s stays! */
+    assert(test_capture_bridge::set_starred(4u, true));
+    assert(test_capture_bridge::set_starred(12u, true));
+    assert(test_capture_bridge::is_starred(4u) && test_capture_bridge::is_starred(12u));
+
+    /* Add a second hunt (00000002) and root evidence files to confirm they remain untouched. */
+    const uint32_t hunt2 = test_capture_bridge::record_real_hunt_simple();
+    assert(hunt2 == 2u);
+    write_file_str(card_root / "EVP_20261215_120000.WAV", "ROOT_EVP_DATA");
+    write_file_str(card_root / "EVID_120000_01.BMP", "ROOT_EVID_DATA");
+
+    const fs::path log1_path = card_root / "GT/00000001/LOG.CSV";
+    const fs::path log2_path = card_root / "GT/00000002/LOG.CSV";
+    const std::string log2_before = [&]() {
+        std::ifstream in(log2_path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    }();
+    const std::string crc1 = file_crc_upper_hex(log1_path);
+
+    struct AsyncSink {
+        std::vector<Decoded> frames;
+        int committed_calls = 0;
+        int external_change_calls = 0;
+        uint32_t last_committed_hunt = 0;
+        bool review_busy = false;
+    } sink{};
+
+    gtx::DeleteBackend bk{};
+    bk.ctx = &sink;
+    bk.review_delete_busy = [](void* c) { return static_cast<AsyncSink*>(c)->review_busy; };
+    bk.card_loading       = [](void*) { return test_capture_bridge::card_loading(); };
+    bk.selected_session   = [](void*) { return test_capture_bridge::selected_session(); };
+    bk.selected_log_crc   = [](void*, uint32_t id, uint32_t& crc, bool& comp) {
+        return test_capture_bridge::selected_log_crc(id, crc, comp);
+    };
+    bk.last_card_error    = [](void*, char* out, size_t cap) {
+        return test_capture_bridge::last_card_error(out, cap);
+    };
+    bk.open_session       = [](void*, uint32_t id) { return test_capture_bridge::open_session(id); };
+    bk.preview_delete     = [](void*, uint32_t id, uint32_t at) { return test_capture_bridge::preview_delete(id, at); };
+    bk.get_delete_preview = [](void*, uint32_t& id, uint32_t& at, uint32_t& files, uint32_t& findings) {
+        return test_capture_bridge::get_delete_preview(id, at, files, findings);
+    };
+    bk.confirm_delete     = [](void*, uint32_t id, uint32_t at) { return test_capture_bridge::confirm_delete(id, at); };
+    bk.cancel_delete      = [](void*) { test_capture_bridge::cancel_delete(); };
+    bk.on_committed       = [](void* c, uint32_t hid) {
+        auto* s = static_cast<AsyncSink*>(c);
+        test_capture_bridge::bump_epoch();
+        s->committed_calls++;
+        s->last_committed_hunt = hid;
+    };
+    bk.on_external_change = [](void* c, uint32_t) {
+        static_cast<AsyncSink*>(c)->external_change_calls++;
+    };
+    bk.emit_frame         = [](void* c, const uint8_t* buf, size_t len) {
+        Decoded d{};
+        const uint8_t* p = nullptr;
+        assert(gtx::decode_frame(buf, len, d.hdr, p));
+        d.payload.assign(p, p + d.hdr.payload_len);
+        static_cast<AsyncSink*>(c)->frames.push_back(std::move(d));
+    };
+
+    gtx::Engine eng;
+    eng.set_delete_backend(bk);
+
+    auto make_dev = [&](uint32_t now_ms, bool cap = false) {
+        gtx::DeviceState d{};
+        d.sd_root        = card_root.c_str();
+        d.fw_version     = "1.1.0";
+        d.device_id      = "TAB5-AABBCCDDEEFF";
+        d.capture_active = cap;
+        d.sd_mounted     = test_capture_bridge::is_sd_mounted();
+        d.storage_epoch  = test_capture_bridge::storage_epoch();
+        d.now_ms         = now_ms;
+        return d;
+    };
+
+    auto start_pending_delete = [&](uint32_t req_id, uint32_t now_ms) {
+        sink.frames.clear();
+        auto dev = make_dev(now_ms);
+        assert(run_cmd(eng, "!GTX 1 HELLO 2", dev).hdr.proto_ver == 2u);
+        /* Open a cached read handle on hunt 1 first so DEL_FINDING must close it cleanly. */
+        auto r0 = run_cmd(eng, "!GTX 2 READ S/00000001/LOG.CSV 0 64", dev);
+        assert(r0.hdr.proto_ver == 2u && r0.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+
+        char cmd[128];
+        std::snprintf(cmd, sizeof(cmd), "!GTX %u DEL_FINDING 00000001 4 %s", unsigned(req_id), crc1.c_str());
+        uint8_t frame[gtx::kMaxFrameSize];
+        const size_t n = eng.handle_line(cmd, false, dev, frame, sizeof(frame));
+        assert(n == 0u); /* NEVER an intermediate ACK! */
+        assert(sink.frames.empty());
+        assert(eng.delete_pending());
+
+        /* Pump worker through LoadingSession -> Previewing -> AwaitingConfirm */
+        for (int i = 0; i < 6 && eng.delete_phase() != gtx::DeletePhase::AwaitingConfirm; ++i) {
+            test_capture_bridge::pump_worker();
+            eng.tick(make_dev(now_ms + static_cast<uint32_t>(i * 20)), true);
+        }
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm);
+        assert(sink.frames.empty());
+        const auto modal = eng.ui_snapshot().delete_modal;
+        assert(modal.active && !modal.committing);
+        assert(modal.hunt_id == 1u && modal.elapsed_s == 4u && modal.file_count == 4u);
+    };
+
+    /* 7a. Idle timeout SUSPENDED during 30s wait + concurrent commands -> BUSY without canceling + local Cancel */
+    {
+        start_pending_delete(500u, 1000u);
+        /* Advance 20 seconds (> 15s idle timeout, < 30s confirm timeout) -> stays connected & awaiting! */
+        eng.tick(make_dev(21000u), true);
+        assert(eng.session_connected() && eng.negotiated_proto_ver() == 2u);
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm);
+        assert(eng.ui_snapshot().delete_modal.remaining_ms <= 11000u);
+
+        /* STATUS still works cleanly */
+        auto st = run_cmd(eng, "!GTX 501 STATUS", make_dev(21100u));
+        assert(st.hdr.proto_ver == 2u && st.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+        assert(st.text().find("transfer=busy\n") != std::string::npos);
+
+        /* Repeated DEL_FINDING and data commands immediately reply BUSY without canceling */
+        const char* busy_cmds[] = {
+            "!GTX 502 LIST",
+            "!GTX 503 SESSION 00000001",
+            "!GTX 504 FILES 00000001",
+            "!GTX 505 ROOT",
+            "!GTX 506 READ S/00000001/LOG.CSV 0 32",
+        };
+        for (const char* bc : busy_cmds) {
+            auto b = run_cmd(eng, bc, make_dev(21200u));
+            assert(b.hdr.proto_ver == 2u && b.hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+        }
+        char dup_del[128];
+        std::snprintf(dup_del, sizeof(dup_del), "!GTX 507 DEL_FINDING 00000001 12 %s", crc1.c_str());
+        auto dup = run_cmd(eng, dup_del, make_dev(21250u));
+        assert(dup.hdr.proto_ver == 2u && dup.hdr.req_id == 507u &&
+               dup.hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm);
+        assert(sink.frames.empty());
+
+        /* Local tap on Cancel -> CANCELED for original req_id=500 */
+        eng.request_ui_delete_cancel(21300u);
+        eng.tick(make_dev(21300u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(!eng.ui_snapshot().delete_modal.active);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 500u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Canceled));
+    }
+
+    /* 7b. USB CANCEL while awaiting confirmation -> CANCELED(orig), then ACK(cancel) */
+    {
+        start_pending_delete(510u, 30000u);
+        auto ack = run_cmd(eng, "!GTX 511 CANCEL", make_dev(31000u));
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 510u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Canceled));
+        assert(ack.hdr.proto_ver == 2u && ack.hdr.req_id == 511u &&
+               ack.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Ack));
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle && eng.negotiated_proto_ver() == 2u);
+    }
+
+    /* 7c. 30-second confirmation timeout -> CANCELED(orig) */
+    {
+        start_pending_delete(520u, 40000u);
+        eng.tick(make_dev(40000u + gtx::kDeleteConfirmTimeoutMs + 100u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 520u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Canceled));
+    }
+
+    /* 7d. BYE while awaiting confirmation -> CANCELED(orig, v2), reset to v1, then BYE ACK(v1) */
+    {
+        start_pending_delete(530u, 80000u);
+        auto bye = run_cmd(eng, "!GTX 531 BYE", make_dev(81000u));
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 530u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Canceled));
+        assert(bye.hdr.proto_ver == 1u && bye.hdr.req_id == 531u &&
+               bye.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Ack));
+        assert(eng.negotiated_proto_ver() == 1u && !eng.session_connected());
+    }
+
+    /* 7e. HELLO 1 while awaiting confirmation -> CANCELED(orig, v2), reset to v1, then HELLO 1(v1) */
+    {
+        start_pending_delete(540u, 90000u);
+        auto h1 = run_cmd(eng, "!GTX 541 HELLO 1", make_dev(91000u));
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 540u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Canceled));
+        assert(h1.hdr.proto_ver == 1u && h1.hdr.req_id == 541u &&
+               h1.hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Hello));
+        assert(eng.negotiated_proto_ver() == 1u);
+    }
+
+    /* 7f. USB disconnect while awaiting confirmation -> cancels & resets to v1 */
+    {
+        start_pending_delete(550u, 100000u);
+        eng.tick(make_dev(101000u), false);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(!eng.ui_snapshot().delete_modal.active);
+        assert(!eng.session_connected() && eng.negotiated_proto_ver() == 1u);
+    }
+
+    /* 7g. Capture starts while awaiting confirmation -> BUSY(orig) */
+    {
+        start_pending_delete(560u, 110000u);
+        eng.tick(make_dev(111000u, true), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 560u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+    }
+
+    /* 7h. SD card removed while awaiting confirmation -> NO_SD(orig) */
+    {
+        start_pending_delete(570u, 120000u);
+        test_capture_bridge::set_sd_mounted(false);
+        eng.tick(make_dev(121000u), true);
+        test_capture_bridge::set_sd_mounted(true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 570u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::NoSd));
+    }
+
+    /* 7i. Storage epoch changed (card swapped) while awaiting confirmation -> STALE(orig) */
+    {
+        start_pending_delete(580u, 130000u);
+        test_capture_bridge::bump_epoch();
+        eng.tick(make_dev(131000u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u && sink.frames[0].hdr.req_id == 580u &&
+               sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Stale));
+    }
+
+    /* 7j. END-TO-END REAL SUCCESSFUL SINGLE-FINDING DELETION on disposable hunt 00000001 @ 4s */
+    {
+        const uint32_t epoch_before = test_capture_bridge::storage_epoch();
+        const int commits_before    = sink.committed_calls;
+        start_pending_delete(900u, 150000u);
+
+        /* User deliberately taps "Delete finding" on the Tab5 modal */
+        eng.request_ui_delete_confirm(152000u);
+        eng.tick(make_dev(152000u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::Committing);
+        assert(eng.ui_snapshot().delete_modal.active && eng.ui_snapshot().delete_modal.committing);
+        assert(sink.frames.empty()); /* Still ZERO intermediate frames! */
+
+        /* Real hal_capture.cpp worker commits the deletion atomically on disk */
+        test_capture_bridge::pump_worker();
+        eng.tick(make_dev(152200u), true);
+
+        /* Exactly ONE single final reply: empty v2 ACK for req_id=900 */
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(!eng.ui_snapshot().delete_modal.active);
+        assert(sink.frames.size() == 1u);
+        assert(sink.frames[0].hdr.proto_ver == 2u);
+        assert(sink.frames[0].hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Ack));
+        assert(sink.frames[0].hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+        assert(sink.frames[0].hdr.req_id == 900u);
+        assert(sink.frames[0].hdr.payload_len == 0u);
+        assert(sink.frames[0].hdr.arg0 == 0u && sink.frames[0].hdr.arg1 == 0u);
+        assert(sink.committed_calls == commits_before + 1 && sink.last_committed_hunt == 1u);
+        assert(test_capture_bridge::storage_epoch() > epoch_before);
+
+        /* Verify ALL remaining LOG.CSV rows & preserved finding at 12s & cleared finding at 4s */
+        assert(test_capture_bridge::finding_count() == 1);
+        uint16_t avail = 0, src = 0;
+        bool tr = false, ph = false, au = false;
+        assert(test_capture_bridge::reading_info(4u, avail, src, tr, ph, au));
+        assert(avail != 0u && src == 0u && !tr && !ph && !au);
+        assert(test_capture_bridge::reading_info(12u, avail, src, tr, ph, au));
+        assert(avail != 0u && src != 0u && tr && ph && au);
+        /* Verify all 16 elapsed seconds (0..15) remain in LOG.CSV */
+        for (uint32_t s = 0; s < 16u; ++s) {
+            assert(test_capture_bridge::reading_info(s, avail, src, tr, ph, au));
+        }
+
+        /* Verify stars: deleted finding 4 unstarred, other finding 12 still starred */
+        assert(!test_capture_bridge::is_starred(4u));
+        assert(test_capture_bridge::is_starred(12u));
+        {
+            std::ifstream stf(card_root / "GT/00000001/STARS.TXT");
+            std::string stars_txt((std::istreambuf_iterator<char>(stf)), std::istreambuf_iterator<char>());
+            assert(stars_txt == "12\n");
+        }
+
+        /* Verify media: deleted finding 4 media removed, other finding 12 media preserved */
+        for (const char* ext : {"GRD", "RGB", "BMP", "WAV"}) {
+            char p4[64], p12[64];
+            std::snprintf(p4, sizeof(p4), "GT/00000001/M00/00004.%s", ext);
+            std::snprintf(p12, sizeof(p12), "GT/00000001/M00/00012.%s", ext);
+            assert(!fs::exists(card_root / p4));
+            assert(fs::exists(card_root / p12));
+        }
+        assert(!fs::exists(card_root / "GT/00000001/LOG.TMP"));
+        assert(!fs::exists(card_root / "GT/00000001/LOG.BAK"));
+
+        /* Verify other hunt 00000002 & root files untouched */
+        {
+            std::ifstream in2(log2_path, std::ios::binary);
+            std::string log2_after((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
+            assert(log2_after == log2_before);
+        }
+        assert(fs::exists(card_root / "EVP_20261215_120000.WAV"));
+        assert(fs::exists(card_root / "EVID_120000_01.BMP"));
+
+        /* Verify refreshed SESSION metadata via !GTX v2 */
+        auto sess = run_cmd(eng, "!GTX 901 SESSION 00000001", make_dev(152500u));
+        assert(sess.hdr.proto_ver == 2u && sess.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+        assert(sess.text().find("findings=1\n") != std::string::npos);
+        assert(sess.text().find("starred=1\n") != std::string::npos);
+        assert(sess.text().find("status=complete\n") != std::string::npos);
+
+        /* Re-issuing DEL_FINDING with old CRC -> STALE; with new CRC for 4s -> NOT_FOUND */
+        char retry_cmd[128];
+        std::snprintf(retry_cmd, sizeof(retry_cmd), "!GTX 902 DEL_FINDING 00000001 4 %s", crc1.c_str());
+        assert(run_cmd(eng, retry_cmd, make_dev(152600u)).hdr.status == static_cast<uint8_t>(gtx::Status::Stale));
+
+        const std::string new_crc1 = file_crc_upper_hex(log1_path);
+        assert(new_crc1 != crc1);
+        std::snprintf(retry_cmd, sizeof(retry_cmd), "!GTX 903 DEL_FINDING 00000001 4 %s", new_crc1.c_str());
+        assert(run_cmd(eng, retry_cmd, make_dev(152700u)).hdr.status == static_cast<uint8_t>(gtx::Status::NotFound));
+    }
+
+    fs::remove_all(card_root / "GT");
+    fs::remove(card_root / "EVP_20261215_120000.WAV");
+    fs::remove(card_root / "EVID_120000_01.BMP");
 }
 
 int main() {
@@ -892,6 +1571,8 @@ int main() {
     test_allowlist();
     test_end_to_end_fs();
     test_ui_usb_banner();
+    test_v2_negotiation_and_validation();
+    test_v2_async_and_real_e2e_delete();
     std::printf("gtx_protocol_test: ALL PASS\n");
     return 0;
 }

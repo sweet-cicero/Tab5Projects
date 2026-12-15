@@ -1,6 +1,7 @@
 #include "ui_review.h"
 #include "ui_trace.h"
 #include "tab5_capture.h"
+#include <atomic>
 #include <esp_heap_caps.h>
 #include <stdlib.h>
 #include <time.h>
@@ -91,6 +92,18 @@ static const char* mediaError;
 static int step, imageStep;
 static ReplayState frameState;
 static uint32_t lastFrame, frameRemainder;
+static std::atomic<bool> s_review_open{false};
+static std::atomic<bool> s_review_delete_busy{false};
+static std::atomic<bool> s_external_change_pending{false};
+static std::atomic<uint32_t> s_external_change_id{0};
+
+void syncReviewDeleteFlag() {
+    const bool busyDelete = s_review_open.load(std::memory_order_relaxed) &&
+                            (view == View::Delete || view == View::Preview ||
+                             view == View::Confirm || view == View::Deleting ||
+                             view == View::Canceling);
+    s_review_delete_busy.store(busyDelete, std::memory_order_release);
+}
 
 UiRect box(int x, int y, int w, int h) {
     return {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
@@ -1566,7 +1579,18 @@ bool ui_review_busy() {
     return view == View::Deleting || view == View::Canceling;
 }
 
+bool ui_review_delete_busy() {
+    return s_review_delete_busy.load(std::memory_order_acquire);
+}
+
+void ui_review_notify_external_change(uint32_t id) {
+    s_external_change_id.store(id, std::memory_order_release);
+    s_external_change_pending.store(true, std::memory_order_release);
+}
+
 void ui_review_close() {
+    s_review_open.store(false, std::memory_order_release);
+    s_review_delete_busy.store(false, std::memory_order_release);
     if (view == View::Preview || view == View::Confirm) capture::cancelDelete();
     stopMedia();
     playing = false;
@@ -1575,12 +1599,15 @@ void ui_review_close() {
 
 void ui_review_open(bool openLatest) {
     ui_review_close();
+    s_review_open.store(true, std::memory_order_release);
+    s_external_change_pending.store(false, std::memory_order_release);
     firstSession = 0;
     sessions = 0;
     latest = openLatest;
     view = View::Scan;
     error[0] = 0;
     redraw = true;
+    syncReviewDeleteFlag();
     // The card task already loaded the final file when Capture stopped.
     const auto status = capture::status();
     if (!latest || !status.selected || status.selected != status.id ||
@@ -1588,6 +1615,46 @@ void ui_review_open(bool openLatest) {
 }
 
 bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
+    if (s_external_change_pending.exchange(false, std::memory_order_acq_rel)) {
+        const uint32_t changedId = s_external_change_id.load(std::memory_order_acquire);
+        if (view != View::Scan && view != View::Open && view != View::Deleting && view != View::Canceling) {
+            stopMedia();
+            playing = false;
+            seeking = false;
+            const auto st = capture::status();
+            if (view == View::Library) {
+                sessions = capture::sessionCount();
+                if (firstSession >= sessions) firstSession = 0;
+                redraw = true;
+            } else if (run.id && (run.id == changedId || st.selected != run.id)) {
+                if (st.selected == run.id && !st.loading && !st.temporary) {
+                    sessions = capture::sessionCount();
+                    Session next{};
+                    bool foundSess = false;
+                    for (int i = 0; i < sessions; ++i) {
+                        if (capture::session(i, next) && next.id == run.id) {
+                            sessionIndex = i;
+                            run = next;
+                            foundSess = true;
+                            break;
+                        }
+                    }
+                    if (foundSess && matches) {
+                        start = localStart(run);
+                        if (!capture::timeline(peaks)) memset(peaks, 255, sizeof(peaks));
+                        applyFilter(filter, cursor);
+                        if (!count && filter != All) applyFilter(All);
+                        if (view == View::Motion || view == View::Photo) view = View::Findings;
+                        redraw = true;
+                    } else {
+                        ui_review_open(false);
+                    }
+                } else {
+                    ui_review_open(false);
+                }
+            }
+        }
+    }
     if (full || !touch || !touch->primary_down) seeking = false;
     // Reject a second tap from the choice screen. Wait until the user releases the confirm area.
     if (view == View::Confirm && !confirmReady &&
@@ -1624,6 +1691,7 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
 
     // Process Cancel even if the card worker finished during the same frame.
     if (view == View::Preview && !redraw) pollCard();
+    syncReviewDeleteFlag();
     pollMotion();
     loadFirstImage();
     pollMedia();

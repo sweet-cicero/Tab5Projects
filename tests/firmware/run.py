@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
             sources.extend([ui / "ui_manager.cpp", ui / "ui_trace.cpp", ui / "ui_help.cpp",
                             ui / "ui_guide.cpp", ui / "ui_usb_banner.cpp"])
         if test == "gtx_protocol_test":
-            sources.append(ui / "ui_usb_banner.cpp")
+            sources.extend([ui / "ui_usb_banner.cpp", tests / "gtx_capture_bridge.cpp"])
         if test == "rf_ui_test":
             sources.append(ui / "ui_wireless.cpp")
         subprocess.run([

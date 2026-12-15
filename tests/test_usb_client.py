@@ -66,6 +66,8 @@ class MockTab5Transport(gtx.SerialTransport):
         self.files: Dict[str, dict] = {}
 
         # Fault injection knobs
+        self.proto_ver: int = 1
+        self.del_finding_behavior: str = "ack"  # "ack", "canceled", "stale", "busy", "drop"
         self.corrupt_next_frames: int = 0
         self.drop_next_frames: int = 0
         self.disconnect_on_read_call: Optional[int] = None
@@ -118,10 +120,20 @@ class MockTab5Transport(gtx.SerialTransport):
             self.inject_noise_before_next_frame = b""
         self._rx_queue.extend(frame)
 
-    def _send_error(self, req_id: int, status: gtx.Status, reason: str, arg0: int = 0, arg1: int = 0) -> None:
+    def _send_error(
+        self,
+        req_id: int,
+        status: gtx.Status,
+        reason: str,
+        arg0: int = 0,
+        arg1: int = 0,
+        *,
+        proto_ver: Optional[int] = None,
+    ) -> None:
         payload = f"{status.name}: {reason}".encode("ascii")
+        pv = self.proto_ver if proto_ver is None else proto_ver
         self._enqueue_frame(
-            gtx.encode_frame(gtx.MsgType.ERROR, status, self._dev_flags(), req_id, arg0, arg1, payload)
+            gtx.encode_frame(gtx.MsgType.ERROR, status, self._dev_flags(), req_id, arg0, arg1, payload, proto_ver=pv)
         )
 
     def _handle_command(self, line: str) -> None:
@@ -145,17 +157,34 @@ class MockTab5Transport(gtx.SerialTransport):
         args = toks[idx + 1 :]
 
         if cmd == "HELLO":
-            ver = int(args[0]) if args else 1
-            if ver != 1:
-                self._send_error(req_id, gtx.Status.UNSUPPORTED_VER, "supported proto=1", 1, ver)
+            if len(args) > 1:
+                self._send_error(req_id, gtx.Status.BAD_REQ, "HELLO takes 0 or 1 arg")
                 return
+            if not args:
+                ver = 1
+            elif args[0].isdigit():
+                ver = int(args[0])
+            else:
+                self._send_error(req_id, gtx.Status.UNSUPPORTED_VER, "supported proto=1,2", 2, 0)
+                return
+            if ver not in (1, 2):
+                self._send_error(req_id, gtx.Status.UNSUPPORTED_VER, "supported proto=1,2", 2, ver)
+                return
+            self.proto_ver = ver
+            caps = (
+                "RESUME,PAGINATE,CRC32,DELETE_V2"
+                if ver == 2
+                else "READONLY,RESUME,PAGINATE,CRC32,DELETE_V2"
+            )
             payload = (
-                f"proto=1\nfw={self.fw_version}\ndevice={self.device_name}\n"
+                f"proto={ver}\nfw={self.fw_version}\ndevice={self.device_name}\n"
                 f"id={self.device_id}\nmax_chunk=4096\n"
-                f"caps=READONLY,RESUME,PAGINATE,CRC32\n"
+                f"caps={caps}\n"
             ).encode("ascii")
             self._enqueue_frame(
-                gtx.encode_frame(gtx.MsgType.HELLO, gtx.Status.OK, self._dev_flags(), req_id, 1, 4096, payload)
+                gtx.encode_frame(
+                    gtx.MsgType.HELLO, gtx.Status.OK, self._dev_flags(), req_id, ver, 4096, payload, proto_ver=ver
+                )
             )
             return
 
@@ -174,13 +203,75 @@ class MockTab5Transport(gtx.SerialTransport):
                     self.storage_epoch,
                     len(self.sessions) if self.sd_mounted else 0,
                     payload,
+                    proto_ver=self.proto_ver,
                 )
             )
             return
 
-        if cmd in ("CANCEL", "BYE"):
+        if cmd == "CANCEL":
             self._enqueue_frame(
-                gtx.encode_frame(gtx.MsgType.ACK, gtx.Status.OK, self._dev_flags(), req_id, 0, 0, b"")
+                gtx.encode_frame(
+                    gtx.MsgType.ACK, gtx.Status.OK, self._dev_flags(), req_id, 0, 0, b"", proto_ver=self.proto_ver
+                )
+            )
+            return
+
+        if cmd == "BYE":
+            self.proto_ver = 1
+            self._enqueue_frame(
+                gtx.encode_frame(
+                    gtx.MsgType.ACK, gtx.Status.OK, self._dev_flags(), req_id, 0, 0, b"", proto_ver=1
+                )
+            )
+            return
+
+        if cmd == "DEL_FINDING":
+            if self.proto_ver != 2:
+                self._send_error(req_id, gtx.Status.BAD_REQ, "DEL_FINDING requires protocol v2", proto_ver=1)
+                return
+            if self.capture_active:
+                self._send_error(req_id, gtx.Status.BUSY, "capture active")
+                return
+            if not self.sd_mounted:
+                self._send_error(req_id, gtx.Status.NO_SD, "microSD not mounted")
+                return
+            if len(args) != 3:
+                self._send_error(req_id, gtx.Status.BAD_REQ, "DEL_FINDING requires hunt8 elapsed_s log_crc32")
+                return
+            hunt8, elapsed_s_str, crc_hex = args
+            if len(hunt8) != 8 or not hunt8.isdigit() or hunt8 == "00000000":
+                self._send_error(req_id, gtx.Status.BAD_REQ, "invalid hunt8")
+                return
+            if not elapsed_s_str.isdigit() or int(elapsed_s_str) >= gtx.MAX_SESSION_PART_SEC:
+                self._send_error(req_id, gtx.Status.BAD_REQ, "invalid elapsed_s")
+                return
+            if len(crc_hex) != 8 or any(ch not in "0123456789ABCDEF" for ch in crc_hex):
+                self._send_error(req_id, gtx.Status.BAD_REQ, "invalid log_crc32")
+                return
+            if self.del_finding_behavior == "drop":
+                return
+            if self.del_finding_behavior == "busy":
+                self._send_error(req_id, gtx.Status.BUSY, "delete confirmation pending")
+                return
+            if self.del_finding_behavior == "canceled":
+                self._send_error(req_id, gtx.Status.CANCELED, "canceled on device")
+                return
+            log_fid = f"S/{hunt8}/LOG.CSV"
+            if log_fid not in self.files:
+                self._send_error(req_id, gtx.Status.NOT_FOUND, "LOG.CSV not found")
+                return
+            actual_crc = gtx.crc32_ieee(self.files[log_fid]["data"])
+            expected_crc = int(crc_hex, 16)
+            if self.del_finding_behavior == "stale" or actual_crc != expected_crc:
+                self._send_error(
+                    req_id, gtx.Status.STALE, "LOG.CSV checksum mismatch", expected_crc, actual_crc
+                )
+                return
+            self.storage_epoch += 1
+            self._enqueue_frame(
+                gtx.encode_frame(
+                    gtx.MsgType.ACK, gtx.Status.OK, self._dev_flags(), req_id, 0, 0, b"", proto_ver=2
+                )
             )
             return
 
@@ -341,7 +432,8 @@ class MockTab5Transport(gtx.SerialTransport):
             extra = gtx.FLAG_EOF if is_eof else 0
             self._enqueue_frame(
                 gtx.encode_frame(
-                    gtx.MsgType.DATA, gtx.Status.OK, self._dev_flags(extra), req_id, offset, fsize, chunk
+                    gtx.MsgType.DATA, gtx.Status.OK, self._dev_flags(extra), req_id, offset, fsize, chunk,
+                    proto_ver=self.proto_ver,
                 )
             )
             return
@@ -526,8 +618,9 @@ class TestProtocolDocVectors(unittest.TestCase):
             elif kind == "frame":
                 raw = bytes.fromhex(v["frame_hex"])
                 frame = gtx.decode_frame(raw)
+                expected_proto = int(v.get("proto_ver", str(gtx.PROTO_VER)), 0)
                 self.assertEqual(frame.magic, gtx.MAGIC, f"{name} magic")
-                self.assertEqual(frame.proto_ver, gtx.PROTO_VER, f"{name} proto_ver")
+                self.assertEqual(frame.proto_ver, expected_proto, f"{name} proto_ver")
                 self.assertEqual(int(frame.msg_type), int(v["msg_type"], 0), f"{name} msg_type")
                 self.assertEqual(int(frame.status), int(v["status"], 0), f"{name} status")
                 self.assertEqual(frame.flags, int(v["flags"], 0), f"{name} flags")
@@ -547,6 +640,7 @@ class TestProtocolDocVectors(unittest.TestCase):
                     frame.arg0,
                     frame.arg1,
                     frame.payload,
+                    proto_ver=frame.proto_ver,
                 )
                 self.assertEqual(reencoded, raw, f"{name} re-encoded bytes differ")
                 frame_seen.append(name)
@@ -557,7 +651,18 @@ class TestProtocolDocVectors(unittest.TestCase):
         self.assertIn("empty", crc_seen)
         self.assertIn("123456789", crc_seen)
         self.assertGreaterEqual(len(etag_seen), 1)
-        for req_frame in ("hello_ok", "data_eof", "error_busy", "ack_bye", "error_stale"):
+        for req_frame in (
+            "hello_ok",
+            "data_eof",
+            "error_busy",
+            "ack_bye",
+            "error_stale",
+            "hello_v2_ok",
+            "del_finding_v1_refused",
+            "del_finding_v2_ack",
+            "del_finding_v2_canceled",
+            "del_finding_v2_stale",
+        ):
             self.assertIn(req_frame, frame_seen)
 
 
@@ -964,6 +1069,136 @@ class TestDeviceStatesPaginationAndDiscovery(unittest.TestCase):
         self.assertGreaterEqual(stats["bytes_transferred"], 20000)
         self.assertGreater(stats["chunks"], 0)
         self.assertGreater(stats["throughput_kbps"], 0.0)
+
+
+# ============================================================================
+# 5. Protocol v2 Negotiation & Confirmed DEL_FINDING Tests
+# ============================================================================
+
+
+class TestProtocolV2DelFinding(unittest.TestCase):
+    def test_v1_advertises_delete_v2_and_refuses_del_finding(self) -> None:
+        mock = build_populated_mock()
+        mock.open()
+        client = gtx.GtxClient(mock, timeout=2.0, retries=2)
+
+        h1 = client.hello(1)
+        self.assertEqual(h1.proto, 1)
+        self.assertIn("READONLY", h1.caps)
+        self.assertIn("DELETE_V2", h1.caps)
+        self.assertTrue(h1.supports_delete_v2)
+
+        log_crc = f"{gtx.crc32_ieee(mock.files['S/00000007/LOG.CSV']['data']):08X}"
+        with self.assertRaises(gtx.GtxProtocolError) as ctx:
+            client.del_finding("00000007", 12, log_crc, timeout=2.0)
+        self.assertEqual(ctx.exception.status, gtx.Status.BAD_REQ)
+        self.assertIsNotNone(ctx.exception.frame)
+        self.assertEqual(ctx.exception.frame.proto_ver, 1)
+        self.assertIn("requires protocol v2", ctx.exception.reason)
+
+    def test_v2_negotiation_and_del_finding_auto_crc_ack(self) -> None:
+        mock = build_populated_mock()
+        mock.open()
+        client = gtx.GtxClient(mock, timeout=2.0, retries=3)
+
+        h2 = client.hello(2)
+        self.assertEqual(h2.proto, 2)
+        self.assertEqual(client.proto_ver, 2)
+        self.assertIn("DELETE_V2", h2.caps)
+        self.assertNotIn("READONLY", h2.caps)
+
+        # Omit CRC -> client downloads S/00000007/LOG.CSV and computes exact CRC-32
+        ack = client.del_finding(7, 12)
+        self.assertEqual(ack.proto_ver, 2)
+        self.assertEqual(ack.msg_type, gtx.MsgType.ACK)
+        self.assertEqual(ack.status, gtx.Status.OK)
+        self.assertEqual(ack.payload_len, 0)
+
+        expected_crc = f"{gtx.crc32_ieee(mock.files['S/00000007/LOG.CSV']['data']):08X}"
+        del_cmds = [c for c in mock.commands_received if " DEL_FINDING " in c]
+        self.assertEqual(len(del_cmds), 1)
+        self.assertTrue(del_cmds[0].endswith(f" DEL_FINDING 00000007 12 {expected_crc}"))
+
+        # BYE resets negotiated version back to 1
+        bye_ack = client.bye()
+        self.assertEqual(bye_ack.proto_ver, 1)
+        self.assertEqual(client.proto_ver, 1)
+        self.assertEqual(mock.proto_ver, 1)
+
+    def test_del_finding_zero_auto_retry_on_timeout_and_crc_error(self) -> None:
+        # 1. Timeout must NOT auto-retry even when client.retries == 3
+        mock = build_populated_mock()
+        mock.open()
+        mock.del_finding_behavior = "drop"
+        client = gtx.GtxClient(mock, timeout=2.0, retries=3)
+        client.hello(2)
+
+        log_crc = f"{gtx.crc32_ieee(mock.files['S/00000007/LOG.CSV']['data']):08X}"
+        with self.assertRaises(gtx.GtxTimeoutError):
+            client.del_finding("00000007", 12, log_crc, timeout=0.15)
+        del_cmds = [c for c in mock.commands_received if " DEL_FINDING " in c]
+        self.assertEqual(len(del_cmds), 1, "DEL_FINDING must NEVER auto-retry on timeout!")
+
+        # 2. CRC error on reply must NOT auto-retry either
+        mock2 = build_populated_mock()
+        mock2.open()
+        client2 = gtx.GtxClient(mock2, timeout=2.0, retries=3)
+        client2.hello(2)
+        mock2.corrupt_next_frames = 1
+        with self.assertRaises(gtx.GtxCrcError):
+            client2.del_finding("00000007", 12, log_crc, timeout=1.0)
+        del_cmds2 = [c for c in mock2.commands_received if " DEL_FINDING " in c]
+        self.assertEqual(len(del_cmds2), 1, "DEL_FINDING must NEVER auto-retry on CRC error!")
+
+    def test_del_finding_error_statuses_and_default_45s_timeout(self) -> None:
+        self.assertEqual(gtx.DELETE_TIMEOUT_S, 45.0)
+        log_crc = f"{gtx.crc32_ieee(build_populated_mock().files['S/00000007/LOG.CSV']['data']):08X}"
+
+        # CANCELED
+        mock = build_populated_mock()
+        mock.open()
+        mock.del_finding_behavior = "canceled"
+        client = gtx.GtxClient(mock, timeout=2.0, retries=3)
+        client.hello(2)
+        with self.assertRaises(gtx.GtxCanceledError) as ctx:
+            client.del_finding("00000007", 12, log_crc)
+        self.assertEqual(ctx.exception.status, gtx.Status.CANCELED)
+        self.assertEqual(ctx.exception.frame.proto_ver, 2)
+
+        # STALE
+        mock.del_finding_behavior = "stale"
+        with self.assertRaises(gtx.GtxProtocolError) as ctx2:
+            client.del_finding("00000007", 12, log_crc)
+        self.assertEqual(ctx2.exception.status, gtx.Status.STALE)
+        self.assertEqual(ctx2.exception.frame.proto_ver, 2)
+
+        # BUSY
+        mock.del_finding_behavior = "busy"
+        with self.assertRaises(gtx.GtxProtocolError) as ctx3:
+            client.del_finding("00000007", 12, log_crc)
+        self.assertEqual(ctx3.exception.status, gtx.Status.BUSY)
+        self.assertEqual(ctx3.exception.frame.proto_ver, 2)
+
+        # Client-side validation rejects WholeSession, out-of-range elapsed_s, and lowercase CRC
+        with self.assertRaises(ValueError):
+            client.del_finding("00000007", 4294967295, log_crc)
+        with self.assertRaises(ValueError):
+            client.del_finding("00000007", 28800, log_crc)
+        with self.assertRaises(ValueError):
+            client.del_finding("00000007", 12, "aabbccdd")
+
+    def test_cli_parsers_for_hello_proto2_and_del_finding(self) -> None:
+        parser = gtx.build_arg_parser()
+        a1 = parser.parse_args(["hello", "--proto", "2"])
+        self.assertEqual(a1.command, "hello")
+        self.assertEqual(a1.proto, 2)
+
+        a2 = parser.parse_args(["del-finding", "00000007", "12", "--crc", "AABBCCDD"])
+        self.assertEqual(a2.command, "del-finding")
+        self.assertEqual(a2.hunt, "00000007")
+        self.assertEqual(a2.elapsed_s, 12)
+        self.assertEqual(a2.crc, "AABBCCDD")
+        self.assertIsNone(a2.timeout)
 
 
 if __name__ == "__main__":

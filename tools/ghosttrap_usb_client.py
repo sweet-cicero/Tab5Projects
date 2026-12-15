@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """
-Ghost Trap Tab5 — Reference USB File Transfer Client (!GTX Protocol v1).
+Ghost Trap Tab5 — Reference USB File Transfer Client (!GTX Protocol v1/v2).
 
-Read-only companion CLI & library for M5Stack Tab5 (ESP32-P4 USB-Serial-JTAG,
-VID 0x303A / PID 0x1001). Works with Python 3 standard library only on Linux/POSIX
-(via termios with ~HUPCL and zero DTR/RTS toggles) and optionally uses pyserial
-on Windows (with DTR/RTS disabled before open to prevent ESP32-P4 auto-reset).
+Companion CLI & library for M5Stack Tab5 (ESP32-P4 USB-Serial-JTAG,
+VID 0x303A / PID 0x1001). Protocol v1 is strictly read-only; explicit v2
+negotiation (`HELLO 2`) adds confirmed single-finding deletion (`DEL_FINDING`).
+Works with Python 3 standard library only on Linux/POSIX (via termios with
+~HUPCL and zero DTR/RTS toggles) and optionally uses pyserial on Windows
+(with DTR/RTS disabled before open to prevent ESP32-P4 auto-reset).
 """
 
 from __future__ import annotations
@@ -40,11 +42,14 @@ except ImportError:  # pragma: no cover - Windows
 MAGIC = 0x01585447
 MAGIC_BYTES = b"GTX\x01"
 PROTO_VER = 1
+PROTO_VER_V2 = 2
+SUPPORTED_PROTO_VERS = (PROTO_VER, PROTO_VER_V2)
 HEADER_SIZE = 24
 CRC_SIZE = 4
 MAX_PAYLOAD = 4096
 MAX_FRAME_SIZE = HEADER_SIZE + MAX_PAYLOAD + CRC_SIZE  # 4124
 MAX_CMD_LINE = 160
+MAX_SESSION_PART_SEC = 8 * 3600
 HEADER_STRUCT = struct.Struct("<IBBBBIIII")
 
 USB_VID = 0x303A
@@ -58,6 +63,7 @@ FLAG_SD_MOUNTED = 0x08
 
 DEFAULT_TIMEOUT_S = 3.0
 DISCOVER_TIMEOUT_S = 1.5
+DELETE_TIMEOUT_S = 45.0
 DEFAULT_RETRIES = 3
 
 
@@ -158,6 +164,10 @@ class GtxFrame:
     def sd_mounted(self) -> bool:
         return bool(self.flags & FLAG_SD_MOUNTED)
 
+    @property
+    def supports_delete_v2(self) -> bool:
+        return "DELETE_V2" in self.caps
+
 
 @dataclass(frozen=True)
 class HelloInfo:
@@ -177,6 +187,10 @@ class HelloInfo:
     @property
     def sd_mounted(self) -> bool:
         return bool(self.flags & FLAG_SD_MOUNTED)
+
+    @property
+    def supports_delete_v2(self) -> bool:
+        return "DELETE_V2" in self.caps
 
 
 @dataclass(frozen=True)
@@ -328,7 +342,7 @@ def decode_frame(raw: bytes) -> GtxFrame:
     )
     if magic != MAGIC:
         raise ValueError(f"invalid magic: 0x{magic:08X}")
-    if proto_ver != PROTO_VER:
+    if proto_ver not in SUPPORTED_PROTO_VERS:
         raise ValueError(f"unsupported proto_ver: {proto_ver}")
     if payload_len > MAX_PAYLOAD:
         raise ValueError(f"payload_len {payload_len} exceeds max {MAX_PAYLOAD}")
@@ -833,7 +847,7 @@ def discover_devices(
 
 
 class GtxClient:
-    """Half-duplex !GTX Protocol v1 client with magic resync, CRC-32 & bounded retries."""
+    """Half-duplex !GTX Protocol v1/v2 client with magic resync, CRC-32 & bounded retries."""
 
     def __init__(
         self,
@@ -849,6 +863,7 @@ class GtxClient:
         self.retries = max(0, int(retries))
         self.max_chunk = min(max(1, int(chunk_size)), MAX_PAYLOAD)
         self.cancel_event = cancel_event or threading.Event()
+        self.proto_ver = PROTO_VER
         self._req_id = 0
         self._rx_buf = bytearray()
 
@@ -858,7 +873,7 @@ class GtxClient:
             self._req_id = 1
         return self._req_id
 
-    def _read_frame(self, deadline: float) -> GtxFrame:
+    def _read_frame(self, deadline: float, *, abort_on_cancel: bool = False) -> GtxFrame:
         """Scan stream for 'GTX\\x01' magic, discard preceding ASCII telemetry, verify CRC-32."""
         while True:
             # 1. Resync on 4-byte magic prefix 'GTX\x01'
@@ -876,7 +891,7 @@ class GtxClient:
                     )
                     # Reject accidental false-magic hits inside diagnostic noise
                     if (
-                        proto_ver != PROTO_VER
+                        proto_ver not in SUPPORTED_PROTO_VERS
                         or payload_len > MAX_PAYLOAD
                         or msg_type_i not in VALID_MSG_TYPES
                     ):
@@ -888,6 +903,9 @@ class GtxClient:
                         raw = bytes(self._rx_buf[:total_len])
                         del self._rx_buf[:total_len]
                         return decode_frame(raw)
+
+            if abort_on_cancel and self.cancel_event.is_set():
+                raise GtxCanceledError("canceled by user (Ctrl-C)")
 
             # 2. Need more bytes from transport
             remain = deadline - time.monotonic()
@@ -911,6 +929,7 @@ class GtxClient:
         expected_type: Optional[MsgType] = None,
         timeout: Optional[float] = None,
         retries: Optional[int] = None,
+        abort_on_cancel: bool = False,
     ) -> GtxFrame:
         eff_timeout = self.timeout if timeout is None else max(0.1, float(timeout))
         eff_retries = self.retries if retries is None else max(0, int(retries))
@@ -928,7 +947,7 @@ class GtxClient:
 
             try:
                 while True:
-                    frame = self._read_frame(deadline)
+                    frame = self._read_frame(deadline, abort_on_cancel=abort_on_cancel)
                     if frame.req_id != req_id:
                         # Firmware uses req_id=0 for line-too-long / malformed-prefix errors
                         if (
@@ -968,6 +987,7 @@ class GtxClient:
 
     def hello(self, proto_ver: int = PROTO_VER) -> HelloInfo:
         frame = self._request(f"HELLO {proto_ver}", expected_type=MsgType.HELLO)
+        self.proto_ver = frame.proto_ver
         kv = parse_kv_payload(frame.payload)
         remote_max = int(kv.get("max_chunk", str(frame.arg1 or MAX_PAYLOAD)))
         if 1 <= remote_max <= MAX_PAYLOAD:
@@ -1091,11 +1111,79 @@ class GtxClient:
             flags=frame.flags,
         )
 
+    def read_file_bytes(self, file_id: str) -> bytes:
+        """Read an entire allowlisted file into memory over !GTX READ chunks."""
+        out = bytearray()
+        offset = 0
+        while True:
+            if self.cancel_event.is_set():
+                self._abort_on_local_cancel()
+            chunk = self.read_chunk(file_id, offset, self.max_chunk)
+            if chunk.data:
+                out.extend(chunk.data)
+                offset += len(chunk.data)
+            if chunk.eof:
+                if offset != chunk.file_size:
+                    raise GtxError(
+                        f"EOF size mismatch for {file_id}: read {offset}, expected {chunk.file_size}"
+                    )
+                return bytes(out)
+            if not chunk.data:
+                raise GtxError(f"zero-byte non-EOF chunk for {file_id} at offset {offset}")
+
+    def del_finding(
+        self,
+        session_id: str | int,
+        elapsed_s: int,
+        log_crc32: Optional[str] = None,
+        *,
+        timeout: float = DELETE_TIMEOUT_S,
+    ) -> GtxFrame:
+        """Request v2 single-finding delete (waits up to 45 s for local tap; NEVER auto-retries)."""
+        sid = normalize_session_id(session_id)
+        if isinstance(elapsed_s, bool) or not isinstance(elapsed_s, int):
+            raise ValueError(f"elapsed_s must be an integer: {elapsed_s!r}")
+        if elapsed_s < 0 or elapsed_s >= MAX_SESSION_PART_SEC:
+            raise ValueError(f"elapsed_s out of range (0..{MAX_SESSION_PART_SEC - 1}): {elapsed_s}")
+
+        if log_crc32 is None:
+            log_bytes = self.read_file_bytes(f"S/{sid}/LOG.CSV")
+            crc_hex = f"{crc32_ieee(log_bytes):08X}"
+        else:
+            crc_hex = str(log_crc32).strip()
+            if len(crc_hex) != 8 or any(ch not in "0123456789ABCDEF" for ch in crc_hex):
+                raise ValueError(
+                    f"log_crc32 must be exact 8 uppercase hex digits [0-9A-F]{{8}}: {log_crc32!r}"
+                )
+
+        try:
+            frame = self._request(
+                f"DEL_FINDING {sid} {elapsed_s} {crc_hex}",
+                expected_type=MsgType.ACK,
+                timeout=max(0.1, float(timeout)),
+                retries=0,  # Mutating command: NEVER auto-retry!
+                abort_on_cancel=True,
+            )
+        except GtxCanceledError as exc:
+            if exc.frame is None:
+                try:
+                    self.cancel()
+                except GtxError:
+                    pass
+            raise
+
+        if frame.payload_len != 0:
+            raise GtxError(f"DEL_FINDING ACK must have empty payload, got {frame.payload_len} bytes")
+        return frame
+
     def cancel(self) -> GtxFrame:
         return self._request("CANCEL", expected_type=MsgType.ACK, timeout=min(self.timeout, 1.5), retries=1)
 
     def bye(self) -> GtxFrame:
-        return self._request("BYE", expected_type=MsgType.ACK, timeout=min(self.timeout, 1.5), retries=1)
+        try:
+            return self._request("BYE", expected_type=MsgType.ACK, timeout=min(self.timeout, 1.5), retries=1)
+        finally:
+            self.proto_ver = PROTO_VER
 
     # -- High-Level Streaming Downloads --------------------------------------
 
@@ -1551,19 +1639,20 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
     p = argparse.ArgumentParser(
         prog="ghosttrap_usb_client.py",
-        description="Ghost Trap Tab5 read-only USB file transfer client (!GTX Protocol v1)",
+        description="Ghost Trap Tab5 USB companion client (!GTX Protocol v1/v2)",
     )
     p.add_argument("--port", default=None, help="Explicit serial device (e.g. /dev/ttyACM1 or COM7)")
     p.add_argument("--backend", choices=("auto", "posix", "pyserial"), default="auto")
-    p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Per-command timeout in seconds")
-    p.add_argument("--retries", type=int, default=DEFAULT_RETRIES, help="Max retries on CRC/timeout")
+    p.add_argument("--timeout", type=float, default=None, help="Per-command timeout in seconds (default: 3s, 45s for del-finding)")
+    p.add_argument("--retries", type=int, default=DEFAULT_RETRIES, help="Max retries on CRC/timeout (del-finding always uses 0)")
     p.add_argument("--chunk-size", type=int, default=MAX_PAYLOAD, help="Max READ chunk size (1..4096)")
     p.add_argument("--json", action="store_true", default=False, help="Emit JSON output where applicable")
 
     sub = p.add_subparsers(dest="command", required=True)
 
     sub.add_parser("discover", parents=[common_sub], help="Safely discover GhostTrap-Tab5 USB serial devices")
-    sub.add_parser("hello", parents=[common_sub], help="Handshake and print device capabilities")
+    ph = sub.add_parser("hello", parents=[common_sub], help="Handshake and print device capabilities")
+    ph.add_argument("--proto", type=int, default=PROTO_VER, help="Protocol version to negotiate (1 or 2, default: 1)")
     sub.add_parser("status", parents=[common_sub], help="Print live Tab5 capture/SD/battery/epoch status")
     sub.add_parser("list", parents=[common_sub], help="List all saved Ghost Trap sessions")
 
@@ -1600,16 +1689,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
     pb.add_argument("--file", dest="file_id", help="Specific file_id to read (default: largest file on card)")
     pb.add_argument("--bytes", type=int, default=262144, help="Minimum bytes to stream (default: 262144)")
 
+    pdf = sub.add_parser(
+        "del-finding",
+        parents=[common_sub],
+        help="Delete one finding via protocol v2 (requires local confirmation on Tab5)",
+    )
+    pdf.add_argument("hunt", help="8-digit hunt ID (e.g. 00000001 or 1)")
+    pdf.add_argument("elapsed_s", type=int, help="Finding elapsed time in seconds (0..28799)")
+    pdf.add_argument(
+        "--crc",
+        default=None,
+        help="Exact 8-char uppercase hex IEEE 802.3 CRC-32 of LOG.CSV (computed if omitted)",
+    )
+
     return p
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = build_arg_parser()
     args = parser.parse_args(argv)
+    base_timeout = DEFAULT_TIMEOUT_S if args.timeout is None else float(args.timeout)
 
     if args.command == "discover":
         ports = [args.port] if args.port else None
-        devices = discover_devices(ports=ports, timeout=min(args.timeout, DISCOVER_TIMEOUT_S), backend=args.backend)
+        devices = discover_devices(ports=ports, timeout=min(base_timeout, DISCOVER_TIMEOUT_S), backend=args.backend)
         if args.json:
             print(json.dumps([{"port": d.port, "hello": asdict(d.hello)} for d in devices], indent=2))
         elif not devices:
@@ -1628,19 +1731,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     transport: Optional[SerialTransport] = None
 
     try:
-        port = _resolve_port(args.port, args.backend, args.timeout)
+        port = _resolve_port(args.port, args.backend, base_timeout)
         transport = open_default_transport(port, backend=args.backend)
         transport.open()
         transport.drain_input()
         client = GtxClient(
             transport,
-            timeout=args.timeout,
+            timeout=base_timeout,
             retries=args.retries,
             chunk_size=args.chunk_size,
             cancel_event=cancel_event,
         )
 
-        hello = client.hello(PROTO_VER)
+        target_proto = (
+            args.proto
+            if args.command == "hello"
+            else (PROTO_VER_V2 if args.command == "del-finding" else PROTO_VER)
+        )
+        hello = client.hello(target_proto)
         if hello.device != EXPECTED_DEVICE:
             raise GtxError(f"unexpected device on {port}: {hello.device!r}")
 
@@ -1768,6 +1876,32 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         f"({stats['chunks']} chunks @ {stats['avg_chunk_ms']:.2f} ms/chunk) "
                         f"=> {stats['throughput_kbps']:.1f} KB/s"
                     )
+
+            elif args.command == "del-finding":
+                sid = normalize_session_id(args.hunt)
+                crc_hex = args.crc
+                if crc_hex is None:
+                    log_bytes = client.read_file_bytes(f"S/{sid}/LOG.CSV")
+                    crc_hex = f"{crc32_ieee(log_bytes):08X}"
+                del_timeout = DELETE_TIMEOUT_S if args.timeout is None else float(args.timeout)
+                if not args.json:
+                    print(
+                        f"Requesting deletion of Hunt #{sid} at {args.elapsed_s}s "
+                        f"(LOG.CSV CRC={crc_hex}); tap 'Delete finding' on Tab5 within 30s...",
+                        file=sys.stderr,
+                    )
+                frame = client.del_finding(sid, args.elapsed_s, crc_hex, timeout=del_timeout)
+                out = {
+                    "hunt": sid,
+                    "elapsed_s": args.elapsed_s,
+                    "log_crc32": crc_hex,
+                    "proto_ver": frame.proto_ver,
+                    "status": frame.status.name,
+                }
+                if args.json:
+                    print(json.dumps(out, indent=2))
+                else:
+                    print(f"Deleted finding: Hunt #{sid} @ {args.elapsed_s}s (proto=v{frame.proto_ver})")
         finally:
             try:
                 client.bye()

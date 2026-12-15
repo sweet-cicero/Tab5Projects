@@ -27,6 +27,8 @@ bool tab5_usb_transfer_submit_line(const char* line, bool too_long);
 /* Immediate event notifications (safe to call from Core 1 UI / capture::start). */
 void tab5_usb_transfer_notify_capture_start(void);
 void tab5_usb_transfer_request_ui_cancel(void);
+void tab5_usb_transfer_confirm_delete(void);
+void tab5_usb_transfer_cancel_delete(void);
 
 /* Quiet mode + Serial TX serialization so periodic telemetry never corrupts binary !GTX frames. */
 bool tab5_usb_diag_muted(void);

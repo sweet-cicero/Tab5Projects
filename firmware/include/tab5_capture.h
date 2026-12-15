@@ -138,6 +138,7 @@ bool previewDelete(uint32_t id, uint32_t at);
 bool deletePreview(DeletePreview &out);
 bool confirmDelete(uint32_t id, uint32_t at);
 void cancelDelete();
+bool selectedLogCrc(uint32_t id, uint32_t &outCrc, bool &outComplete);
 
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);

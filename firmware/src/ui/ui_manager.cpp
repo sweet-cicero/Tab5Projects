@@ -4,11 +4,12 @@
 #include "ui_review.h"
 #include "ui_usb_banner.h"
 #include "tab5_capture.h"
+#include <atomic>
 
 UiGhostPalette g_pal;
 
 static Tab5ScreenId s_active_screen = TAB5_SCREEN_TRACE;
-static bool s_full_redraw_pending = true;
+static std::atomic<bool> s_full_redraw_pending{true};
 static bool s_night_red_mode;
 static bool s_help;
 static bool s_dim;
@@ -47,7 +48,7 @@ void ui_set_night_red(bool night_red) {
     if (s_night_red_mode != night_red) {
         s_night_red_mode = night_red;
         apply_palette(night_red);
-        s_full_redraw_pending = true;
+        s_full_redraw_pending.store(true, std::memory_order_release);
     }
 }
 
@@ -61,7 +62,7 @@ Tab5ScreenId ui_get_active_screen(void) {
 }
 
 void ui_request_full_redraw(void) {
-    s_full_redraw_pending = true;
+    s_full_redraw_pending.store(true, std::memory_order_release);
 }
 
 static bool nav_locked(void) {
@@ -73,7 +74,7 @@ void ui_navigate(Tab5ScreenId screen, bool play_click) {
     if (screen < TAB5_SCREEN_HOME || screen >= TAB5_SCREEN_COUNT || nav_locked()) return;
     if (s_active_screen != screen || s_help || ui_trace_panel() != TracePanel::Main) {
         s_active_screen = screen;
-        s_full_redraw_pending = true;
+        s_full_redraw_pending.store(true, std::memory_order_release);
         s_help = false;
         ui_trace_home();
         if (play_click) tab5_audio_play_sfx(TAB5_SFX_CLICK);
@@ -388,7 +389,7 @@ extern "C" void tab5_ui_init(void) {
     s_night_red_mode = false;
     apply_palette(false);
     s_active_screen = TAB5_SCREEN_TRACE;
-    s_full_redraw_pending = true;
+    s_full_redraw_pending.store(true, std::memory_order_release);
     s_last_orient = tab5_display_get_orientation();
     s_last_fb_w = 0;
     s_last_fb_h = 0;
@@ -418,7 +419,7 @@ static void draw_frame(bool prepare) {
         s_last_orient = cur_orient;
         s_last_fb_w = cur_w;
         s_last_fb_h = cur_h;
-        s_full_redraw_pending = true;
+        s_full_redraw_pending.store(true, std::memory_order_release);
     }
 
     const tab5_touch_state_t* touch = tab5_touch_get_state();
@@ -433,7 +434,7 @@ static void draw_frame(bool prepare) {
     if (was_active != armed) {
         s_last_touch = now;
         s_help = false;
-        s_full_redraw_pending = true;
+        s_full_redraw_pending.store(true, std::memory_order_release);
         if (!armed && capture::status().phase == capture::Phase::Done) ui_trace_review(true);
         was_active = armed;
     }
@@ -448,8 +449,7 @@ static void draw_frame(bool prepare) {
     }
     const bool on_main = main_screen() && !s_help;
     if (prepare || ui_usb_banner_touch(touch, on_main) || shell_touch(touch)) touch = &empty;
-    const bool full = s_full_redraw_pending;
-    s_full_redraw_pending = false;
+    const bool full = s_full_redraw_pending.exchange(false, std::memory_order_acq_rel);
     if (full) ui_draw_screen_bg();
     if (s_help) {
         if (!ui_help_is_guide()) header(full);

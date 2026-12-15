@@ -1,6 +1,6 @@
 /**
  * @file gtx_protocol.h
- * @brief Pure host-testable C++17 !GTX Protocol v1 core (read-only USB file transfer engine).
+ * @brief Pure host-testable C++17 !GTX Protocol v1/v2 core (USB file transfer + v2 confirmed single-finding delete).
  *
  * Zero Arduino / ESP-IDF / FreeRTOS dependencies: compiles identically on ESP32-P4 and host g++.
  *
@@ -12,7 +12,7 @@
  *   Uniform 24-Byte Binary Response Header + Payload + 4-Byte IEEE 802.3 CRC-32:
  *     Offset  Size  Field
  *     0       4     magic       = 0x01585447 LE ('G','T','X',0x01)
- *     4       1     proto_ver   = 1
+ *     4       1     proto_ver   = 1 (v1 read-only) or 2 (v2 negotiated)
  *     5       1     msg_type    = 0x01..0x08, 0x7F
  *     6       1     status      = 0x00..0x0A
  *     7       1     flags       = bit0=EOF, bit1=MORE_CHUNKS, bit2=CAPTURE_ACTIVE, bit3=SD_MOUNTED
@@ -42,17 +42,19 @@ namespace gtx {
  * 1. Wire Constants & Enumerations
  * ========================================================================== */
 
-static constexpr uint32_t kMagic              = 0x01585447u; /* 'G','T','X',0x01 LE */
-static constexpr uint8_t  kProtoVer           = 1u;
-static constexpr size_t   kHeaderSize         = 24u;
-static constexpr size_t   kCrcSize            = 4u;
-static constexpr size_t   kMaxPayload         = 4096u;
-static constexpr size_t   kMaxFrameSize       = kHeaderSize + kMaxPayload + kCrcSize; /* 4124 */
-static constexpr size_t   kMaxCmdLine         = 160u;
-static constexpr uint32_t kIdleTimeoutMs      = 15000u;
-static constexpr uint32_t kToastDurationMs    = 3000u;
-static constexpr uint32_t kCopySettleMs       = 800u;
-static constexpr uint32_t kMaxSessionPartSec  = 8u * 3600u;
+static constexpr uint32_t kMagic                  = 0x01585447u; /* 'G','T','X',0x01 LE */
+static constexpr uint8_t  kProtoVer               = 1u;
+static constexpr uint8_t  kProtoVer2              = 2u;
+static constexpr size_t   kHeaderSize             = 24u;
+static constexpr size_t   kCrcSize                = 4u;
+static constexpr size_t   kMaxPayload             = 4096u;
+static constexpr size_t   kMaxFrameSize           = kHeaderSize + kMaxPayload + kCrcSize; /* 4124 */
+static constexpr size_t   kMaxCmdLine             = 160u;
+static constexpr uint32_t kIdleTimeoutMs          = 15000u;
+static constexpr uint32_t kDeleteConfirmTimeoutMs = 30000u;
+static constexpr uint32_t kToastDurationMs        = 3000u;
+static constexpr uint32_t kCopySettleMs           = 800u;
+static constexpr uint32_t kMaxSessionPartSec      = 8u * 3600u;
 
 enum class MsgType : uint8_t {
     Hello   = 0x01,
@@ -233,7 +235,7 @@ inline bool decode_frame(const uint8_t* buf, size_t len, FrameHeader& out_hdr, c
     out_hdr.arg1        = get_le32(buf + 20);
 
     if (out_hdr.magic != kMagic) return false;
-    if (out_hdr.proto_ver != kProtoVer) return false;
+    if (out_hdr.proto_ver != kProtoVer && out_hdr.proto_ver != kProtoVer2) return false;
     if (out_hdr.payload_len > kMaxPayload) return false;
     if (len != kHeaderSize + out_hdr.payload_len + kCrcSize) return false;
 
@@ -370,6 +372,21 @@ inline bool parse_etag_hex8(const char* s, uint32_t& out) {
         if (c >= '0' && c <= '9')      nib = static_cast<uint32_t>(c - '0');
         else if (c >= 'A' && c <= 'F') nib = static_cast<uint32_t>(c - 'A' + 10);
         else if (c >= 'a' && c <= 'f') nib = static_cast<uint32_t>(c - 'a' + 10);
+        else return false;
+        v = (v << 4) | nib;
+    }
+    out = v;
+    return true;
+}
+
+inline bool parse_upper_hex8(const char* s, uint32_t& out) {
+    if (!s || std::strlen(s) != 8u) return false;
+    uint32_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+        const char c = s[i];
+        uint32_t nib = 0;
+        if (c >= '0' && c <= '9')      nib = static_cast<uint32_t>(c - '0');
+        else if (c >= 'A' && c <= 'F') nib = static_cast<uint32_t>(c - 'A' + 10);
         else return false;
         v = (v << 4) | nib;
     }
@@ -981,6 +998,254 @@ inline bool inspect_session_meta(const char* sd_root, uint32_t id, Workspace* ws
     return true;
 }
 
+inline int lstat_or_stat(const char* path, struct stat& st) {
+    std::memset(&st, 0, sizeof(st));
+#ifdef ESP_PLATFORM
+    return ::stat(path, &st);
+#else
+    return ::lstat(path, &st);
+#endif
+}
+
+inline bool compute_file_crc32(const char* path, uint32_t& out_crc, bool& out_missing, bool& out_io_err) {
+    out_crc     = 0;
+    out_missing = false;
+    out_io_err  = false;
+    struct stat st{};
+    if (lstat_or_stat(path, st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) out_missing = true;
+        else out_io_err = true;
+        return false;
+    }
+    if (!S_ISREG(st.st_mode)) return false;
+
+    std::FILE* fp = std::fopen(path, "rb");
+    if (!fp) {
+        if (errno == ENOENT || errno == ENOTDIR) out_missing = true;
+        else out_io_err = true;
+        return false;
+    }
+    uint8_t buf[512];
+    uint32_t running = 0;
+    while (const size_t n = std::fread(buf, 1u, sizeof(buf), fp)) {
+        running = crc32_update(running, buf, n);
+    }
+    const bool ok = !std::ferror(fp);
+    if (std::fclose(fp) != 0 || !ok) {
+        out_io_err = true;
+        return false;
+    }
+    out_crc = running;
+    return true;
+}
+
+inline bool decode_row_for_delete(char* line, int num_cols,
+                                  uint32_t& out_at, uint32_t& out_sources, uint32_t& out_findings) {
+    if (!verify_csv_line_inplace(line)) return false;
+    int v[21]{};
+    const char* p = line;
+    for (int i = 0; i < num_cols; ++i) {
+        const bool neg = (i >= 16 && i <= 18 && *p == '-');
+        if (neg) ++p;
+        if (!is_ascii_digit(*p)) return false;
+        int val = 0;
+        do {
+            val = val * 10 + (*p++ - '0');
+            if (val > 99999) return false;
+        } while (is_ascii_digit(*p));
+        if (neg) val = -val;
+        if (*p++ != (i == num_cols - 1 ? '\0' : ',')) return false;
+        v[i] = val;
+    }
+    const int max_avail = (num_cols == 21) ? 511 : (num_cols == 20 ? 255 : 31);
+    if (v[0] < 0 || static_cast<uint32_t>(v[0]) >= kMaxSessionPartSec ||
+        v[1] < 0 || v[1] > max_avail || v[2] < 0 || (v[2] & ~v[1]) != 0 ||
+        v[3] > 1000 || v[4] > 10000 || v[5] > 100 || v[6] > 100 ||
+        v[7] > 128 || v[8] > 128 || v[9] > 16 || v[10] > 16 ||
+        v[11] > 100 || v[12] > 1 || v[13] > 1 || v[14] > 1 || v[15] < 0) {
+        return false;
+    }
+    if (v[16] < -400 || v[16] > v[17] || v[17] > 3000 || v[18] < -700 || v[18] > 3800 ||
+        (!(v[1] & 32) && (v[16] || v[17])) || (!(v[1] & 64) && v[18]) ||
+        ((v[1] & 128) ? (v[19] < 30 || v[19] > 4000) : v[19] != 0) ||
+        v[20] < 0 || v[20] > 50000 || (!(v[1] & 256) && v[20] != 0)) {
+        return false;
+    }
+    out_at       = static_cast<uint32_t>(v[0]);
+    out_sources  = static_cast<uint32_t>(v[2]);
+    out_findings = static_cast<uint32_t>(v[15]);
+    return true;
+}
+
+enum class DeleteLogStatus : uint8_t {
+    Ok       = 0,
+    NotFound = 1,
+    Stale    = 2,
+    BadReq   = 3,
+    IoErr    = 4
+};
+
+struct DeleteLogCheck {
+    DeleteLogStatus status     = DeleteLogStatus::BadReq;
+    uint32_t        actual_crc = 0;
+    const char*     reason     = "";
+};
+
+inline DeleteLogCheck inspect_log_for_delete(const char* sd_root, uint32_t hunt_id,
+                                             uint32_t elapsed_s, uint32_t expected_crc) {
+    DeleteLogCheck res{};
+    char rel[48], dir_path[176], log_path[192], aux_path[192];
+    std::snprintf(rel, sizeof(rel), "GT/%08u", unsigned(hunt_id));
+    if (!join_path(dir_path, sizeof(dir_path), sd_root, rel)) {
+        res.status = DeleteLogStatus::BadReq;
+        res.reason = "path overflow";
+        return res;
+    }
+    struct stat dst{};
+    if (lstat_or_stat(dir_path, dst) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            res.status = DeleteLogStatus::NotFound;
+            res.reason = "hunt not found";
+        } else {
+            res.status = DeleteLogStatus::IoErr;
+            res.reason = "cannot access hunt";
+        }
+        return res;
+    }
+    if (!S_ISDIR(dst.st_mode)) {
+        res.status = DeleteLogStatus::NotFound;
+        res.reason = "hunt not found";
+        return res;
+    }
+
+    std::snprintf(rel, sizeof(rel), "GT/%08u/LOG.CSV", unsigned(hunt_id));
+    if (!join_path(log_path, sizeof(log_path), sd_root, rel)) {
+        res.status = DeleteLogStatus::BadReq;
+        res.reason = "path overflow";
+        return res;
+    }
+
+    bool missing = false, io_err = false;
+    if (!compute_file_crc32(log_path, res.actual_crc, missing, io_err)) {
+        if (missing) {
+            res.status = DeleteLogStatus::NotFound;
+            res.reason = "LOG.CSV not found";
+        } else if (io_err) {
+            res.status = DeleteLogStatus::IoErr;
+            res.reason = "failed to read LOG.CSV";
+        } else {
+            res.status = DeleteLogStatus::BadReq;
+            res.reason = "invalid LOG.CSV";
+        }
+        return res;
+    }
+
+    if (res.actual_crc != expected_crc) {
+        res.status = DeleteLogStatus::Stale;
+        res.reason = "LOG.CSV checksum mismatch";
+        return res;
+    }
+
+    /* Reject unrecovered LOG.BAK or LOG.TMP */
+    const char* recovery_names[2] = {"LOG.BAK", "LOG.TMP"};
+    for (const char* rname : recovery_names) {
+        std::snprintf(rel, sizeof(rel), "GT/%08u/%s", unsigned(hunt_id), rname);
+        if (!join_path(aux_path, sizeof(aux_path), sd_root, rel)) {
+            res.status = DeleteLogStatus::BadReq;
+            res.reason = "path overflow";
+            return res;
+        }
+        struct stat ast{};
+        if (lstat_or_stat(aux_path, ast) == 0) {
+            res.status = DeleteLogStatus::BadReq;
+            res.reason = (rname[4] == 'B') ? "unrecovered LOG.BAK present" : "unrecovered LOG.TMP present";
+            return res;
+        }
+        if (errno != ENOENT && errno != ENOTDIR) {
+            res.status = DeleteLogStatus::IoErr;
+            res.reason = "cannot check recovery files";
+            return res;
+        }
+    }
+
+    /* Full structural & per-line CRC-32 validation of LOG.CSV */
+    std::FILE* fp = std::fopen(log_path, "rb");
+    if (!fp) {
+        res.status = (errno == ENOENT) ? DeleteLogStatus::NotFound : DeleteLogStatus::IoErr;
+        res.reason = (errno == ENOENT) ? "LOG.CSV not found" : "failed to open LOG.CSV";
+        return res;
+    }
+
+    char line[256];
+    unsigned ver = 0, id = 0, dur = 0;
+    char stamp[20]{};
+    int num_cols = 0;
+    if (!std::fgets(line, sizeof(line), fp) ||
+        !verify_csv_line_inplace(line) ||
+        std::sscanf(line, "GT%1u,%8u,%5u,%19[0-9: -]", &ver, &id, &dur, stamp) != 4 ||
+        ver < 1u || ver > 4u || id != hunt_id || dur > kMaxSessionPartSec) {
+        const bool ferr = std::ferror(fp) != 0;
+        std::fclose(fp);
+        res.status = ferr ? DeleteLogStatus::IoErr : DeleteLogStatus::BadReq;
+        res.reason = ferr ? "failed to read LOG.CSV" : "damaged LOG.CSV header";
+        return res;
+    }
+    if (!std::fgets(line, sizeof(line), fp) || !valid_column_header(line, ver, num_cols)) {
+        const bool ferr = std::ferror(fp) != 0;
+        std::fclose(fp);
+        res.status = ferr ? DeleteLogStatus::IoErr : DeleteLogStatus::BadReq;
+        res.reason = ferr ? "failed to read LOG.CSV" : "damaged LOG.CSV columns";
+        return res;
+    }
+
+    uint32_t expected_sec = 0;
+    uint32_t prev_findings = 0;
+    bool complete = false;
+    bool valid = true;
+    bool found_finding = false;
+
+    while (std::fgets(line, sizeof(line), fp)) {
+        if (std::strcmp(line, "END\n") == 0) {
+            complete = (std::fgetc(fp) == EOF) && !std::ferror(fp);
+            break;
+        }
+        uint32_t at = 0, sources = 0, findings = 0;
+        if (!decode_row_for_delete(line, num_cols, at, sources, findings) ||
+            at != expected_sec ||
+            findings != prev_findings + (sources ? 1u : 0u)) {
+            valid = false;
+            break;
+        }
+        if (at == elapsed_s && sources != 0u) {
+            found_finding = true;
+        }
+        expected_sec  = at + 1u;
+        prev_findings = findings;
+    }
+    const bool ferr = std::ferror(fp) != 0;
+    std::fclose(fp);
+
+    if (ferr) {
+        res.status = DeleteLogStatus::IoErr;
+        res.reason = "failed to verify LOG.CSV";
+        return res;
+    }
+    if (!valid || !complete) {
+        res.status = DeleteLogStatus::BadReq;
+        res.reason = "log is damaged or incomplete";
+        return res;
+    }
+    if (!found_finding) {
+        res.status = DeleteLogStatus::NotFound;
+        res.reason = "finding not found";
+        return res;
+    }
+
+    res.status = DeleteLogStatus::Ok;
+    res.reason = "";
+    return res;
+}
+
 } // namespace detail
 
 /* ==========================================================================
@@ -1003,18 +1268,58 @@ struct DeviceState {
     void*       on_sd_io_ctx         = nullptr;
 };
 
+struct DeleteModalSnapshot {
+    bool     active       = false;
+    bool     committing   = false;
+    uint32_t hunt_id      = 0;
+    uint32_t elapsed_s    = 0;
+    uint32_t file_count   = 0;
+    uint32_t remaining_ms = 0;
+    uint32_t total_ms     = kDeleteConfirmTimeoutMs;
+};
+
 struct UiSnapshot {
-    BannerState state                = BannerState::Hidden;
-    uint32_t    file_offset          = 0;
-    uint32_t    file_size            = 0;
-    uint64_t    session_bytes_copied = 0;
-    uint32_t    files_completed      = 0;
-    bool        can_cancel           = false;
-    uint32_t    state_since_ms       = 0;
+    BannerState         state                = BannerState::Hidden;
+    uint32_t            file_offset          = 0;
+    uint32_t            file_size            = 0;
+    uint64_t            session_bytes_copied = 0;
+    uint32_t            files_completed      = 0;
+    bool                can_cancel           = false;
+    uint32_t            state_since_ms       = 0;
+    DeleteModalSnapshot delete_modal{};
+};
+
+enum class DeletePhase : uint8_t {
+    Idle            = 0,
+    LoadingSession  = 1,
+    Previewing      = 2,
+    AwaitingConfirm = 3,
+    Committing      = 4
+};
+
+struct DeleteBackend {
+    void* ctx = nullptr;
+
+    bool     (*review_delete_busy)(void* ctx) = nullptr;
+    bool     (*card_loading)(void* ctx) = nullptr;
+    uint32_t (*selected_session)(void* ctx) = nullptr;
+    bool     (*selected_log_crc)(void* ctx, uint32_t id, uint32_t& out_crc, bool& out_complete) = nullptr;
+    bool     (*last_card_error)(void* ctx, char* out_err, size_t cap) = nullptr;
+
+    bool (*open_session)(void* ctx, uint32_t id) = nullptr;
+    bool (*preview_delete)(void* ctx, uint32_t id, uint32_t at) = nullptr;
+    bool (*get_delete_preview)(void* ctx, uint32_t& out_id, uint32_t& out_at,
+                               uint32_t& out_files, uint32_t& out_findings) = nullptr;
+    bool (*confirm_delete)(void* ctx, uint32_t id, uint32_t at) = nullptr;
+    void (*cancel_delete)(void* ctx) = nullptr;
+
+    void (*on_committed)(void* ctx, uint32_t hunt_id) = nullptr;
+    void (*on_external_change)(void* ctx, uint32_t hunt_id) = nullptr;
+    void (*emit_frame)(void* ctx, const uint8_t* frame, size_t len) = nullptr;
 };
 
 /* ==========================================================================
- * 8. !GTX Protocol v1 State Machine & Engine
+ * 8. !GTX Protocol v1/v2 State Machine & Engine
  * ========================================================================== */
 
 class Engine {
@@ -1022,6 +1327,7 @@ class Engine {
     bool          owns_ws_          = false;
 
     bool          connected_        = false;
+    uint8_t       proto_ver_        = kProtoVer;
     uint32_t      last_activity_ms_ = 0;
     TransferState transfer_         = TransferState::Idle;
     bool          ui_cancel_pending_= false;
@@ -1030,6 +1336,23 @@ class Engine {
 
     UiSnapshot    ui_{};
     bool          prev_capture_     = false;
+
+    struct PendingDelete {
+        DeletePhase phase            = DeletePhase::Idle;
+        uint32_t    req_id           = 0;
+        uint32_t    hunt_id          = 0;
+        uint32_t    elapsed_s        = 0;
+        uint32_t    expected_crc     = 0;
+        uint32_t    storage_epoch    = 0;
+        uint32_t    file_count       = 0;
+        uint32_t    confirm_start_ms = 0;
+        bool        user_confirmed   = false;
+        bool        user_canceled    = false;
+        bool        opened_session   = false;
+        bool        disconnected     = false;
+    };
+    PendingDelete del_{};
+    DeleteBackend del_backend_{};
 
     /* Single reusable read-only FILE* cache for O(1) sequential chunk streaming */
     std::FILE*    cached_fp_        = nullptr;
@@ -1072,11 +1395,13 @@ class Engine {
 
     size_t send_error(uint8_t* out_frame, size_t out_cap, uint32_t req_id, Status st,
                       const char* reason, const DeviceState& dev,
-                      uint32_t arg0 = 0, uint32_t arg1 = 0, bool force_sd_off = false) {
+                      uint32_t arg0 = 0, uint32_t arg1 = 0, bool force_sd_off = false,
+                      uint8_t proto_override = 0u) {
         char msg[128];
         const int n = std::snprintf(msg, sizeof(msg), "%s: %s", status_name(st), reason ? reason : "");
         const uint32_t plen = (n > 0) ? static_cast<uint32_t>(std::min<size_t>(static_cast<size_t>(n), sizeof(msg) - 1u)) : 0u;
         FrameHeader hdr{};
+        hdr.proto_ver   = proto_override ? proto_override : proto_ver_;
         hdr.msg_type    = static_cast<uint8_t>(MsgType::Error);
         hdr.status      = static_cast<uint8_t>(st);
         hdr.flags       = device_flags(dev);
@@ -1090,8 +1415,10 @@ class Engine {
 
     size_t send_ok(uint8_t* out_frame, size_t out_cap, MsgType type, uint32_t req_id,
                    const DeviceState& dev, const void* payload, uint32_t payload_len,
-                   uint32_t arg0 = 0, uint32_t arg1 = 0, uint8_t extra_flags = 0) {
+                   uint32_t arg0 = 0, uint32_t arg1 = 0, uint8_t extra_flags = 0,
+                   uint8_t proto_override = 0u) {
         FrameHeader hdr{};
+        hdr.proto_ver   = proto_override ? proto_override : proto_ver_;
         hdr.msg_type    = static_cast<uint8_t>(type);
         hdr.status      = static_cast<uint8_t>(Status::Ok);
         hdr.flags       = device_flags(dev, extra_flags);
@@ -1100,6 +1427,61 @@ class Engine {
         hdr.arg0        = arg0;
         hdr.arg1        = arg1;
         return encode_frame(out_frame, out_cap, hdr, payload);
+    }
+
+    void clear_delete_modal() {
+        ui_.delete_modal = {};
+    }
+
+    void clear_pending_delete(bool notify_external) {
+        const uint32_t hunt_id = del_.hunt_id;
+        const bool opened      = del_.opened_session;
+        del_ = {};
+        clear_delete_modal();
+        if (transfer_ == TransferState::Busy) {
+            transfer_ = TransferState::Idle;
+        }
+        if (notify_external && opened && del_backend_.on_external_change) {
+            del_backend_.on_external_change(del_backend_.ctx, hunt_id);
+        }
+    }
+
+    void emit_async_error(const DeviceState& dev, uint32_t req_id, Status st,
+                          const char* reason, uint32_t arg0 = 0, uint32_t arg1 = 0,
+                          bool force_sd_off = false) {
+        if (!del_backend_.emit_frame) return;
+        uint8_t frame[256];
+        const size_t n = send_error(frame, sizeof(frame), req_id, st, reason, dev,
+                                    arg0, arg1, force_sd_off, kProtoVer2);
+        if (n > 0u) {
+            del_backend_.emit_frame(del_backend_.ctx, frame, n);
+        }
+    }
+
+    void emit_async_ack(const DeviceState& dev, uint32_t req_id) {
+        if (!del_backend_.emit_frame) return;
+        uint8_t frame[kHeaderSize + kCrcSize];
+        const size_t n = send_ok(frame, sizeof(frame), MsgType::Ack, req_id, dev,
+                                 nullptr, 0u, 0u, 0u, 0u, kProtoVer2);
+        if (n > 0u) {
+            del_backend_.emit_frame(del_backend_.ctx, frame, n);
+        }
+    }
+
+    void abort_pending_delete(const DeviceState& dev, Status st, const char* reason,
+                              bool do_cancel_backend, uint32_t arg0 = 0, uint32_t arg1 = 0,
+                              bool force_sd_off = false) {
+        if (del_.phase == DeletePhase::Idle) return;
+        const uint32_t orig_req_id = del_.req_id;
+        const bool silent          = del_.disconnected;
+        if (do_cancel_backend && del_backend_.cancel_delete) {
+            del_backend_.cancel_delete(del_backend_.ctx);
+        }
+        clear_pending_delete(true);
+        last_activity_ms_ = dev.now_ms;
+        if (!silent) {
+            emit_async_error(dev, orig_req_id, st, reason, arg0, arg1, force_sd_off);
+        }
     }
 
     bool collect_session_ids(const char* sd_root, uint32_t* ids, size_t max_ids, size_t& out_count, bool& out_io_err) {
@@ -1170,19 +1552,31 @@ class Engine {
         uint32_t client_ver = kProtoVer;
         if (argc == 1) {
             if (!parse_u32_decimal(argv[0], client_ver)) {
-                return send_error(out_frame, out_cap, req_id, Status::BadReq, "invalid proto version", dev);
-            }
-            if (client_ver != kProtoVer) {
                 return send_error(out_frame, out_cap, req_id, Status::UnsupportedVer,
-                                  "supported proto=1", dev, kProtoVer, client_ver);
+                                  "supported proto=1,2", dev, kProtoVer2, 0u);
+            }
+            if (client_ver != kProtoVer && client_ver != kProtoVer2) {
+                return send_error(out_frame, out_cap, req_id, Status::UnsupportedVer,
+                                  "supported proto=1,2", dev, kProtoVer2, client_ver);
             }
         }
+        if (client_ver == kProtoVer && del_.phase != DeletePhase::Idle) {
+            if (del_.phase == DeletePhase::Committing) {
+                return send_error(out_frame, out_cap, req_id, Status::Busy,
+                                  "delete commit in progress", dev);
+            }
+            abort_pending_delete(dev, Status::Canceled, "canceled by HELLO 1", true);
+        }
         connected_        = true;
+        proto_ver_        = static_cast<uint8_t>(client_ver);
         last_activity_ms_ = dev.now_ms;
         if (ui_.state == BannerState::Hidden || ui_.state == BannerState::Disconnected) {
             set_banner(BannerState::Connected, dev.now_ms);
         }
 
+        const char* caps = (proto_ver_ == kProtoVer2)
+                               ? "RESUME,PAGINATE,CRC32,DELETE_V2"
+                               : "READONLY,RESUME,PAGINATE,CRC32,DELETE_V2";
         char* p = reinterpret_cast<char*>(ws_->payload_buf);
         const int n = std::snprintf(
             p, kMaxPayload,
@@ -1191,13 +1585,14 @@ class Engine {
             "device=GhostTrap-Tab5\n"
             "id=%s\n"
             "max_chunk=%u\n"
-            "caps=READONLY,RESUME,PAGINATE,CRC32\n",
-            unsigned(kProtoVer),
+            "caps=%s\n",
+            unsigned(proto_ver_),
             dev.fw_version ? dev.fw_version : "1.1.0",
             dev.device_id ? dev.device_id : "TAB5-000000000000",
-            unsigned(kMaxPayload));
+            unsigned(kMaxPayload),
+            caps);
         const uint32_t plen = (n > 0) ? static_cast<uint32_t>(std::min<size_t>(static_cast<size_t>(n), kMaxPayload)) : 0u;
-        return send_ok(out_frame, out_cap, MsgType::Hello, req_id, dev, p, plen, kProtoVer, kMaxPayload);
+        return send_ok(out_frame, out_cap, MsgType::Hello, req_id, dev, p, plen, proto_ver_, kMaxPayload);
     }
 
     size_t handle_status(uint32_t req_id, int argc, const DeviceState& dev,
@@ -1241,6 +1636,13 @@ class Engine {
         if (argc != 0) {
             return send_error(out_frame, out_cap, req_id, Status::BadReq, "CANCEL takes no args", dev);
         }
+        if (del_.phase != DeletePhase::Idle) {
+            if (del_.phase == DeletePhase::Committing) {
+                return send_error(out_frame, out_cap, req_id, Status::Busy,
+                                  "delete commit in progress", dev);
+            }
+            abort_pending_delete(dev, Status::Canceled, "canceled by host", true);
+        }
         connected_         = true;
         last_activity_ms_  = dev.now_ms;
         release_cached_file();
@@ -1259,8 +1661,16 @@ class Engine {
         if (argc != 0) {
             return send_error(out_frame, out_cap, req_id, Status::BadReq, "BYE takes no args", dev);
         }
+        if (del_.phase != DeletePhase::Idle) {
+            if (del_.phase == DeletePhase::Committing) {
+                return send_error(out_frame, out_cap, req_id, Status::Busy,
+                                  "delete commit in progress", dev);
+            }
+            abort_pending_delete(dev, Status::Canceled, "canceled by BYE", true);
+        }
         release_cached_file();
         connected_         = false;
+        proto_ver_         = kProtoVer;
         ui_cancel_pending_ = false;
         transfer_          = TransferState::Idle;
         clear_progress();
@@ -1272,6 +1682,11 @@ class Engine {
                                   uint8_t* out_frame, size_t out_cap, size_t& out_len) {
         connected_        = true;
         last_activity_ms_ = dev.now_ms;
+        if (del_.phase != DeletePhase::Idle) {
+            out_len = send_error(out_frame, out_cap, req_id, Status::Busy,
+                                 "delete confirmation pending", dev);
+            return false;
+        }
         if (dev.capture_active) {
             release_cached_file();
             transfer_ = TransferState::Idle;
@@ -1291,6 +1706,347 @@ class Engine {
             set_banner(BannerState::Connected, dev.now_ms);
         }
         return true;
+    }
+
+    size_t handle_del_finding(uint32_t req_id, int argc, char** argv, const DeviceState& dev,
+                              uint8_t* out_frame, size_t out_cap) {
+        /* Keep every v1 session strictly read-only. */
+        if (proto_ver_ != kProtoVer2) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq,
+                              "DEL_FINDING requires protocol v2", dev);
+        }
+        connected_        = true;
+        last_activity_ms_ = dev.now_ms;
+
+        /* Repeated DEL_FINDING while another USB delete is pending -> BUSY without canceling. */
+        if (del_.phase != DeletePhase::Idle) {
+            return send_error(out_frame, out_cap, req_id, Status::Busy,
+                              "delete confirmation pending", dev);
+        }
+
+        /* Strict argument validation: exact 3 tokens <hunt8> <elapsed_s> <log_crc32>. */
+        if (argc != 3) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq,
+                              "DEL_FINDING requires hunt8 elapsed_s log_crc32", dev);
+        }
+        uint32_t hunt_id = 0;
+        if (!parse_session_id8(argv[0], hunt_id) || hunt_id == 0xFFFFFFFFu) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq, "invalid hunt8", dev);
+        }
+        uint32_t elapsed_s = 0;
+        if (!parse_u32_decimal(argv[1], elapsed_s) || elapsed_s >= kMaxSessionPartSec) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq, "invalid elapsed_s", dev);
+        }
+        uint32_t expected_crc = 0;
+        if (!parse_upper_hex8(argv[2], expected_crc)) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq, "invalid log_crc32", dev);
+        }
+
+        /* Preconditions: capture active, local Review delete/card busy, SD mount. */
+        if (dev.capture_active) {
+            release_cached_file();
+            transfer_ = TransferState::Idle;
+            set_banner(BannerState::HuntActive, dev.now_ms);
+            return send_error(out_frame, out_cap, req_id, Status::Busy, "capture active", dev);
+        }
+        if (del_backend_.review_delete_busy && del_backend_.review_delete_busy(del_backend_.ctx)) {
+            return send_error(out_frame, out_cap, req_id, Status::Busy, "local delete active", dev);
+        }
+        if (del_backend_.card_loading && del_backend_.card_loading(del_backend_.ctx)) {
+            return send_error(out_frame, out_cap, req_id, Status::Busy, "storage busy", dev);
+        }
+        if (!dev.sd_mounted) {
+            release_cached_file();
+            transfer_ = TransferState::Idle;
+            set_banner(BannerState::CheckCard, dev.now_ms);
+            return send_error(out_frame, out_cap, req_id, Status::NoSd, "microSD not mounted", dev);
+        }
+
+        /* Close any cached USB FILE* read handle before inspecting or changing a hunt. */
+        release_cached_file();
+
+        const detail::DeleteLogCheck chk = detail::inspect_log_for_delete(
+            sd_root_or(dev), hunt_id, elapsed_s, expected_crc);
+        if (chk.status == detail::DeleteLogStatus::NotFound) {
+            return send_error(out_frame, out_cap, req_id, Status::NotFound, chk.reason, dev);
+        }
+        if (chk.status == detail::DeleteLogStatus::Stale) {
+            return send_error(out_frame, out_cap, req_id, Status::Stale, chk.reason, dev,
+                              expected_crc, chk.actual_crc);
+        }
+        if (chk.status == detail::DeleteLogStatus::IoErr) {
+            notify_sd_io_error(dev);
+            return send_error(out_frame, out_cap, req_id, Status::IoErr, chk.reason, dev, 0u, 0u, true);
+        }
+        if (chk.status != detail::DeleteLogStatus::Ok) {
+            return send_error(out_frame, out_cap, req_id, Status::BadReq, chk.reason, dev);
+        }
+
+        if (!del_backend_.open_session || !del_backend_.preview_delete ||
+            !del_backend_.get_delete_preview || !del_backend_.confirm_delete ||
+            !del_backend_.cancel_delete || !del_backend_.card_loading ||
+            !del_backend_.selected_session || !del_backend_.emit_frame) {
+            return send_error(out_frame, out_cap, req_id, Status::IoErr, "delete backend unavailable", dev);
+        }
+
+        del_ = {};
+        del_.req_id        = req_id;
+        del_.hunt_id       = hunt_id;
+        del_.elapsed_s     = elapsed_s;
+        del_.expected_crc  = expected_crc;
+        del_.storage_epoch = dev.storage_epoch;
+
+        bool already_loaded = false;
+        if (del_backend_.selected_session(del_backend_.ctx) == hunt_id && del_backend_.selected_log_crc) {
+            uint32_t sel_crc = 0;
+            bool sel_complete = false;
+            if (del_backend_.selected_log_crc(del_backend_.ctx, hunt_id, sel_crc, sel_complete) &&
+                sel_complete && sel_crc == expected_crc) {
+                already_loaded = true;
+            }
+        }
+
+        if (already_loaded) {
+            if (!del_backend_.preview_delete(del_backend_.ctx, hunt_id, elapsed_s)) {
+                del_ = {};
+                return send_error(out_frame, out_cap, req_id, Status::Busy, "cannot start delete preview", dev);
+            }
+            del_.phase = DeletePhase::Previewing;
+        } else {
+            if (!del_backend_.open_session(del_backend_.ctx, hunt_id)) {
+                del_ = {};
+                return send_error(out_frame, out_cap, req_id, Status::Busy, "cannot open hunt", dev);
+            }
+            del_.phase = DeletePhase::LoadingSession;
+            del_.opened_session = true;
+        }
+
+        transfer_ = TransferState::Busy;
+        if (ui_.state == BannerState::Hidden || ui_.state == BannerState::Disconnected ||
+            ui_.state == BannerState::CheckCard || ui_.state == BannerState::HuntActive) {
+            set_banner(BannerState::Connected, dev.now_ms);
+        }
+        /* Non-blocking: send ONE final reply asynchronously once confirmed/canceled/failed. */
+        return 0u;
+    }
+
+    void tick_pending_delete(const DeviceState& dev, bool usb_connected) {
+        if (del_.phase == DeletePhase::Idle) return;
+
+        /* 1. Physical USB disconnect */
+        if (!usb_connected) {
+            if (del_.phase != DeletePhase::Committing) {
+                if (del_backend_.cancel_delete) del_backend_.cancel_delete(del_backend_.ctx);
+                clear_pending_delete(true);
+                return;
+            }
+            /* Commit already running on card task: finish quietly without emitting frames */
+            del_.disconnected = true;
+        }
+
+        /* 2. Active capture started while waiting for load/preview/confirmation */
+        if (dev.capture_active && del_.phase != DeletePhase::Committing) {
+            abort_pending_delete(dev, Status::Busy, "capture active", true);
+            set_banner(BannerState::HuntActive, dev.now_ms);
+            return;
+        }
+
+        /* 3. Card removed while waiting for load/preview/confirmation */
+        if (!dev.sd_mounted && del_.phase != DeletePhase::Committing) {
+            abort_pending_delete(dev, Status::NoSd, "microSD not mounted", true, 0u, 0u, true);
+            set_banner(BannerState::CheckCard, dev.now_ms);
+            return;
+        }
+
+        /* 4. Storage epoch changed externally while waiting for load/preview/confirmation */
+        if (dev.storage_epoch != del_.storage_epoch && del_.phase != DeletePhase::Committing) {
+            abort_pending_delete(dev, Status::Stale, "storage changed", true);
+            return;
+        }
+
+        if (del_.phase == DeletePhase::LoadingSession) {
+            if (del_backend_.card_loading(del_backend_.ctx)) return;
+            char err[64]{};
+            if (del_backend_.last_card_error && del_backend_.last_card_error(del_backend_.ctx, err, sizeof(err))) {
+                abort_pending_delete(dev, dev.sd_mounted ? Status::IoErr : Status::NoSd,
+                                     err[0] ? err : "failed to open hunt", false, 0u, 0u, !dev.sd_mounted);
+                return;
+            }
+            if (del_backend_.selected_session(del_backend_.ctx) != del_.hunt_id) {
+                abort_pending_delete(dev, Status::IoErr, "hunt did not load", false);
+                return;
+            }
+            if (del_backend_.selected_log_crc) {
+                uint32_t sel_crc = 0;
+                bool sel_complete = false;
+                if (!del_backend_.selected_log_crc(del_backend_.ctx, del_.hunt_id, sel_crc, sel_complete)) {
+                    abort_pending_delete(dev, Status::IoErr, "cannot read hunt checksum", false);
+                    return;
+                }
+                if (sel_crc != del_.expected_crc) {
+                    abort_pending_delete(dev, Status::Stale, "LOG.CSV checksum mismatch", false,
+                                         del_.expected_crc, sel_crc);
+                    return;
+                }
+                if (!sel_complete) {
+                    abort_pending_delete(dev, Status::BadReq, "log is damaged or incomplete", false);
+                    return;
+                }
+            }
+            release_cached_file();
+            if (!del_backend_.preview_delete(del_backend_.ctx, del_.hunt_id, del_.elapsed_s)) {
+                abort_pending_delete(dev, Status::NotFound, "finding not found", false);
+                return;
+            }
+            del_.phase = DeletePhase::Previewing;
+            return;
+        }
+
+        if (del_.phase == DeletePhase::Previewing) {
+            if (del_backend_.card_loading(del_backend_.ctx)) return;
+            char err[64]{};
+            const bool has_err = del_backend_.last_card_error &&
+                                 del_backend_.last_card_error(del_backend_.ctx, err, sizeof(err));
+            uint32_t pid = 0, pat = 0, pfiles = 0, pfindings = 0;
+            const bool got_preview = !has_err &&
+                                     del_backend_.get_delete_preview(del_backend_.ctx, pid, pat, pfiles, pfindings) &&
+                                     pid == del_.hunt_id && pat == del_.elapsed_s && pfindings == 1u;
+            if (!got_preview) {
+                if (!dev.sd_mounted) {
+                    abort_pending_delete(dev, Status::NoSd, "microSD not mounted", true, 0u, 0u, true);
+                    set_banner(BannerState::CheckCard, dev.now_ms);
+                    return;
+                }
+                /* Re-check LOG.CSV to distinguish STALE vs damaged/invalid finding media */
+                char rel[48], log_path[192];
+                std::snprintf(rel, sizeof(rel), "GT/%08u/LOG.CSV", unsigned(del_.hunt_id));
+                uint32_t cur_crc = 0;
+                bool missing = false, io_err = false;
+                if (detail::join_path(log_path, sizeof(log_path), sd_root_or(dev), rel) &&
+                    detail::compute_file_crc32(log_path, cur_crc, missing, io_err) &&
+                    cur_crc != del_.expected_crc) {
+                    abort_pending_delete(dev, Status::Stale, "LOG.CSV checksum mismatch", true,
+                                         del_.expected_crc, cur_crc);
+                    return;
+                }
+                if (io_err) {
+                    notify_sd_io_error(dev);
+                    abort_pending_delete(dev, Status::IoErr, "preview I/O error", true, 0u, 0u, true);
+                    return;
+                }
+                abort_pending_delete(dev, Status::BadReq,
+                                     err[0] ? err : "cannot verify finding files", true);
+                return;
+            }
+            del_.file_count       = pfiles;
+            del_.confirm_start_ms = dev.now_ms;
+            del_.user_confirmed   = false;
+            del_.user_canceled    = false;
+            del_.phase            = DeletePhase::AwaitingConfirm;
+
+            ui_.delete_modal.active       = true;
+            ui_.delete_modal.committing   = false;
+            ui_.delete_modal.hunt_id      = del_.hunt_id;
+            ui_.delete_modal.elapsed_s    = del_.elapsed_s;
+            ui_.delete_modal.file_count   = del_.file_count;
+            ui_.delete_modal.remaining_ms = kDeleteConfirmTimeoutMs;
+            ui_.delete_modal.total_ms     = kDeleteConfirmTimeoutMs;
+            return;
+        }
+
+        if (del_.phase == DeletePhase::AwaitingConfirm) {
+            if (del_.user_canceled) {
+                abort_pending_delete(dev, Status::Canceled, "canceled on device", true);
+                return;
+            }
+            const uint32_t waited = static_cast<uint32_t>(dev.now_ms - del_.confirm_start_ms);
+            if (waited >= kDeleteConfirmTimeoutMs) {
+                abort_pending_delete(dev, Status::Canceled, "confirmation timed out", true);
+                return;
+            }
+            if (del_.user_confirmed) {
+                /* Recheck preview, card mount, storage_epoch, and exact LOG.CSV CRC-32 BEFORE commit! */
+                release_cached_file();
+                if (!dev.sd_mounted) {
+                    abort_pending_delete(dev, Status::NoSd, "microSD not mounted", true, 0u, 0u, true);
+                    set_banner(BannerState::CheckCard, dev.now_ms);
+                    return;
+                }
+                if (dev.storage_epoch != del_.storage_epoch) {
+                    abort_pending_delete(dev, Status::Stale, "storage changed", true);
+                    return;
+                }
+                uint32_t pid = 0, pat = 0, pfiles = 0, pfindings = 0;
+                if (!del_backend_.get_delete_preview(del_backend_.ctx, pid, pat, pfiles, pfindings) ||
+                    pid != del_.hunt_id || pat != del_.elapsed_s || pfindings != 1u) {
+                    abort_pending_delete(dev, Status::Stale, "delete preview invalidated", true);
+                    return;
+                }
+                char rel[48], log_path[192];
+                std::snprintf(rel, sizeof(rel), "GT/%08u/LOG.CSV", unsigned(del_.hunt_id));
+                uint32_t cur_crc = 0;
+                bool missing = false, io_err = false;
+                if (!detail::join_path(log_path, sizeof(log_path), sd_root_or(dev), rel) ||
+                    !detail::compute_file_crc32(log_path, cur_crc, missing, io_err)) {
+                    if (missing) {
+                        abort_pending_delete(dev, Status::Stale, "LOG.CSV removed", true, del_.expected_crc, 0u);
+                    } else {
+                        notify_sd_io_error(dev);
+                        abort_pending_delete(dev, Status::IoErr, "failed to recheck LOG.CSV", true, 0u, 0u, true);
+                    }
+                    return;
+                }
+                if (cur_crc != del_.expected_crc) {
+                    abort_pending_delete(dev, Status::Stale, "LOG.CSV changed before commit", true,
+                                         del_.expected_crc, cur_crc);
+                    return;
+                }
+                if (!del_backend_.confirm_delete(del_backend_.ctx, del_.hunt_id, del_.elapsed_s)) {
+                    abort_pending_delete(dev, Status::Stale, "cannot start delete commit", true);
+                    return;
+                }
+                del_.phase                  = DeletePhase::Committing;
+                ui_.delete_modal.committing = true;
+                return;
+            }
+            ui_.delete_modal.remaining_ms = kDeleteConfirmTimeoutMs - waited;
+            return;
+        }
+
+        if (del_.phase == DeletePhase::Committing) {
+            if (del_backend_.card_loading(del_backend_.ctx)) return;
+            char err[64]{};
+            const bool has_err = del_backend_.last_card_error &&
+                                 del_backend_.last_card_error(del_backend_.ctx, err, sizeof(err));
+            const uint32_t orig_req_id = del_.req_id;
+            const uint32_t hunt_id     = del_.hunt_id;
+            const bool silent          = del_.disconnected;
+
+            if (has_err) {
+                Status st = Status::IoErr;
+                if (!dev.sd_mounted) st = Status::NoSd;
+                else if (std::strstr(err, "changed") != nullptr) st = Status::Stale;
+                clear_pending_delete(true);
+                last_activity_ms_ = dev.now_ms;
+                if (!silent) {
+                    emit_async_error(dev, orig_req_id, st, err[0] ? err : "delete commit failed",
+                                     0u, 0u, !dev.sd_mounted);
+                }
+                if (!dev.sd_mounted) set_banner(BannerState::CheckCard, dev.now_ms);
+                return;
+            }
+
+            /* Commit succeeded: bump epoch & refresh Review, then emit ONE empty v2 ACK! */
+            clear_pending_delete(false);
+            last_activity_ms_ = dev.now_ms;
+            if (del_backend_.on_committed) {
+                del_backend_.on_committed(del_backend_.ctx, hunt_id);
+            }
+            if (!silent) {
+                emit_async_ack(dev, orig_req_id);
+            }
+            return;
+        }
     }
 
     size_t handle_list(uint32_t req_id, int argc, char** argv, const DeviceState& dev,
@@ -1895,7 +2651,12 @@ public:
 
     void reset() {
         release_cached_file();
+        if (del_.phase != DeletePhase::Idle && del_backend_.cancel_delete) {
+            del_backend_.cancel_delete(del_backend_.ctx);
+        }
+        del_               = {};
         connected_         = false;
+        proto_ver_         = kProtoVer;
         last_activity_ms_  = 0;
         transfer_          = TransferState::Idle;
         ui_cancel_pending_ = false;
@@ -1903,6 +2664,10 @@ public:
         eof_at_ms_         = 0;
         prev_capture_      = false;
         ui_                = {};
+    }
+
+    void set_delete_backend(const DeleteBackend& backend) {
+        del_backend_ = backend;
     }
 
     void release_cached_file() {
@@ -1918,6 +2683,9 @@ public:
     }
 
     bool session_connected() const { return connected_; }
+    uint8_t negotiated_proto_ver() const { return proto_ver_; }
+    DeletePhase delete_phase() const { return del_.phase; }
+    bool delete_pending() const { return del_.phase != DeletePhase::Idle; }
     TransferState transfer_state() const { return transfer_; }
     UiSnapshot ui_snapshot() const { return ui_; }
 
@@ -1932,8 +2700,31 @@ public:
         }
     }
 
-    /* Periodic maintenance: capture start abort, USB unplug, idle timeout, and UI toast expiry */
-    void tick(uint32_t now_ms, bool capture_active, bool sd_mounted, bool usb_connected) {
+    /* Triggered when the user taps "Delete finding" on the local confirmation modal */
+    void request_ui_delete_confirm(uint32_t now_ms) {
+        (void)now_ms;
+        if (del_.phase == DeletePhase::AwaitingConfirm && !del_.user_canceled) {
+            del_.user_confirmed = true;
+        }
+    }
+
+    /* Triggered when the user taps "Cancel" on the local confirmation modal */
+    void request_ui_delete_cancel(uint32_t now_ms) {
+        (void)now_ms;
+        if (del_.phase == DeletePhase::AwaitingConfirm) {
+            del_.user_canceled = true;
+        }
+    }
+
+    /* Periodic maintenance: pending v2 delete, capture abort, USB unplug, idle timeout, UI toast expiry */
+    void tick(const DeviceState& dev, bool usb_connected) {
+        const uint32_t now_ms        = dev.now_ms;
+        const bool     capture_active = dev.capture_active;
+        const bool     sd_mounted     = dev.sd_mounted;
+
+        /* 0. Advance non-blocking v2 DEL_FINDING state machine */
+        tick_pending_delete(dev, usb_connected);
+
         /* 1. If a hunt starts while a computer is connected/copying, abort read immediately */
         if (capture_active && !prev_capture_) {
             release_cached_file();
@@ -1948,12 +2739,18 @@ public:
         }
         prev_capture_ = capture_active;
 
-        /* 2. Detect physical USB disconnect or 15 s companion inactivity timeout */
+        /* 2. Detect physical USB disconnect or 15 s companion inactivity timeout (suspended while delete pending) */
         if (connected_) {
-            const bool timed_out = static_cast<uint32_t>(now_ms - last_activity_ms_) >= kIdleTimeoutMs;
+            const bool delete_active = (del_.phase != DeletePhase::Idle);
+            if (delete_active) {
+                last_activity_ms_ = now_ms;
+            }
+            const bool timed_out = !delete_active &&
+                                   (static_cast<uint32_t>(now_ms - last_activity_ms_) >= kIdleTimeoutMs);
             if (!usb_connected || timed_out) {
                 release_cached_file();
                 connected_         = false;
+                proto_ver_         = kProtoVer;
                 ui_cancel_pending_ = false;
                 transfer_          = TransferState::Idle;
                 clear_progress();
@@ -1991,6 +2788,15 @@ public:
         }
     }
 
+    void tick(uint32_t now_ms, bool capture_active, bool sd_mounted, bool usb_connected) {
+        DeviceState dev{};
+        dev.now_ms         = now_ms;
+        dev.capture_active = capture_active;
+        dev.sd_mounted     = sd_mounted;
+        dev.storage_epoch  = (del_.phase != DeletePhase::Idle) ? del_.storage_epoch : 1u;
+        tick(dev, usb_connected);
+    }
+
     /* Inspect whether a line requires SD storage lock (used by firmware worker before calling handle_line) */
     static bool command_uses_sd(const char* line, bool too_long) {
         if (too_long || !line) return false;
@@ -2007,7 +2813,8 @@ public:
                std::strcmp(cmd, "SESSION") == 0 ||
                std::strcmp(cmd, "FILES") == 0 ||
                std::strcmp(cmd, "ROOT") == 0 ||
-               std::strcmp(cmd, "READ") == 0;
+               std::strcmp(cmd, "READ") == 0 ||
+               std::strcmp(cmd, "DEL_FINDING") == 0;
     }
 
     size_t handle_line(const char* line, bool too_long, const DeviceState& dev,
@@ -2027,6 +2834,9 @@ public:
 
         char* toks[8]{};
         const int ntok = tokenize(work, toks, 8);
+        if (ntok > 8) {
+            return send_error(out_frame, out_cap, 0u, Status::BadReq, "too many arguments", dev);
+        }
         if (ntok < 1 || std::strcmp(toks[0], "!GTX") != 0) {
             return send_error(out_frame, out_cap, 0u, Status::BadReq, "malformed prefix", dev);
         }
@@ -2050,15 +2860,16 @@ public:
         const int argc  = ntok - (cmd_idx + 1);
         char** argv     = &toks[cmd_idx + 1];
 
-        if (std::strcmp(cmd, "HELLO") == 0)   return handle_hello(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "STATUS") == 0)  return handle_status(req_id, argc, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "LIST") == 0)    return handle_list(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "SESSION") == 0) return handle_session(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "FILES") == 0)   return handle_files(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "ROOT") == 0)    return handle_root(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "READ") == 0)    return handle_read(req_id, argc, argv, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "CANCEL") == 0)  return handle_cancel(req_id, argc, dev, out_frame, out_cap);
-        if (std::strcmp(cmd, "BYE") == 0)     return handle_bye(req_id, argc, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "HELLO") == 0)       return handle_hello(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "STATUS") == 0)      return handle_status(req_id, argc, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "LIST") == 0)        return handle_list(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "SESSION") == 0)     return handle_session(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "FILES") == 0)       return handle_files(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "ROOT") == 0)        return handle_root(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "READ") == 0)        return handle_read(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "DEL_FINDING") == 0) return handle_del_finding(req_id, argc, argv, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "CANCEL") == 0)      return handle_cancel(req_id, argc, dev, out_frame, out_cap);
+        if (std::strcmp(cmd, "BYE") == 0)         return handle_bye(req_id, argc, dev, out_frame, out_cap);
 
         return send_error(out_frame, out_cap, req_id, Status::BadReq, "unknown command", dev);
     }
@@ -2079,8 +2890,7 @@ private:
             while (*p == ' ' || *p == '\t') ++p;
             if (!*p) break;
             if (n >= max_toks) {
-                /* Signal excess tokens by leaving extra non-space inside last slot? Better: keep scanning to reject */
-                return max_toks;
+                return max_toks + 1;
             }
             out[n++] = p;
             while (*p && *p != ' ' && *p != '\t') ++p;

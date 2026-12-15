@@ -1,10 +1,10 @@
-# Ghost Trap Tab5 — USB File Transfer Protocol (`!GTX` v1)
+# Ghost Trap Tab5 — USB File Transfer & Single-Finding Delete Protocol (`!GTX` v1/v2)
 
-**Status:** Normative companion specification (Firmware `1.1.0`, Protocol `v1`)  
+**Status:** Normative companion specification (Firmware `1.1.0`, Protocol `v1` read-only & `v2` single-finding delete)  
 **Target Audience:** Windows 10 x64 MASM companion developers, Python/C/C++/Rust tool authors, and QA engineers  
 **Hardware:** M5Stack Tab5 (ESP32-P4 native USB-Serial-JTAG / `HWCDC`, VID `0x303A`, PID `0x1001`)
 
-This document is completely self-contained. A Windows 10 x64 MASM developer can implement a full, conformant Ghost Trap USB companion client solely from this specification without reading the Tab5 firmware source code.
+This document is completely self-contained. A Windows 10 x64 MASM developer can implement a full, conformant Ghost Trap USB companion client (v1 read-only browsing/download and optional v2 confirmed single-finding delete) solely from this specification without reading the Tab5 firmware source code.
 
 ---
 
@@ -24,14 +24,16 @@ This document is completely self-contained. A Windows 10 x64 MASM developer can 
 
 ## 1. Overview & Design Guarantees
 
-`!GTX` Protocol v1 is a **strictly read-only**, request–response USB serial transfer protocol built directly into the M5Stack Tab5 Ghost Trap firmware over the ESP32-P4's built-in USB-Serial-JTAG (`HWCDC`) COM port.
+`!GTX` is a half-duplex request–response USB serial protocol built directly into the M5Stack Tab5 Ghost Trap firmware over the ESP32-P4's built-in USB-Serial-JTAG (`HWCDC`) COM port:
 
-- **Read-only by protocol design:** There are no write, delete, rename, or format commands in `!GTX` v1. Companion clients can inspect device status, enumerate saved hunts (`GT/<8-digit>/...`) and root evidence (`EVP_*.WAV`, `EVID_*.BMP`), and stream file contents safely.
+- **Protocol v1 (`HELLO` / `HELLO 1`) — strictly read-only:** Every v1 session is strictly read-only. Calling `DEL_FINDING` in v1 is immediately refused with `BAD_REQ (0x04)` (`"BAD_REQ: DEL_FINDING requires protocol v2"`) using version byte `1`. A v1 `HELLO` advertises capability token `DELETE_V2` (`caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2`) so clients can detect that the Tab5 supports explicit v2 negotiation.
+- **Protocol v2 (`HELLO 2`) — explicit single-finding delete with mandatory on-device confirmation:** Switching explicitly to v2 (`!GTX <id> HELLO 2\n`) sets the binary header `proto_ver` byte at offset `4` to `2` for the `HELLO 2` reply and all subsequent v2 replies, omits `READONLY` from `caps` (`caps=RESUME,PAGINATE,CRC32,DELETE_V2`), and unlocks exactly ONE mutating command: `DEL_FINDING <hunt8> <elapsed_s> <log_crc32>`. Every `DEL_FINDING` requires a deliberate local tap on **`Delete finding`** on the Tab5 touchscreen within `30` seconds; there is no whole-hunt delete, file write, rename, or format command.
+- **Automatic downgrade/reset to v1:** Negotiated protocol version resets to `1` on `BYE`, USB disconnect, 15-second idle timeout, or a new v1 `HELLO` (`HELLO` or `HELLO 1`).
 - **Half-duplex ASCII commands → Binary CRC-protected frames:**
   - Host → Tab5: Short UTF-8/ASCII command lines (`!GTX ...`, max `160` bytes excluding CR/LF).
   - Tab5 → Host: Uniform little-endian binary frames: `24`-byte header + `0..4096` bytes payload + `4`-byte IEEE 802.3 CRC-32 (`28..4124` bytes total).
 - **Little-endian native alignment:** Every multi-byte integer field (`magic`, `req_id`, `payload_len`, `arg0`, `arg1`, `frame_crc32`, and ETag inputs) is little-endian and naturally aligned on 4-byte boundaries for direct x86-64 register loads (`mov eax, dword ptr [rsi+...]`).
-- **Hunt-safe & non-blocking:** The Tab5 keeps its 60 FPS UI responsive during transfers and never interrupts an active capture hunt. If a hunt is running, `HELLO`, `STATUS`, `CANCEL`, and `BYE` continue to work while SD-reading commands (`LIST`, `SESSION`, `FILES`, `ROOT`, `READ`) return `BUSY (0x01)`.
+- **Hunt-safe & non-blocking:** The Tab5 keeps its 60 FPS UI responsive during transfers and local delete confirmation modals, and never interrupts an active capture hunt. If a hunt is running, `HELLO`, `STATUS`, `CANCEL`, and `BYE` continue to work while SD commands (`LIST`, `SESSION`, `FILES`, `ROOT`, `READ`, `DEL_FINDING`) return `BUSY (0x01)`.
 - **Quiet-mode telemetry muting:** While an active `!GTX` session is open, the Tab5 suppresses periodic ASCII telemetry (`[TAB5-LIVE]`, `[TAB5-WIFI]`, `[TAB5-BLE]`, `[TRACE]`, `[TAB5-DIAG]`) and serializes USB TX so ASCII logs never interleave inside binary frames.
 
 ---
@@ -289,26 +291,34 @@ Every host-to-device request is a single ASCII line terminated by LF (`\n`, `0x0
   - Lines not starting with `!GTX` are ignored by the `!GTX` protocol engine (do **not** send legacy `!GT<c>` single-character diagnostic commands from a companion client).
 - **Half-duplex rule:** The firmware command queue holds at most `4` commands. Companion clients **must** operate strictly half-duplex (send one command, read its complete binary frame, then send the next command).
 
-### 4.2 Summary of All 9 Commands
+### 4.2 Summary of All 10 Commands
 
-| Command | Syntax | Works During Capture? | Works Without SD? | Success `msg_type` | Description |
-| --- | --- | --- | --- | --- | --- |
-| `HELLO` | `!GTX <id> HELLO [proto_ver]` | Yes | Yes | `0x01` (`HELLO`) | Handshake, capability exchange, enter quiet mode |
-| `STATUS` | `!GTX <id> STATUS` | Yes | Yes | `0x02` (`STATUS`) | Live device status (capture, SD, battery, epoch, session count) |
-| `LIST` | `!GTX <id> LIST [cursor]` | No (`BUSY`) | No (`NO_SD`) | `0x03` (`LIST`) | Paginated list of saved sessions (newest first) |
-| `SESSION` | `!GTX <id> SESSION <id8>` | No (`BUSY`) | No (`NO_SD`) | `0x04` (`SESSION`) | Detailed metadata for one 8-digit session |
-| `FILES` | `!GTX <id> FILES <id8> [cursor]` | No (`BUSY`) | No (`NO_SD`) | `0x05` (`FILES`) | Paginated canonical file inventory for one session |
-| `ROOT` | `!GTX <id> ROOT [cursor]` | No (`BUSY`) | No (`NO_SD`) | `0x06` (`ROOT`) | Paginated root `EVP_*.WAV` / `EVID_*.BMP` evidence list |
-| `READ` | `!GTX <id> READ <file_id> <offset> <length> [etag]` | No (`BUSY`) | No (`NO_SD`) | `0x07` (`DATA`) | Read `0..4096` bytes at `<offset>` with optional ETag check |
-| `CANCEL` | `!GTX <id> CANCEL` | Yes | Yes | `0x08` (`ACK`) | Abort active transfer, close cached SD handle, keep session open |
-| `BYE` | `!GTX <id> BYE` | Yes | Yes | `0x08` (`ACK`) | Close session cleanly, exit quiet mode, show disconnect toast |
+| Command | Syntax | Protocol | Works During Capture? | Works Without SD? | Success `msg_type` | Description |
+| --- | --- | --- | --- | --- | --- | --- |
+| `HELLO` | `!GTX <id> HELLO [proto_ver]` | v1 & v2 | Yes | Yes | `0x01` (`HELLO`) | Handshake, capability exchange, enter quiet mode, negotiate v1 (`1`) or v2 (`2`) |
+| `STATUS` | `!GTX <id> STATUS` | v1 & v2 | Yes | Yes | `0x02` (`STATUS`) | Live device status (capture, SD, battery, epoch, session count) |
+| `LIST` | `!GTX <id> LIST [cursor]` | v1 & v2 | No (`BUSY`) | No (`NO_SD`) | `0x03` (`LIST`) | Paginated list of saved sessions (newest first) |
+| `SESSION` | `!GTX <id> SESSION <id8>` | v1 & v2 | No (`BUSY`) | No (`NO_SD`) | `0x04` (`SESSION`) | Detailed metadata for one 8-digit session |
+| `FILES` | `!GTX <id> FILES <id8> [cursor]` | v1 & v2 | No (`BUSY`) | No (`NO_SD`) | `0x05` (`FILES`) | Paginated canonical file inventory for one session |
+| `ROOT` | `!GTX <id> ROOT [cursor]` | v1 & v2 | No (`BUSY`) | No (`NO_SD`) | `0x06` (`ROOT`) | Paginated root `EVP_*.WAV` / `EVID_*.BMP` evidence list |
+| `READ` | `!GTX <id> READ <file_id> <offset> <length> [etag]` | v1 & v2 | No (`BUSY`) | No (`NO_SD`) | `0x07` (`DATA`) | Read `0..4096` bytes at `<offset>` with optional ETag check |
+| `DEL_FINDING` | `!GTX <id> DEL_FINDING <hunt8> <elapsed_s> <log_crc32>` | **v2 only** | No (`BUSY`) | No (`NO_SD`) | `0x08` (`ACK`) | Delete a single finding after mandatory local Tab5 confirmation (30 s window) |
+| `CANCEL` | `!GTX <id> CANCEL` | v1 & v2 | Yes | Yes | `0x08` (`ACK`) | Abort active transfer or pending `DEL_FINDING` confirmation; keep session open |
+| `BYE` | `!GTX <id> BYE` | v1 & v2 | Yes | Yes | `0x08` (`ACK`) | Abort any pending `DEL_FINDING`, reset negotiated version to `1`, exit quiet mode |
 
 ### 4.3 Detailed Command Semantics
 
 #### `HELLO [proto_ver]`
-- `proto_ver` (optional decimal uint32, default `1`): protocol version requested by the client.
-- If `proto_ver != 1`: returns `ERROR` with `status = UNSUPPORTED_VER (0x09)`, `arg0 = 1` (supported version), `arg1 = proto_ver`, payload `"UNSUPPORTED_VER: supported proto=1"`.
-- On success: marks the USB session connected, activates quiet mode, transitions the Tab5 UI banner from `Hidden`/`Disconnected` to `"Computer connected"`, and returns `HELLO (0x01)` with `arg0 = 1`, `arg1 = 4096`.
+- `proto_ver` (optional decimal uint32, default `1`): protocol version requested by the client (`1` or `2`).
+- **Unsupported version:** Any value other than `1` or `2` (including `0`, `3`, `99`, or non-numeric tokens such as `abc`) returns `ERROR` with `status = UNSUPPORTED_VER (0x09)`, `arg0 = 2` (highest supported version), `arg1 = client_ver` (`0` if non-numeric), payload `"UNSUPPORTED_VER: supported proto=1,2"`, **without changing the currently negotiated protocol version**.
+- **v1 (`HELLO` or `HELLO 1`):**
+  - If a v2 `DEL_FINDING` confirmation is pending, firmware first cancels it (`capture::cancelDelete()`), transmits `ERROR / CANCELED (0x08)` (with `proto_ver = 2`) for the original `DEL_FINDING` `req_id`, resets negotiated version to `1`, and then transmits the v1 `HELLO` reply.
+  - Returns `HELLO (0x01)` with frame header `proto_ver = 1`, `arg0 = 1`, `arg1 = 4096`, `proto=1`, and `caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2`.
+- **v2 (`HELLO 2`):**
+  - Switches the session to protocol v2.
+  - Returns `HELLO (0x01)` with frame header `proto_ver = 2` (offset `4` = `0x02`), `arg0 = 2`, `arg1 = 4096`, `proto=2`, and `caps=RESUME,PAGINATE,CRC32,DELETE_V2` (`READONLY` omitted).
+  - All subsequent replies during the v2 session carry `proto_ver = 2` at offset `4` until reset to `1` by `BYE`, USB disconnect, idle timeout, or a new v1 `HELLO`/`HELLO 1`.
+- On success: marks the USB session connected, activates quiet mode, and transitions the Tab5 UI banner from `Hidden`/`Disconnected` to `"Computer connected"`.
 
 #### `STATUS`
 - Takes `0` arguments.
@@ -357,13 +367,58 @@ Every host-to-device request is a single ASCII line terminated by LF (`\n`, `0x0
 - **Success:** Returns `DATA (0x07)` with `arg0 = offset`, `arg1 = file_size`, `payload_len = min(length, file_size - offset)`, raw file bytes in `payload`, and `FLAG_EOF (0x01)` set iff `offset + payload_len == file_size`.
 - Firmware keeps a single read-only `FILE*` cached for sequential `O(1)` reads while `(file_id, storage_epoch, etag, file_size)` match, automatically closing at EOF, `CANCEL`, `BYE`, `STALE`, capture start, SD unmount, or idle timeout.
 
+#### `DEL_FINDING <hunt8> <elapsed_s> <log_crc32>` *(Protocol v2 only)*
+Deletes **one** single finding (clearing its trigger bits & media flags in `LOG.CSV`, removing its star from `STARS.TXT` if starred, and deleting only that finding's verified `.GRD`/`.RGB`/`.RG1..RG8`/`.BMP`/`.WAV` media files) while keeping all sensor reading rows, all other findings, other findings' stars and media, other hunts, and root evidence intact.
+
+- **Refusal in v1:** If negotiated protocol version is `1`, returns `ERROR / BAD_REQ (0x04)` with exact payload `"BAD_REQ: DEL_FINDING requires protocol v2"` and `proto_ver = 1`.
+- **Strict argument validation (rejects with `BAD_REQ (0x04)`):**
+  - Requires **exactly 3 arguments** (no extra trailing tokens).
+  - `<hunt8>`: exact 8 decimal digits `[0-9]{8}`, non-zero (`00000001`..`99999999`), not `00000000` or `UINT32_MAX`, no paths, slashes, wildcards, or filenames.
+  - `<elapsed_s>`: strict decimal digits `[0-9]+`, strictly `< 28800` (`0..28799`). Explicitly rejects `4294967295` (`WholeSession` / `UINT32_MAX`), negative/signed values, paths, wildcards, and filenames.
+  - `<log_crc32>`: exact **8 uppercase hex digits** `[0-9A-F]{8}` (rejects lowercase `a-f`!) giving the IEEE 802.3 CRC-32 over the exact current bytes of `GT/<hunt8>/LOG.CSV` including line endings.
+- **Preconditions (evaluated before displaying the confirmation modal):**
+  - Pending USB delete or active local Review delete modal → `BUSY (0x01)` (does **not** cancel an already-pending confirmation).
+  - Active capture hunt → `BUSY (0x01)`.
+  - microSD not mounted → `NO_SD (0x02)`.
+  - Firmware closes any cached read-only `FILE*` handle before inspecting or changing the hunt.
+  - Missing hunt directory or missing `LOG.CSV` → `NOT_FOUND (0x03)`.
+  - Current on-disk `LOG.CSV` IEEE 802.3 CRC-32 `!= <log_crc32>` (or SD remounted / changed) → `STALE (0x05)` (`arg0 = expected_crc`, `arg1 = actual_crc`).
+  - Damaged, incomplete/interrupted log (`!complete`), or unrecovered `LOG.BAK` / `LOG.TMP` → `BAD_REQ (0x04)` (or `IO_ERR (0x07)` on disk I/O error).
+  - No finding recorded at `<elapsed_s>` → `NOT_FOUND (0x03)`.
+- **Mandatory on-device confirmation UX & single-reply rule:**
+  - Firmware **NEVER** sends an intermediate `ACK`. It runs the existing Review preview pipeline (`capture::previewDelete`), keeps both the 60 FPS UI and the USB worker responsive, and **suspends the normal 15-second USB idle timeout** while confirmation is pending.
+  - A centered modal overlay opens on the Tab5 touchscreen (blocking accidental touches to underlying screen controls) displaying:
+    - Hunt number (`Hunt #00000001`),
+    - Elapsed time (`MM:SS (<elapsed_s>s)`),
+    - Exact file count from `DeletePreview` (`N files`),
+    - Live `30`-second countdown bar,
+    - Prominent default **`Cancel`** button (`>= 54 px`), and separate **`Delete finding`** button (`>= 54 px`) requiring a deliberate local tap.
+  - **Concurrent commands while confirmation is pending:**
+    - `STATUS` continues to work cleanly (`transfer=busy`).
+    - Repeated `DEL_FINDING` or any data command (`LIST`, `SESSION`, `FILES`, `ROOT`, `READ`) immediately replies `BUSY (0x01)` for the new `req_id` **without** canceling the pending confirmation.
+    - USB `CANCEL`: cancels confirmation, emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`, then emits `ACK` (`proto_ver = 2`) for the `CANCEL` `req_id`.
+    - `BYE` or `HELLO 1`: cancels confirmation, emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`, resets version to `1`, then emits `BYE` `ACK` / `HELLO 1` reply (`proto_ver = 1`).
+    - USB disconnect: cancels confirmation and resets version to `1`.
+    - Active capture start: cancels confirmation and emits `BUSY (0x01)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`.
+    - SD card removal or `storage_epoch` change: cancels confirmation and emits `NO_SD (0x02)` or `STALE (0x05)` (`proto_ver = 2`).
+    - Local tap on **`Cancel`** or 30 s timeout: cancels confirmation and emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`.
+  - **Commit after local tap on `Delete finding`:**
+    - Firmware rechecks `DeletePreview`, SD mount, `storage_epoch`, and exact on-disk `LOG.CSV` CRC-32, closes any cached USB `FILE*` handle again, and commits atomically via `capture::confirmDelete`.
+    - On success: increments `storage_epoch`, refreshes cached hunt & Review UI, and sends **ONE single final reply** with the original `DEL_FINDING` `req_id`: empty `ACK` (`proto_ver = 2`, `msg_type = 0x08`, `status = 0x00`, `payload_len = 0`, `arg0 = 0`, `arg1 = 0`).
+    - On commit failure: sends `IO_ERR (0x07)` (or `NO_SD (0x02)` if card removed, or `STALE (0x05)` if files changed mid-commit).
+- **Client timing & no-auto-retry rule:**
+  - Companion clients MUST wait up to **`45` seconds** (`30 s` local confirmation window + up to `15 s` SD log rewrite margin) for the single final `DEL_FINDING` frame.
+  - Companion clients MUST **NEVER auto-retry** `DEL_FINDING` on timeout, CRC error, `STALE`, `BUSY`, or `CANCELED`. On timeout or user abort, re-read `LOG.CSV` / `SESSION` to verify current state before prompting the user again.
+
 #### `CANCEL`
 - Takes `0` arguments.
+- If a v2 `DEL_FINDING` confirmation is pending (not yet committing), cancels it (`capture::cancelDelete()`) and sends `ERROR / CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id` **before** sending `CANCEL`'s `ACK`.
 - Closes any open cached file handle, clears pending UI cancel state, resets `transfer` to `idle`, resets banner progress to `"Computer connected"`, and returns `ACK (0x08)` (`payload_len = 0, arg0 = 0, arg1 = 0`).
 
 #### `BYE`
 - Takes `0` arguments.
-- Closes any open cached file handle, marks session disconnected, exits quiet mode (resuming `[TAB5-LIVE]` / `[TAB5-WIFI]` / `[TAB5-BLE]` / `[TRACE]`), shows the `"Computer disconnected"` toast (~3 s), and returns `ACK (0x08)` (`payload_len = 0, arg0 = 0, arg1 = 0`).
+- If a v2 `DEL_FINDING` confirmation is pending (not yet committing), cancels it (`capture::cancelDelete()`) and sends `ERROR / CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`.
+- Resets negotiated protocol version to `1`, closes any open cached file handle, marks session disconnected, exits quiet mode (resuming `[TAB5-LIVE]` / `[TAB5-WIFI]` / `[TAB5-BLE]` / `[TRACE]`), shows the `"Computer disconnected"` toast (~3 s), and returns `ACK (0x08)` (`proto_ver = 1`, `payload_len = 0, arg0 = 0, arg1 = 0`).
 
 ### 4.4 Stateless Allowlisted `file_id` Grammar
 
@@ -419,7 +474,7 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 | Offset | Size | Type | Endian | Field | Description |
 | --- | --- | --- | --- | --- | --- |
 | `0` | 4 | `uint32` | LE | `magic` | Sync magic: `0x01585447` LE → wire bytes **`47 54 58 01`** (`'G'`, `'T'`, `'X'`, `0x01`) |
-| `4` | 1 | `uint8` | — | `proto_ver` | Protocol version: `0x01` (`1`) |
+| `4` | 1 | `uint8` | — | `proto_ver` | Negotiated protocol version: `0x01` (`1`, v1 read-only) or `0x02` (`2`, v2 session) |
 | `5` | 1 | `uint8` | — | `msg_type` | Response message type (`0x01..0x08`, `0x7F`) |
 | `6` | 1 | `uint8` | — | `status` | Result status code (`0x00..0x0A`) |
 | `7` | 1 | `uint8` | — | `flags` | Bitmask (Section 5.4) |
@@ -447,7 +502,7 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 | `0x05` | `FILES` | `FILES` (on `OK`) |
 | `0x06` | `ROOT` | `ROOT` (on `OK`) |
 | `0x07` | `DATA` | `READ` (on `OK`) |
-| `0x08` | `ACK` | `CANCEL`, `BYE` (on `OK`) |
+| `0x08` | `ACK` | `CANCEL`, `BYE`, `DEL_FINDING` (on `OK`, always empty payload) |
 | `0x7F` | `ERROR` | Any command when `status != 0x00` |
 
 ### 5.3 `status` Code Table
@@ -455,15 +510,15 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 | Code | Name | Meaning | Client Action |
 | --- | --- | --- | --- |
 | `0x00` | `OK` | Success | Process payload |
-| `0x01` | `BUSY` | Hunt capture is active (`FLAG_CAPTURE_ACTIVE = 1`) | Inform user to stop capture on Tab5; do not retry tight loop |
+| `0x01` | `BUSY` | Hunt capture active, local Review delete modal open, or another `DEL_FINDING` pending | Inform user; do not retry tight loop |
 | `0x02` | `NO_SD` | microSD card is not mounted (`FLAG_SD_MOUNTED = 0`) | Prompt user to check/insert microSD card |
-| `0x03` | `NOT_FOUND` | Session directory or requested file does not exist | Skip / report missing item |
-| `0x04` | `BAD_REQ` | Malformed command, unknown command, line > 160 B, bad arg/file_id | Fix client request; do not blindly retry |
-| `0x05` | `STALE` | File changed, vanished, or SD remounted (ETag mismatch) | Re-query `FILES`/`ROOT` and restart file from offset `0` |
+| `0x03` | `NOT_FOUND` | Session directory, requested file, or target finding at `<elapsed_s>` does not exist | Skip / report missing item |
+| `0x04` | `BAD_REQ` | Malformed/unknown command, v1 `DEL_FINDING` refusal, invalid args/lowercase CRC, damaged/incomplete log or unrecovered `LOG.BAK`/`LOG.TMP` | Fix request or inform user; do not blindly retry |
+| `0x05` | `STALE` | File changed/vanished, SD remounted (ETag mismatch), or `LOG.CSV` CRC-32 mismatch on `DEL_FINDING` | Re-query `FILES`/`LOG.CSV` and refresh state; never auto-retry `DEL_FINDING` |
 | `0x06` | `BAD_RANGE` | `READ` `offset > file_size` | Clamp/re-query file metadata or restart from offset `0` |
-| `0x07` | `IO_ERR` | microSD read/stat/readdir failure (firmware unmounts SD; `FLAG_SD_MOUNTED = 0`) | Abort transfer and tell user to check memory card |
-| `0x08` | `CANCELED` | User tapped **Cancel** on the Tab5 touchscreen banner | Stop transfer gracefully (keep partial file for later resume) |
-| `0x09` | `UNSUPPORTED_VER` | Client `HELLO` protocol version is not `1` | Report incompatible firmware/client version |
+| `0x07` | `IO_ERR` | microSD read/stat/readdir or delete commit I/O failure (`FLAG_SD_MOUNTED = 0` when unmounted) | Abort operation and tell user to check memory card |
+| `0x08` | `CANCELED` | User tapped **Cancel** on Tab5 banner/modal, 30 s confirmation timed out, or host sent `CANCEL`/`BYE`/`HELLO 1` | Stop gracefully; never auto-retry `DEL_FINDING` |
+| `0x09` | `UNSUPPORTED_VER` | Client `HELLO` protocol version is not `1` or `2` (or non-numeric) | Report incompatible firmware/client version; current negotiated version is unchanged |
 | `0x0A` | `TOO_LARGE` | `READ` `length > 4096` or file size `> 4 GiB - 1` | Clamp chunk size to `max_chunk` (`4096`) |
 
 ### 5.4 `flags` Bitmask
@@ -480,7 +535,7 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 
 | `msg_type` | `status` | `arg0` | `arg1` |
 | --- | --- | --- | --- |
-| `HELLO (0x01)` | `OK (0x00)` | `proto_ver` (`1`) | `max_chunk` (`4096`) |
+| `HELLO (0x01)` | `OK (0x00)` | `proto_ver` (`1` or `2`) | `max_chunk` (`4096`) |
 | `STATUS (0x02)` | `OK (0x00)` | `storage_epoch` | `session_count` |
 | `LIST (0x03)` | `OK (0x00)` | `storage_epoch` | `next_cursor` (`0` if `FLAG_MORE_CHUNKS == 0`) |
 | `SESSION (0x04)` | `OK (0x00)` | `storage_epoch` | `file_count` |
@@ -488,9 +543,9 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 | `ROOT (0x06)` | `OK (0x00)` | `storage_epoch` | `next_cursor` (`0` if `FLAG_MORE_CHUNKS == 0`) |
 | `DATA (0x07)` | `OK (0x00)` | `offset` (bytes) | `file_size` (total file bytes) |
 | `ACK (0x08)` | `OK (0x00)` | `0` | `0` |
-| `ERROR (0x7F)` | `UNSUPPORTED_VER (0x09)` | `1` (supported version) | `client_ver` (requested) |
+| `ERROR (0x7F)` | `UNSUPPORTED_VER (0x09)` | `2` (highest supported version) | `client_ver` (`0` if non-numeric) |
 | `ERROR (0x7F)` | `TOO_LARGE (0x0A)` (length) | `req_len` | `4096` (`max_chunk`) |
-| `ERROR (0x7F)` | `STALE (0x05)` | `expected_etag` (or `0` if vanished mid-open) | `actual_etag` (`0` if removed) |
+| `ERROR (0x7F)` | `STALE (0x05)` | `expected_etag` / `expected_log_crc32` (or `0`) | `actual_etag` / `actual_log_crc32` (`0` if removed) |
 | `ERROR (0x7F)` | `BAD_RANGE (0x06)` | `offset` | `file_size` |
 | `ERROR (0x7F)` | All other errors | `0` | `0` |
 
@@ -499,16 +554,26 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 All text payloads use LF (`\n`, `0x0A`) line endings and are **not** NUL-terminated on the wire.
 
 #### `HELLO` Payload (`key=value\n`)
+**Protocol v1 (`HELLO` / `HELLO 1`):**
 ```text
 proto=1
 fw=1.1.0
 device=GhostTrap-Tab5
 id=TAB5-AABBCCDDEEFF
 max_chunk=4096
-caps=READONLY,RESUME,PAGINATE,CRC32
+caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2
+```
+**Protocol v2 (`HELLO 2`):**
+```text
+proto=2
+fw=1.1.0
+device=GhostTrap-Tab5
+id=TAB5-AABBCCDDEEFF
+max_chunk=4096
+caps=RESUME,PAGINATE,CRC32,DELETE_V2
 ```
 - `id`: `"TAB5-"` followed by 12 uppercase hex digits derived from the ESP32-P4 eFuse MAC address.
-- `caps`: comma-separated ASCII capability tokens.
+- `caps`: comma-separated ASCII capability tokens. `DELETE_V2` advertises support for explicit `HELLO 2` negotiation and confirmed `DEL_FINDING`. `READONLY` is present in v1 and omitted in v2.
 
 #### `STATUS` Payload (`key=value\n`)
 ```text
@@ -601,7 +666,7 @@ The instant the Tab5 receives a `!GTX` command line, it atomically mutes diagnos
 Therefore, every frame read **must** use a 4-byte sliding-window magic resync:
 1. Scan incoming bytes until the 4-byte window equals `47 54 58 01` (`'G'`, `'T'`, `'X'`, `0x01`).
 2. Read the remaining `20` header bytes (`proto_ver` through `arg1`).
-3. Sanity-check `proto_ver == 1` and `payload_len <= 4096`. If invalid (e.g., an accidental magic sequence inside preceding noise), discard only the first byte `'G'` (`0x47`), shift the buffered bytes left by 1, and continue scanning for `47 54 58 01`!
+3. Sanity-check `proto_ver ∈ {1, 2}` and `payload_len <= 4096`. If invalid (e.g., an accidental magic sequence inside preceding noise), discard only the first byte `'G'` (`0x47`), shift the buffered bytes left by 1, and continue scanning for `47 54 58 01`!
 4. Read `payload_len + 4` bytes (`payload` + `frame_crc32`).
 5. Compute IEEE 802.3 CRC-32 over the `24 + payload_len` bytes and compare against `frame_crc32`. If CRC fails, treat the frame as corrupted (discard and retry the command).
 6. If `req_id != expected_req_id` (and `req_id != 0` on a parse error), discard the stale frame and continue waiting until the deadline.
@@ -712,25 +777,26 @@ expected_etag=AB4BF107
 
 ### 6.4 Verified Full Wire Packet Test Vectors
 
-#### Vector P1 — `HELLO` OK Response (139 bytes total)
+#### Vector P1 — v1 `HELLO` OK Response With `DELETE_V2` Capability (149 bytes total)
 - Request: `!GTX 1 HELLO 1\n`
-- Header: `proto_ver=1`, `msg_type=0x01 (HELLO)`, `status=0x00 (OK)`, `flags=0x08 (SD_MOUNTED)`, `req_id=1`, `payload_len=111 (0x6F)`, `arg0=1`, `arg1=4096 (0x1000)`
-- Payload (`111` bytes): `proto=1\nfw=1.1.0\ndevice=GhostTrap-Tab5\nid=TAB5-AABBCCDDEEFF\nmax_chunk=4096\ncaps=READONLY,RESUME,PAGINATE,CRC32\n`
-- `frame_crc32`: `0x7B4DE5AF` (wire LE: `AF E5 4D 7B`)
+- Header: `proto_ver=1`, `msg_type=0x01 (HELLO)`, `status=0x00 (OK)`, `flags=0x08 (SD_MOUNTED)`, `req_id=1`, `payload_len=121 (0x79)`, `arg0=1`, `arg1=4096 (0x1000)`
+- Payload (`121` bytes): `proto=1\nfw=1.1.0\ndevice=GhostTrap-Tab5\nid=TAB5-AABBCCDDEEFF\nmax_chunk=4096\ncaps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2\n`
+- `frame_crc32`: `0x286E83BD` (wire LE: `BD 83 6E 28`)
 
 ```gtx-vector
 kind=frame
 name=hello_ok
+proto_ver=1
 msg_type=0x01
 status=0x00
 flags=0x08
 req_id=1
-payload_len=111
+payload_len=121
 arg0=1
 arg1=4096
-crc32=7B4DE5AF
+crc32=286E83BD
 frame_hex=
-47 54 58 01 01 01 00 08 01 00 00 00 6F 00 00 00
+47 54 58 01 01 01 00 08 01 00 00 00 79 00 00 00
 01 00 00 00 00 10 00 00 70 72 6F 74 6F 3D 31 0A
 66 77 3D 31 2E 31 2E 30 0A 64 65 76 69 63 65 3D
 47 68 6F 73 74 54 72 61 70 2D 54 61 62 35 0A 69
@@ -738,7 +804,8 @@ frame_hex=
 45 46 46 0A 6D 61 78 5F 63 68 75 6E 6B 3D 34 30
 39 36 0A 63 61 70 73 3D 52 45 41 44 4F 4E 4C 59
 2C 52 45 53 55 4D 45 2C 50 41 47 49 4E 41 54 45
-2C 43 52 43 33 32 0A AF E5 4D 7B
+2C 43 52 43 33 32 2C 44 45 4C 45 54 45 5F 56 32
+0A BD 83 6E 28
 ```
 
 #### Vector P2 — `DATA` Chunk With `FLAG_EOF` (41 bytes total)
@@ -833,6 +900,135 @@ frame_hex=
 72 65 6D 6F 75 6E 74 65 64 3D D5 48 E5
 ```
 
+#### Vector P6 — v2 `HELLO 2` OK Response (140 bytes total)
+- Request: `!GTX 1 HELLO 2\n`
+- Header: `proto_ver=2` (offset `4` = `0x02`), `msg_type=0x01 (HELLO)`, `status=0x00 (OK)`, `flags=0x08 (SD_MOUNTED)`, `req_id=1`, `payload_len=112 (0x70)`, `arg0=2`, `arg1=4096 (0x1000)`
+- Payload (`112` bytes): `proto=2\nfw=1.1.0\ndevice=GhostTrap-Tab5\nid=TAB5-AABBCCDDEEFF\nmax_chunk=4096\ncaps=RESUME,PAGINATE,CRC32,DELETE_V2\n`
+- `frame_crc32`: `0xBB95D3A4` (wire LE: `A4 D3 95 BB`)
+
+```gtx-vector
+kind=frame
+name=hello_v2_ok
+proto_ver=2
+msg_type=0x01
+status=0x00
+flags=0x08
+req_id=1
+payload_len=112
+arg0=2
+arg1=4096
+crc32=BB95D3A4
+frame_hex=
+47 54 58 01 02 01 00 08 01 00 00 00 70 00 00 00
+02 00 00 00 00 10 00 00 70 72 6F 74 6F 3D 32 0A
+66 77 3D 31 2E 31 2E 30 0A 64 65 76 69 63 65 3D
+47 68 6F 73 74 54 72 61 70 2D 54 61 62 35 0A 69
+64 3D 54 41 42 35 2D 41 41 42 42 43 43 44 44 45
+45 46 46 0A 6D 61 78 5F 63 68 75 6E 6B 3D 34 30
+39 36 0A 63 61 70 73 3D 52 45 53 55 4D 45 2C 50
+41 47 49 4E 41 54 45 2C 43 52 43 33 32 2C 44 45
+4C 45 54 45 5F 56 32 0A A4 D3 95 BB
+```
+
+#### Vector P7 — v1 Refusal of `DEL_FINDING` (69 bytes total)
+- Request (while in v1): `!GTX 50 DEL_FINDING 00000001 4 AABBCCDD\n`
+- Header: `proto_ver=1`, `msg_type=0x7F (ERROR)`, `status=0x04 (BAD_REQ)`, `flags=0x08 (SD_MOUNTED)`, `req_id=50 (0x32)`, `payload_len=41 (0x29)`, `arg0=0`, `arg1=0`
+- Payload (`41` bytes): `"BAD_REQ: DEL_FINDING requires protocol v2"`
+- `frame_crc32`: `0x4B5A9064` (wire LE: `64 90 5A 4B`)
+
+```gtx-vector
+kind=frame
+name=del_finding_v1_refused
+proto_ver=1
+msg_type=0x7F
+status=0x04
+flags=0x08
+req_id=50
+payload_len=41
+arg0=0
+arg1=0
+crc32=4B5A9064
+frame_hex=
+47 54 58 01 01 7F 04 08 32 00 00 00 29 00 00 00
+00 00 00 00 00 00 00 00 42 41 44 5F 52 45 51 3A
+20 44 45 4C 5F 46 49 4E 44 49 4E 47 20 72 65 71
+75 69 72 65 73 20 70 72 6F 74 6F 63 6F 6C 20 76
+32 64 90 5A 4B
+```
+
+#### Vector P8 — v2 `DEL_FINDING` Confirmed Empty `ACK` (28 bytes total)
+- Request (after `HELLO 2` + local tap on `Delete finding`): `!GTX 51 DEL_FINDING 00000001 4 AABBCCDD\n`
+- Header: `proto_ver=2` (offset `4` = `0x02`), `msg_type=0x08 (ACK)`, `status=0x00 (OK)`, `flags=0x08 (SD_MOUNTED)`, `req_id=51 (0x33)`, `payload_len=0`, `arg0=0`, `arg1=0`
+- Payload (`0` bytes)
+- `frame_crc32`: `0x086E2093` (wire LE: `93 20 6E 08`)
+
+```gtx-vector
+kind=frame
+name=del_finding_v2_ack
+proto_ver=2
+msg_type=0x08
+status=0x00
+flags=0x08
+req_id=51
+payload_len=0
+arg0=0
+arg1=0
+crc32=086E2093
+frame_hex=
+47 54 58 01 02 08 00 08 33 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 93 20 6E 08
+```
+
+#### Vector P9 — v2 `DEL_FINDING` `CANCELED` Error Frame (56 bytes total)
+- Request: `!GTX 52 DEL_FINDING 00000001 4 AABBCCDD\n` (user taps `Cancel` on Tab5 modal)
+- Header: `proto_ver=2`, `msg_type=0x7F (ERROR)`, `status=0x08 (CANCELED)`, `flags=0x08 (SD_MOUNTED)`, `req_id=52 (0x34)`, `payload_len=28 (0x1C)`, `arg0=0`, `arg1=0`
+- Payload (`28` bytes): `"CANCELED: canceled on device"`
+- `frame_crc32`: `0xB5A46C46` (wire LE: `46 6C A4 B5`)
+
+```gtx-vector
+kind=frame
+name=del_finding_v2_canceled
+proto_ver=2
+msg_type=0x7F
+status=0x08
+flags=0x08
+req_id=52
+payload_len=28
+arg0=0
+arg1=0
+crc32=B5A46C46
+frame_hex=
+47 54 58 01 02 7F 08 08 34 00 00 00 1C 00 00 00
+00 00 00 00 00 00 00 00 43 41 4E 43 45 4C 45 44
+3A 20 63 61 6E 63 65 6C 65 64 20 6F 6E 20 64 65
+76 69 63 65 46 6C A4 B5
+```
+
+#### Vector P10 — v2 `DEL_FINDING` `STALE` Log Checksum Mismatch (60 bytes total)
+- Request: `!GTX 53 DEL_FINDING 00000001 4 11223344\n` when current `LOG.CSV` CRC-32 is `AABBCCDD`
+- Header: `proto_ver=2`, `msg_type=0x7F (ERROR)`, `status=0x05 (STALE)`, `flags=0x08 (SD_MOUNTED)`, `req_id=53 (0x35)`, `payload_len=32 (0x20)`, `arg0=0x11223344`, `arg1=0xAABBCCDD`
+- Payload (`32` bytes): `"STALE: LOG.CSV checksum mismatch"`
+- `frame_crc32`: `0xC4C4A491` (wire LE: `91 A4 C4 C4`)
+
+```gtx-vector
+kind=frame
+name=del_finding_v2_stale
+proto_ver=2
+msg_type=0x7F
+status=0x05
+flags=0x08
+req_id=53
+payload_len=32
+arg0=287454020
+arg1=2864434397
+crc32=C4C4A491
+frame_hex=
+47 54 58 01 02 7F 05 08 35 00 00 00 20 00 00 00
+44 33 22 11 DD CC BB AA 53 54 41 4C 45 3A 20 4C
+4F 47 2E 43 53 56 20 63 68 65 63 6B 73 75 6D 20
+6D 69 73 6D 61 74 63 68 91 A4 C4 C4
+```
+
 ---
 
 ## 7. Timeouts, Retries, Quiet Mode & State Diagram
@@ -841,7 +1037,8 @@ frame_hex=
 
 | Constant | Value | Firmware Behavior |
 | --- | --- | --- |
-| `kIdleTimeoutMs` | `15,000 ms` | If no `!GTX` command arrives for 15 s, firmware closes cached file, ends session, shows `"Computer disconnected"` toast, and unmutes diagnostics |
+| `kIdleTimeoutMs` | `15,000 ms` | If no `!GTX` command arrives for 15 s, firmware closes cached file, ends session, resets negotiated version to `1`, shows `"Computer disconnected"` toast, and unmutes diagnostics. **Suspended** while a v2 `DEL_FINDING` confirmation/commit is pending |
+| `kDeleteConfirmTimeoutMs` | `30,000 ms` | Local Tab5 touchscreen confirmation window for `DEL_FINDING`; auto-cancels and replies `CANCELED (0x08)` if no local tap on `Delete finding` occurs |
 | `kTxStallTimeoutMs` | `3,000 ms` | If USB host stops draining RX for 3 s mid-frame, firmware aborts frame TX without blocking Core 0 or Core 1 |
 | `kCopySettleMs` | `800 ms` | Delay after a `FLAG_EOF` `DATA` chunk before transitioning the UI banner from `"Copying findings"` to `"Copy complete"` (prevents flicker between sequential files) |
 | `kToastDurationMs` | `3,000 ms` | Duration of `"Copy complete"`, `"Computer disconnected"`, and auto-cleared `"HuntActive"`/`"CheckCard"` banners |
@@ -855,6 +1052,7 @@ frame_hex=
 | Discovery `HELLO` | `1500 ms` | `1` (2 total) | Timeout or CRC mismatch (never retry `UNSUPPORTED_VER`) |
 | `STATUS` / `LIST` / `SESSION` / `FILES` / `ROOT` | `3000 ms` | `3` | Timeout or CRC mismatch |
 | `READ` chunk | `3000 ms` | `3` | Timeout or CRC mismatch (`READ` is strictly idempotent) |
+| `DEL_FINDING` (v2) | **`45000 ms`** | **`0` (NEVER retry!)** | Never auto-retry on timeout, CRC error, `STALE`, `BUSY`, or `CANCELED` |
 | `CANCEL` / `BYE` | `1000 ms` | `1` | Best-effort before closing handle |
 | Idle keepalive (GUI open, idle) | Every `8000–10000 ms` | — | Send `!GTX <id> STATUS\n` to stay under the `15,000 ms` firmware idle timeout |
 
@@ -902,7 +1100,7 @@ Tab5 -> Host: [FRAME type=HELLO(0x01) status=OK flags=0x08 req_id=1 arg0=1 arg1=
               device=GhostTrap-Tab5\n
               id=TAB5-AABBCCDDEEFF\n
               max_chunk=4096\n
-              caps=READONLY,RESUME,PAGINATE,CRC32\n
+              caps=READONLY,RESUME,PAGINATE,CRC32,DELETE_V2\n
 
 Host -> Tab5: !GTX 2 STATUS\n
 Tab5 -> Host: [FRAME type=STATUS(0x02) status=OK flags=0x08 req_id=2 arg0=1 arg1=2]
@@ -995,16 +1193,41 @@ Suppose the USB cable was unplugged after `4096` bytes of `S/00000007/M00/00012.
   Tab5 -> Host: [FRAME type=ACK(0x08) status=OK flags=0x08 req_id=22 arg0=0 arg1=0]
   ```
 
+### 8.5 Example 5 — Protocol v2 Confirmed Single-Finding Delete (`DEL_FINDING`)
+
+```text
+Host -> Tab5: !GTX 1 HELLO 2\n
+Tab5 -> Host: [FRAME proto=2 type=HELLO(0x01) status=OK flags=0x08 req_id=1 arg0=2 arg1=4096]
+              proto=2\nfw=1.1.0\ndevice=GhostTrap-Tab5\nid=TAB5-AABBCCDDEEFF\n
+              max_chunk=4096\ncaps=RESUME,PAGINATE,CRC32,DELETE_V2\n
+
+; Client reads S/00000007/LOG.CSV over READ chunks and computes IEEE 802.3 CRC-32 = AABBCCDD.
+Host -> Tab5: !GTX 51 DEL_FINDING 00000007 12 AABBCCDD\n
+; Tab5 validates args/CRC/log, previews DeletePreview, opens centered modal on screen:
+;   "Hunt #00000007", "Finding at 00:12 (12s)", "3 files", 30 s countdown bar,
+;   prominent [Cancel] + separate [Delete finding].
+; NO intermediate ACK is sent! Client waits up to 45 s (retries=0).
+; User deliberately taps [Delete finding] on the Tab5 touchscreen -> atomic commit -> Review refresh.
+Tab5 -> Host: [FRAME proto=2 type=ACK(0x08) status=OK flags=0x08 req_id=51 payload_len=0 arg0=0 arg1=0]
+
+Host -> Tab5: !GTX 52 BYE\n
+Tab5 -> Host: [FRAME proto=1 type=ACK(0x08) status=OK flags=0x08 req_id=52 payload_len=0 arg0=0 arg1=0]
+```
+
 ---
 
 ## 9. Firmware & Protocol Compatibility Rules
 
-1. **Major protocol version negotiation:** Clients must send `!GTX <id> HELLO 1\n` and check `proto_ver == 1` in both the binary header and `HELLO` payload (`proto=1`). If a future firmware drops v1 support, it replies with `ERROR / UNSUPPORTED_VER (0x09)` and places its supported protocol version in `arg0`.
+1. **Major protocol version negotiation:**
+   - Default / discovery clients send `!GTX <id> HELLO 1\n` and check `proto_ver == 1`, `proto=1`, and optional `DELETE_V2` in `caps=`.
+   - Clients that need single-finding delete send `!GTX <id> HELLO 2\n`, verify `proto_ver == 2` at offset `4`, `proto=2`, and `DELETE_V2` in `caps=`.
+   - Unsupported versions return `ERROR / UNSUPPORTED_VER (0x09)` with highest supported version in `arg0` without altering the currently negotiated version.
+   - Negotiated version always resets to `1` on `BYE`, USB disconnect, 15 s idle timeout, or a new v1 `HELLO`/`HELLO 1`.
 2. **Forward-compatible text parsing:**
    - Ignore unrecognized `key=value` lines in `HELLO`, `STATUS`, and `SESSION`.
    - Ignore unrecognized comma-separated capability flags in `HELLO`'s `caps=` field.
    - Tolerate additional trailing columns in `LIST`, `FILES`, and `ROOT` TSV rows if added in minor revisions (parse columns `0..8` for `LIST` and `0..5` for `FILES`/`ROOT`).
 3. **Reserved flags:** Always test individual bits (`flags & 0x01`, `flags & 0x02`, `flags & 0x04`, `flags & 0x08`) and ignore bits `4..7`.
-4. **Dynamic chunk ceiling:** Always clamp `READ` `length` to `min(client_chunk_size, hello.max_chunk)` (`4096` in v1) rather than hardcoding a larger size.
+4. **Dynamic chunk ceiling:** Always clamp `READ` `length` to `min(client_chunk_size, hello.max_chunk)` (`4096` in v1/v2) rather than hardcoding a larger size.
 5. **Opaque log format versions:** The `log_ver` field in `LIST` and `SESSION` currently yields `GT1`, `GT2`, `GT3`, `GT4`, or `UNKNOWN`. Companion downloaders should treat `log_ver` as an opaque display string and transfer `LOG.CSV` / `LOG.BAK` verbatim.
-6. **Strict read-only contract:** Protocol v1 guarantees that no command can modify, delete, or format data on the Tab5 microSD card.
+6. **Strict safety contract:** Protocol v1 guarantees strict read-only access (refusing `DEL_FINDING` with `BAD_REQ`). Protocol v2 permits ONLY confirmed single-finding deletion (`DEL_FINDING`) with mandatory local touchscreen approval, exact `LOG.CSV` CRC-32 validation, zero whole-hunt delete support, and zero auto-retry.

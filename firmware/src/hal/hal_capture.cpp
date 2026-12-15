@@ -1250,7 +1250,9 @@ bool selectSession(uint32_t id) {
         if (sessions[i].id != id) continue;
         return reserve(cache) && readLog(sessions[i], true);
     }
-    return false;
+    Session direct{};
+    direct.id = id;
+    return reserve(cache) && readLog(direct, true);
 }
 
 void setStart(Session &s) {
@@ -3001,6 +3003,14 @@ void worker(void *) {
                 if (!tab5_storage_get_state()->sd_mounted) {
                     error = "Check the microSD card.";
                 } else if (request.command == Command::Open) {
+                    bool inList = false;
+                    for (int i = 0; i < sessionTotal; ++i) {
+                        if (sessions[i].id == request.id) {
+                            inList = true;
+                            break;
+                        }
+                    }
+                    if (!inList) scan(highest);
                     if (!selectSession(request.id)) {
                         if (!remounted && !tab5_storage_get_state()->sd_mounted &&
                             tab5_storage_remount_sd() && scan(highest) && selectSession(request.id)) {
@@ -3141,6 +3151,7 @@ bool open(uint32_t id) {
     {
         Guard lock;
         if (!id || busy.load() || state.loading) return false;
+        if (state.temporary && id != UINT32_MAX) state = {};
         state.selected = 0;
         state.loading = true;
         state.error[0] = 0;
@@ -3271,6 +3282,14 @@ void cancelDelete() {
     Guard lock;
     ++deleteSequence;
     prepared = {};
+}
+
+bool selectedLogCrc(uint32_t id, uint32_t &outCrc, bool &outComplete) {
+    Guard lock;
+    if (!reviewReady() || state.temporary || state.selected != id || !cache) return false;
+    outCrc = cache->logCrc;
+    outComplete = cache->complete;
+    return true;
 }
 
 bool requestMedia(uint32_t at, bool audio) {

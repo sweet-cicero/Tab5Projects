@@ -1540,54 +1540,63 @@ def _run_benchmark(client: GtxClient, file_id: Optional[str], target_bytes: int)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
+    # Shared global options accepted either before or after the subcommand
+    common_sub = argparse.ArgumentParser(add_help=False)
+    common_sub.add_argument("--port", default=argparse.SUPPRESS, help="Explicit serial device (e.g. /dev/ttyACM1 or COM7)")
+    common_sub.add_argument("--backend", choices=("auto", "posix", "pyserial"), default=argparse.SUPPRESS)
+    common_sub.add_argument("--timeout", type=float, default=argparse.SUPPRESS, help="Per-command timeout in seconds")
+    common_sub.add_argument("--retries", type=int, default=argparse.SUPPRESS, help="Max retries on CRC/timeout")
+    common_sub.add_argument("--chunk-size", type=int, default=argparse.SUPPRESS, help="Max READ chunk size (1..4096)")
+    common_sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Emit JSON output where applicable")
+
     p = argparse.ArgumentParser(
         prog="ghosttrap_usb_client.py",
         description="Ghost Trap Tab5 read-only USB file transfer client (!GTX Protocol v1)",
     )
-    p.add_argument("--port", help="Explicit serial device (e.g. /dev/ttyACM1 or COM7)")
+    p.add_argument("--port", default=None, help="Explicit serial device (e.g. /dev/ttyACM1 or COM7)")
     p.add_argument("--backend", choices=("auto", "posix", "pyserial"), default="auto")
     p.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_S, help="Per-command timeout in seconds")
     p.add_argument("--retries", type=int, default=DEFAULT_RETRIES, help="Max retries on CRC/timeout")
     p.add_argument("--chunk-size", type=int, default=MAX_PAYLOAD, help="Max READ chunk size (1..4096)")
-    p.add_argument("--json", action="store_true", help="Emit JSON output where applicable")
+    p.add_argument("--json", action="store_true", default=False, help="Emit JSON output where applicable")
 
     sub = p.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("discover", help="Safely discover GhostTrap-Tab5 USB serial devices")
-    sub.add_parser("hello", help="Handshake and print device capabilities")
-    sub.add_parser("status", help="Print live Tab5 capture/SD/battery/epoch status")
-    sub.add_parser("list", help="List all saved Ghost Trap sessions")
+    sub.add_parser("discover", parents=[common_sub], help="Safely discover GhostTrap-Tab5 USB serial devices")
+    sub.add_parser("hello", parents=[common_sub], help="Handshake and print device capabilities")
+    sub.add_parser("status", parents=[common_sub], help="Print live Tab5 capture/SD/battery/epoch status")
+    sub.add_parser("list", parents=[common_sub], help="List all saved Ghost Trap sessions")
 
-    ps = sub.add_parser("session", help="Show detailed metadata for one session")
+    ps = sub.add_parser("session", parents=[common_sub], help="Show detailed metadata for one session")
     ps.add_argument("id", help="Session ID (e.g. 7 or 00000007)")
 
-    pf = sub.add_parser("files", help="List all files inside one session")
+    pf = sub.add_parser("files", parents=[common_sub], help="List all files inside one session")
     pf.add_argument("id", help="Session ID (e.g. 7 or 00000007)")
 
-    sub.add_parser("root", help="List root-level EVP_*.WAV and EVID_*.BMP files")
+    sub.add_parser("root", parents=[common_sub], help="List root-level EVP_*.WAV and EVID_*.BMP files")
 
-    pg = sub.add_parser("get", help="Download a single allowlisted file_id")
+    pg = sub.add_parser("get", parents=[common_sub], help="Download a single allowlisted file_id")
     pg.add_argument("file_id", help="Allowlisted file_id (e.g. S/00000007/LOG.CSV or R/EVP_1.WAV)")
     pg.add_argument("dest", help="Destination local file path")
     pg.add_argument("--resume", action="store_true", help="Resume from existing partial file")
     pg.add_argument("--etag", help="Optional 8-char hex ETag to enforce")
     pg.add_argument("--strict-etag", action="store_true", help="Fail instead of restarting on STALE")
 
-    pds = sub.add_parser("download-session", help="Download all files in a session")
+    pds = sub.add_parser("download-session", parents=[common_sub], help="Download all files in a session")
     pds.add_argument("id", help="Session ID (e.g. 7 or 00000007)")
     pds.add_argument("out_dir", help="Output archive directory")
     pds.add_argument("--resume", action="store_true", help="Skip complete files and resume partial ones")
 
-    pda = sub.add_parser("download-all", help="Download all sessions (and root evidence)")
+    pda = sub.add_parser("download-all", parents=[common_sub], help="Download all sessions (and root evidence)")
     pda.add_argument("out_dir", help="Output archive directory")
     pda.add_argument("--resume", action="store_true", help="Skip complete files and resume partial ones")
     pda.add_argument("--no-root", action="store_true", help="Skip root EVP/EVID evidence files")
 
-    pdr = sub.add_parser("download-root", help="Download all root EVP/EVID evidence files")
+    pdr = sub.add_parser("download-root", parents=[common_sub], help="Download all root EVP/EVID evidence files")
     pdr.add_argument("out_dir", help="Output directory")
     pdr.add_argument("--resume", action="store_true", help="Skip complete files and resume partial ones")
 
-    pb = sub.add_parser("benchmark", help="Measure real USB transfer throughput (KB/s)")
+    pb = sub.add_parser("benchmark", parents=[common_sub], help="Measure real USB transfer throughput (KB/s)")
     pb.add_argument("--file", dest="file_id", help="Specific file_id to read (default: largest file on card)")
     pb.add_argument("--bytes", type=int, default=262144, help="Minimum bytes to stream (default: 262144)")
 

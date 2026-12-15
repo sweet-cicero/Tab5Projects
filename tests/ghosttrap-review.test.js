@@ -407,3 +407,207 @@ test('Options Apply/Cancel, Alert limits, 1 min test, and Delete finding align T
   assert.ok(!state.run.events.some(e => e.at === removedAt));
   assert.equal(state.run.rows.length, 28800);
 });
+
+test('Tab5 folder import surfaces damaged session banners, LOG.BAK recovery badges, and dismissal cleanly in Review.', () => {
+  const notices = [];
+  const scope = vm.createContext({
+    localStorage: { length: 0, getItem: () => null, setItem() {}, removeItem() {} },
+    matchMedia: () => ({ matches: false }),
+    GhostSound: { stop() {}, playEvent() {} },
+    atob, btoa,
+  });
+  scope.window = scope;
+  for (const name of ['icons', 'motion', 'readings', 'views', 'camera-log', 'capture', 'capture-views']) {
+    const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
+    vm.runInContext(readFileSync(file, 'utf8'), scope, { filename: file });
+  }
+  const state = { source: 'off', sound: true };
+  const cap = scope.Ghost.createCapture(state, text => notices.push(text), () => {});
+  const screen = () => scope.Ghost.captureScreen(state);
+
+  // 1. Damaged session + valid root EVP -> opens list view showing root EVP chip and damaged session alert naming ID!
+  cap.importFolder({
+    sessions: [],
+    rootEvp: [{ name: 'EVP_0001.WAV', path: 'sdcard/EVP_0001.WAV', file: {} }],
+    rootEvid: [],
+    warnings: ['Session 00000007 could not be imported: The Tab5 LOG.CSV header checksum failed.'],
+    damagedSessions: [{ session: '00000007', tab5Id: 7, reason: 'The Tab5 LOG.CSV header checksum failed.' }],
+    recoveredSessions: [],
+  });
+  assert.equal(state.captureView, 'list');
+  const listWithDamaged = screen();
+  assert.match(listWithDamaged, /EVP_0001\.WAV/);
+  assert.match(listWithDamaged, /sd-import-banner is-warning/);
+  assert.match(listWithDamaged, /00000007/);
+  assert.match(notices.at(-1), /00000007/);
+
+  // 2. Single session recovered from LOG.BAK -> opens results with explicit Recovered from LOG.BAK badge!
+  const recoveredRun = {
+    id: 1000009, tab5: true, tab5Id: 9, version: 3, part: 1,
+    start: Date.UTC(2026, 9, 31, 22, 0, 0), offset: 0, clockUnavailable: false,
+    duration: 60, elapsed: 1, status: 'interrupted', demo: false, audio: false, frames: false, port: 'none',
+    recovery: true, recoveredFromBackup: true,
+    rows: [[64, 41, 4, 28, 0, 0, 0, 0, 0, 0]],
+    tab5Rows: [{ available: 7, sourcesMask: 4, db: 41, mg: 4, motion: 28, light: 50, wifiDelta: 0, bleDelta: 0, wifiCount: 0, bleCount: 0, peak: 64 }],
+    events: [{ at: 0, sources: ['motion'], tab5Labels: ['Motion'], sourcesMask: 4, peak: 64, saved: false, test: false, clip: false, frame: false }],
+  };
+  cap.importFolder({
+    sessions: [recoveredRun],
+    rootEvp: [],
+    rootEvid: [],
+    warnings: [],
+    damagedSessions: [],
+    recoveredSessions: [{ session: '00000009', tab5Id: 9, reason: 'LOG.CSV was damaged; recovered from LOG.BAK.' }],
+  });
+  assert.equal(state.captureView, 'results');
+  assert.match(screen(), /Recovered from LOG\.BAK/);
+  assert.match(notices.at(-1), /00000009/);
+
+  // Returning to Sessions list also shows the LOG.BAK badge on the recovered row and dismisses cleanly.
+  cap.action('sessions');
+  const listWithRecovery = screen();
+  assert.match(listWithRecovery, /Recovered from LOG\.BAK/);
+  assert.match(listWithRecovery, /00000009/);
+  cap.action('dismissImportBanner');
+  assert.doesNotMatch(screen(), /sd-import-banner/);
+  assert.match(screen(), /Recovered from LOG\.BAK/);
+});
+
+test('review.js sd-picker surfaces #import-banner, #notice, and transport recovery label for damaged/recovered Tab5 folders.', async () => {
+  const listeners = new Map();
+  const makeEl = (id = '') => {
+    const attrs = new Map();
+    return {
+      id, hidden: true, innerHTML: '', textContent: '', value: '', className: '',
+      dataset: {}, style: { setProperty() {} }, clientWidth: 1280, clientHeight: 720, offsetWidth: 0, offsetHeight: 48,
+      classList: { toggle() {}, add() {}, remove() {}, contains: () => false },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.get(k) || ''; },
+      addEventListener(type, fn) { listeners.set((id || 'doc') + ':' + type, fn); },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      contains: () => false,
+      closest: () => null,
+      replaceChildren() {},
+      click() {},
+      showModal() {},
+      close() {},
+    };
+  };
+  const elements = new Map();
+  for (const id of ['tablet', 'stage', 'notes', 'boot', 'concepts', 'workbench', 'dimensions', 'announce', 'notice', 'import-banner', 'sd-picker', 'log-picker', 'feedback', 'compare-tool', 'comparison', 'comparison-grid', 'review-guide', 'sound-label', 'save-status', 'note-concept']) {
+    elements.set(id, makeEl(id));
+  }
+  const bootCanvas = makeEl('boot-canvas');
+  elements.get('boot').querySelector = () => bootCanvas;
+  const sourceDemo = makeEl('source-demo');
+  const transportEl = makeEl('transport');
+  const stageAreaEl = makeEl('stage-area');
+  const docBody = makeEl('body');
+  const docEl = makeEl('html');
+
+  const doc = {
+    body: docBody,
+    documentElement: docEl,
+    activeElement: null,
+    hidden: false,
+    getElementById: id => elements.get(id) || null,
+    querySelector: sel => sel === '.dimensions .demo' ? sourceDemo : sel === '.transport' ? transportEl : sel === '.stage-area' ? stageAreaEl : makeEl(sel),
+    querySelectorAll: () => [],
+    addEventListener(type, fn) { listeners.set('document:' + type, fn); },
+    createElement: () => makeEl('created'),
+  };
+
+  const scope = vm.createContext({
+    document: doc,
+    location: { hash: '#trace/home' },
+    history: { replaceState() {} },
+    innerWidth: 1280, innerHeight: 800,
+    performance: { now: () => 0 },
+    requestAnimationFrame: () => 0,
+    setTimeout: () => 1,
+    clearTimeout() {},
+    getComputedStyle: () => ({ columnGap: '0' }),
+    ResizeObserver: class { observe() {} },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    localStorage: { length: 0, getItem: () => null, setItem() {}, removeItem() {} },
+    Blob, TextEncoder, TextDecoder, atob, btoa,
+    GhostSound: { stop() {}, cue() {}, playEvent() {}, playClip() {}, enable: async () => true, disable() {} },
+  });
+  scope.window = scope;
+  scope.window.addEventListener = () => {};
+  for (const name of ['icons', 'motion', 'readings', 'archive', 'views', 'camera-log', 'capture', 'capture-views', 'session']) {
+    const file = join(__dirname, '..', 'mockups', 'ghosttrap', name + '.js');
+    vm.runInContext(readFileSync(file, 'utf8'), scope, { filename: file });
+  }
+  Object.assign(scope.Ghost, {
+    boot: { draw: () => false },
+    image: () => '',
+    drawPlots: () => {},
+    createHelp: () => ({ guideOpen: false, show() {}, showGuide() {}, close() {}, refresh() {}, resetGuide() {}, keydown: () => false }),
+  });
+  const reviewFile = join(__dirname, '..', 'mockups', 'ghosttrap', 'review.js');
+  vm.runInContext(readFileSync(reviewFile, 'utf8'), scope, { filename: reviewFile });
+
+  const sdChange = listeners.get('sd-picker:change');
+  assert.equal(typeof sdChange, 'function');
+
+  const sealCsv = body => {
+    let crc = -1;
+    for (const byte of Buffer.from(body, 'utf8')) {
+      crc ^= byte;
+      for (let i = 0; i < 8; i++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+    }
+    return body + ',' + (~crc >>> 0).toString(16).padStart(8, '0') + '\n';
+  };
+  const makeFile = (relPath, data) => {
+    const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : Buffer.from(data);
+    return {
+      name: relPath.split('/').pop(),
+      webkitRelativePath: relPath,
+      size: buf.length,
+      async text() { return buf.toString('utf8'); },
+      async arrayBuffer() { return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength); },
+      slice(a = 0, b = buf.length) {
+        const sub = buf.subarray(a, b);
+        return {
+          async text() { return sub.toString('utf8'); },
+          async arrayBuffer() { return sub.buffer.slice(sub.byteOffset, sub.byteOffset + sub.byteLength); },
+        };
+      },
+    };
+  };
+  const cols22 = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n';
+  const validLog = id => sealCsv(`GT3,${id},60,2026-10-31 22:00:00,15,45,10,6,8`) + cols22 + sealCsv('0,7,4,410,4,28,50,0,0,0,0,64,0,0,0,1,0,0,0,0,0') + 'END\n';
+  const wav = Buffer.alloc(44 + 64);
+  wav.write('RIFF', 0); wav.write('WAVEfmt ', 8);
+
+  // 1. Damaged LOG.CSV + valid root EVP -> banner + notice both name 00000007.
+  await sdChange({ target: { files: [makeFile('sdcard/GT/00000007/LOG.CSV', 'corrupt'), makeFile('sdcard/EVP_0001.WAV', wav)], value: 'x' } });
+  const banner = elements.get('import-banner');
+  const notice = elements.get('notice');
+  assert.equal(banner.hidden, false);
+  assert.match(banner.innerHTML, /00000007/);
+  assert.match(banner.className, /is-warning/);
+  assert.equal(notice.hidden, false);
+  assert.match(notice.textContent, /00000007/);
+
+  // 2. Damaged LOG.CSV + valid LOG.BAK -> banner and transport label clearly mark recovery from LOG.BAK!
+  await sdChange({ target: { files: [makeFile('sdcard/GT/00000009/LOG.CSV', 'bad'), makeFile('sdcard/GT/00000009/LOG.BAK', validLog(9))], value: 'x' } });
+  assert.equal(banner.hidden, false);
+  assert.match(banner.className, /is-recovery/);
+  assert.match(banner.innerHTML, /Recovered from LOG\.BAK/);
+  assert.match(banner.innerHTML, /00000009/);
+  assert.equal(sourceDemo.textContent, 'Tab5 microSD · Recovered from LOG.BAK');
+
+  // 3. Only damaged session -> banner + notice clearly name 00000012.
+  await sdChange({ target: { files: [makeFile('sdcard/GT/00000012/LOG.CSV', 'broken')], value: 'x' } });
+  assert.equal(banner.hidden, false);
+  assert.match(banner.innerHTML, /00000012/);
+  assert.match(notice.textContent, /00000012/);
+
+  // 4. Clean valid folder clears banner with no warning!
+  await sdChange({ target: { files: [makeFile('sdcard/GT/00000015/LOG.CSV', validLog(15)), makeFile('sdcard/README.txt', 'hi')], value: 'x' } });
+  assert.equal(banner.hidden, true);
+  assert.equal(sourceDemo.textContent, 'Tab5 microSD');
+});

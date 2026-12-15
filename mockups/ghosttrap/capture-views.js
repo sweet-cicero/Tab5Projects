@@ -43,6 +43,9 @@
   const hasColorClip = e => Boolean(e?.gtc2 || Ghost.motionFrames(e));
   const hasReplay = e => Boolean(e?.trail || e?.streamFrames || hasColorClip(e));
   const tab5MediaPath = (r, at, ext) => `GT/${String(r.tab5Id || 1).padStart(8, '0')}/M${two(Math.floor(at / 600))}/${String(at).padStart(5, '0')}.${ext}`;
+  const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[ch]);
 
   function timer(s) {
     const adjust = (step, label, num) => `<div class="timer-unit">
@@ -216,15 +219,38 @@
     </div>`;
   }
 
+  function importBanner(s, damagedOnly = false) {
+    const damaged = s.sdDamagedSessions || [];
+    const recovered = damagedOnly ? [] : (s.sdRecoveredSessions || []);
+    if (!damaged.length && !recovered.length) return '';
+    const isWarning = damaged.length > 0;
+    const lines = [];
+    if (damaged.length) {
+      const ids = damaged.map(d => escapeHtml(d.session)).join(', ');
+      const detail = damaged.map(d => `${escapeHtml(d.session)} (${escapeHtml(d.reason)})`).join(' · ');
+      lines.push(`<strong>${damaged.length === 1 ? 'Damaged Tab5 session skipped' : 'Damaged Tab5 sessions skipped'}: ${ids}</strong><span>${detail}</span>`);
+    }
+    if (recovered.length) {
+      const ids = recovered.map(r => escapeHtml(r.session)).join(', ');
+      lines.push(`<strong>Recovered from LOG.BAK: ${ids}</strong><span>Loaded from backup because LOG.CSV was missing or damaged.</span>`);
+    }
+    return `<div class="sd-import-banner${isWarning ? ' is-warning' : ' is-recovery'}" role="${isWarning ? 'alert' : 'status'}">
+      <div class="sd-import-copy">${lines.join('')}</div>
+      ${action('dismissImportBanner', 'Dismiss', 'close', 'sd-banner-close')}
+    </div>`;
+  }
+
   function library(s) {
     const files = action('evidence', 'Tool files', 'folder');
+    const banner = importBanner(s);
     return `${header('Review', 'folder', two(s.records.length) + ' sessions', files + home())}
-      <div class="library${(s.sdRootEvp?.length || s.sdRootEvid?.length) ? ' with-root-files' : ''}">
+      <div class="library${(s.sdRootEvp?.length || s.sdRootEvid?.length) ? ' with-root-files' : ''}${banner ? ' with-banner' : ''}">
         <div class="section-title">Captures<span>${storage(s)}</span></div>
+        ${banner}
         <div class="session-items">
           ${s.records.length ? s.records.map((r, i) => `<button class="session-item" data-act="review" data-value="${i}">
             ${icon(r.tab5 ? 'card' : r.demo ? 'sweep' : 'clock')}
-            <span>${stamp(r, 0, 'full')}<small>${r.clockUnavailable ? 'Clock unavailable' : `${stamp(r, 0)} – ${stamp(r, r.elapsed)}${crossesDay(r) ? ' +1d' : ''}`}</small></span>
+            <span>${stamp(r, 0, 'full')}${r.recoveredFromBackup || r.recovery ? ' <em class="recovery-badge">Recovered from LOG.BAK</em>' : ''}<small>${r.clockUnavailable ? 'Clock unavailable' : `${stamp(r, 0)} – ${stamp(r, r.elapsed)}${crossesDay(r) ? ' +1d' : ''}`}</small></span>
             <span>${span(r.elapsed)}<small>${test(s, r)} · ${r.part > 1 ? 'Part ' + r.part : status(r)}</small></span>
             <span>${r.events.length} <small>Findings</small></span>${icon('right')}
           </button>`).join('') : intro('No captures yet', 'Open a Tab5 microSD folder, start a capture, or try the night demo.')}
@@ -369,15 +395,18 @@
     const tabs = [['all', 'All · ' + r.events.length], ...(r.camera ? [] : [...channels.map(c => [c.id, c.name]), ['linked', '2+ sensors']]),
       ...(hasPortEvents ? [['port', 'Port A']] : []), ['saved', 'Starred']];
     const gaps = r.rows.includes(null);
-    return `${header('Findings', 'mark', range(r), action('sessions', 'Sessions', 'folder') + home())}
-      <div class="review-results">
+    const recoveredTag = r.recoveredFromBackup || r.recovery ? ' <em class="recovery-badge">Recovered from LOG.BAK</em>' : '';
+    const damagedBanner = importBanner(s, true);
+    return `${header('Findings', 'mark', range(r) + recoveredTag, action('sessions', 'Sessions', 'folder') + home())}
+      <div class="review-results${damagedBanner ? ' has-import-banner' : ''}">
+        ${damagedBanner}
         <div class="filter-bar${r.camera ? ' camera-tabs' : ''}">${r.camera ? '<span>Local camera</span>' : ''}${tabs.map(([key, label]) => action('channel:' + key, label, key === 'saved' ? 'star' : '', '', s.channel === key)).join('')}</div>
         ${timeline(s, list, event)}
         ${event ? details(s, list, event) : `<div class="empty-result">${intro(r.events.length ? 'No matching findings' : 'No findings',
           r.events.length ? 'Select All to see the complete list.' : 'No sensor reached its trigger level.')}
           ${r.events.length ? action('channel:all', 'Show all', 'grid') : r.elapsed ? action('time:0', 'All readings', 'trend') : action('setup', 'Options', 'grid')}</div>`}
       </div>
-      <footer class="review-foot"><span>${r.tab5 ? 'Tab5 microSD' : r.temporary ? 'Sensor test' : r.camera ? 'Local camera' : 'Simulated readings'} · ${s.unsaved.has(r.id) && !r.tab5 ? 'Memory only' : status(r)} · ${span(r.elapsed)}${gaps ? ' · Gaps' : ''}${r.part > 1 ? ' · Part ' + r.part : ''}</span>
+      <footer class="review-foot"><span>${r.tab5 ? 'Tab5 microSD' : r.temporary ? 'Sensor test' : r.camera ? 'Local camera' : 'Simulated readings'} · ${s.unsaved.has(r.id) && !r.tab5 ? 'Memory only' : status(r)}${r.recoveredFromBackup || r.recovery ? ' · Recovered from LOG.BAK' : ''} · ${span(r.elapsed)}${gaps ? ' · Gaps' : ''}${r.part > 1 ? ' · Part ' + r.part : ''}</span>
         ${action('remove', 'Delete', 'trash') + action('download', 'Export', 'download', 'primary')}</footer>`;
   }
 

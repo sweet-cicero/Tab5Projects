@@ -210,7 +210,8 @@
       duration: 0, timer: 28800, draft: 28800, timerFrom: '', optionsFrom: '', limitsFrom: '',
       saveAudio: true, saveFrames: true, dim: true,
       limits: { ...defaultLimits }, draftLimits: { ...defaultLimits },
-      deleteTarget: '', sdRootEvp: [], sdRootEvid: [], activeRootEvid: null, activeRootEvp: -1,
+      deleteTarget: '', sdRootEvp: [], sdRootEvid: [], sdImportWarnings: [], sdDamagedSessions: [], sdRecoveredSessions: [],
+      activeRootEvid: null, activeRootEvp: -1,
       replay: true, frameIndex: 7, asleep: false, channel: 'all', cursor: 0, storage: true,
       listen: false, soundMenu: false, listenMode: '1x', audioTime: 0, audioDuration: 5000, testPending: false,
     });
@@ -446,9 +447,15 @@
     }
 
     function importFolder(bundle) {
-      const { sessions = [], rootEvp = [], rootEvid = [] } = bundle || {};
+      const {
+        sessions = [], rootEvp = [], rootEvid = [],
+        warnings = [], damagedSessions = [], recoveredSessions = [],
+      } = bundle || {};
       s.sdRootEvp = rootEvp;
       s.sdRootEvid = rootEvid;
+      s.sdImportWarnings = Array.from(warnings);
+      s.sdDamagedSessions = Array.from(damagedSessions);
+      s.sdRecoveredSessions = Array.from(recoveredSessions);
       s.activeRootEvid = null;
       let newest = null;
       // Insert oldest-to-newest so newest lands at records[0].
@@ -456,19 +463,29 @@
         const added = insertRun(sessions[i], false);
         if (i === 0) newest = added;
       }
+      const notes = [];
       if (newest) {
-        if (sessions.length === 1) review(newest);
+        if (sessions.length === 1 && !damagedSessions.length) review(newest);
         else {
           s.run = newest;
           view('list');
         }
         const extras = rootEvp.length + rootEvid.length;
-        message('Opened ' + sessions.length + (sessions.length === 1 ? ' Tab5 hunt' : ' Tab5 hunts') +
-          (extras ? ' and ' + extras + ' root card ' + (extras === 1 ? 'file.' : 'files.') : '.'));
+        notes.push('Opened ' + sessions.length + (sessions.length === 1 ? ' Tab5 hunt' : ' Tab5 hunts') +
+          (extras ? ' and ' + extras + ' root card ' + (extras === 1 ? 'file' : 'files') : ''));
       } else if (rootEvp.length || rootEvid.length) {
         view('list');
-        message('Loaded ' + (rootEvp.length + rootEvid.length) + ' root card files from microSD.');
+        const totalRoot = rootEvp.length + rootEvid.length;
+        notes.push('Loaded ' + totalRoot + ' root card ' + (totalRoot === 1 ? 'file' : 'files') + ' from microSD');
       }
+      if (recoveredSessions.length) {
+        notes.push('recovered from LOG.BAK: ' + recoveredSessions.map(r => r.session).join(', '));
+      }
+      if (damagedSessions.length) {
+        notes.push('skipped damaged ' + (damagedSessions.length === 1 ? 'session: ' : 'sessions: ') +
+          damagedSessions.map(d => d.session).join(', '));
+      }
+      if (notes.length) message(notes.join(' · ') + '.');
     }
 
     function tick(ms) {
@@ -720,6 +737,11 @@
         case 'closeRootEvid':
           s.activeRootEvid = null;
           view('list');
+          break;
+        case 'dismissImportBanner':
+          s.sdImportWarnings = [];
+          s.sdDamagedSessions = [];
+          s.sdRecoveredSessions = [];
           break;
         case 'detail': s.second = event?.at || 0; view('detail'); break;
         case 'time': s.second = Math.max(0, Math.min(r.elapsed - 1, Number(value))); view('detail'); break;

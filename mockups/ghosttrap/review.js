@@ -25,12 +25,45 @@
     if (saved && saved.comments) Object.assign(review, saved);
   } catch { /* The review still works when the browser blocks storage. */ }
 
-  function notify(text) {
+  function notify(text, duration = 2550) {
     const el = byId('notice');
     el.textContent = text;
     el.hidden = false;
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { el.hidden = true; }, 2550);
+    noticeTimer = setTimeout(() => { el.hidden = true; }, duration);
+  }
+
+  function escapeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[ch]);
+  }
+
+  function updateImportBanner(bundle) {
+    const el = byId('import-banner');
+    if (!el) return;
+    const damaged = bundle?.damagedSessions || [];
+    const recovered = bundle?.recoveredSessions || [];
+    if (!damaged.length && !recovered.length) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+    const lines = [];
+    if (damaged.length) {
+      const ids = damaged.map(d => escapeText(d.session)).join(', ');
+      const reasons = damaged.map(d => `${escapeText(d.session)}: ${escapeText(d.reason)}`).join(' · ');
+      lines.push(`<div class="import-banner-line"><span class="import-badge is-warning">Damaged session${damaged.length === 1 ? '' : 's'}</span><strong>${ids}</strong><span>${reasons}</span></div>`);
+    }
+    if (recovered.length) {
+      const ids = recovered.map(r => escapeText(r.session)).join(', ');
+      const reasons = recovered.map(r => `${escapeText(r.session)}: ${escapeText(r.reason)}`).join(' · ');
+      lines.push(`<div class="import-banner-line"><span class="import-badge is-recovery">Recovered from LOG.BAK</span><strong>${ids}</strong><span>${reasons}</span></div>`);
+    }
+    el.className = 'import-banner ' + (damaged.length ? 'is-warning' : 'is-recovery');
+    el.setAttribute('role', damaged.length ? 'alert' : 'status');
+    el.innerHTML = `<div class="import-banner-body">${lines.join('')}</div><button type="button" class="import-banner-dismiss" data-review="dismiss-import-banner" aria-label="Dismiss import notice">${icon('close')}</button>`;
+    el.hidden = false;
   }
 
   function feedback(text) {
@@ -132,7 +165,7 @@
       const active = document.activeElement;
       const source = document.querySelector('.dimensions .demo');
       source.textContent = s.run?.tab5 && ['frame', 'detail', 'results', 'remove', 'image'].includes(s.captureView)
-        ? 'Tab5 microSD'
+        ? (s.run.recoveredFromBackup || s.run.recovery ? 'Tab5 microSD · Recovered from LOG.BAK' : 'Tab5 microSD')
         : s.webcam || (s.run?.camera && ['frame', 'detail', 'results', 'remove'].includes(s.captureView))
         ? 'Local camera'
         : concepts[s.design].name;
@@ -357,6 +390,12 @@
     switch (name) {
       case 'open-sd': openPicker('sd-picker'); break;
       case 'open-log': openPicker('log-picker'); break;
+      case 'dismiss-import-banner':
+        updateImportBanner(null);
+        session.action('dismissImportBanner');
+        paint();
+        fit();
+        break;
       case 'designs': toggleDesigns(); break;
       case 'guide': {
         const guide = byId('review-guide');
@@ -441,9 +480,18 @@
       if (s.captureView === 'live') return;
       session.closePanel();
       session.capture.importFolder(bundle);
+      updateImportBanner(bundle);
       paint(true);
+      fit();
+      const summary = Ghost.formatTab5ImportSummary?.(bundle);
+      if (summary) {
+        byId('announce').textContent = summary;
+        notify(summary, 6500);
+      }
     } catch (err) {
-      notify(err?.message || 'No Tab5 GhostTrap files were found in that folder.');
+      updateImportBanner(err?.damagedSessions?.length ? { damagedSessions: err.damagedSessions } : null);
+      fit();
+      notify(err?.message || 'No Tab5 GhostTrap files were found in that folder.', 6500);
     }
   });
 
@@ -455,6 +503,7 @@
     if (name === 'download') { downloadSession(); return; }
     if (name === 'import') { openPicker('log-picker'); return; }
     if (name === 'importFolder') { openPicker('sd-picker'); return; }
+    if (name === 'dismissImportBanner') updateImportBanner(null);
     if ((name === 'listenMode' || name === 'playRootEvp') && !s.sound) {
       const event = Ghost.matching(s)[s.cursor];
       // A different finding can become active while the browser starts audio.

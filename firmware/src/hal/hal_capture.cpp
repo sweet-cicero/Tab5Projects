@@ -175,6 +175,7 @@ ReplayState mediaState = ReplayState::Missing;
 bool mediaQueued;
 bool starsQueued, starsDirty;
 uint32_t starsDirtyId, starsDirtyLength;
+uint64_t starsGeneration;
 uint8_t starsSnapshot[(Part + 7) / 8];
 DeletePreview prepared;
 uint32_t deleteSequence, preparedCrc;
@@ -2234,6 +2235,7 @@ struct DeletePlan {
     uint32_t checksum;
     uint64_t folders;
     bool hasStars;
+    bool hasBackupStars;
     bool hasTempStars;
     bool hasTempLog;
     unsigned orphanCount;
@@ -2359,14 +2361,23 @@ void sessionPath(uint32_t id, const char *name, char path[48]) {
     snprintf(path, 48, "%s/%08u%s%s", Root, unsigned(id), *name ? "/" : "", name);
 }
 
-void loadStars(uint32_t id) {
-    char path[48], line[32];
-    sessionPath(id, "STARS.TXT", path);
-    FILE *file = fopen(path, "rb");
-    if (!file) {
-        if (errno != ENOENT) hal_storage_mark_unmounted();
-        return;
-    }
+enum class PathState { Missing, Present, Error };
+
+PathState pathState(const char *path) {
+    struct stat info;
+    if (fileInfo(path, info) == 0) return PathState::Present;
+    return errno == ENOENT ? PathState::Missing : PathState::Error;
+}
+
+bool removeIfPresent(const char *path) {
+    const PathState st = pathState(path);
+    if (st == PathState::Missing) return true;
+    if (st == PathState::Error) return false;
+    return unlink(path) == 0 || errno == ENOENT;
+}
+
+bool parseStarsFile(FILE *file) {
+    char line[32];
     while (fgets(line, sizeof(line), file)) {
         char *end = nullptr;
         unsigned long val = strtoul(line, &end, 10);
@@ -2375,30 +2386,135 @@ void loadStars(uint32_t id) {
             cache->starred[val >> 3] |= uint8_t(1u << (val & 7u));
         }
     }
-    if (ferror(file)) hal_storage_mark_unmounted();
-    fclose(file);
+    return !ferror(file);
+}
+
+bool replaceStarsFile(const char *temp, const char *path, const char *bak) {
+    const PathState txtState = pathState(path);
+    if (txtState == PathState::Error) {
+        unlink(temp);
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    bool backedUp = false;
+    if (txtState == PathState::Present) {
+        if (!removeIfPresent(bak)) {
+            unlink(temp);
+            hal_storage_mark_unmounted();
+            return false;
+        }
+        if (rename(path, bak) != 0) {
+            unlink(temp);
+            hal_storage_mark_unmounted();
+            return false;
+        }
+        backedUp = true;
+    }
+    if (rename(temp, path) != 0) {
+        if (backedUp) {
+            // Attempt rollback to STARS.TXT; if that also fails, keep STARS.BAK intact for recovery.
+            rename(bak, path);
+        }
+        unlink(temp);
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    // Best-effort cleanup of STARS.BAK once the new STARS.TXT is safely in place.
+    if (backedUp || pathState(bak) == PathState::Present) {
+        unlink(bak);
+    }
+    return true;
+}
+
+bool clearStarsFiles(const char *temp, const char *path, const char *bak) {
+    // Delete STARS.TMP and STARS.BAK BEFORE STARS.TXT so a stale backup can never resurrect cleared stars.
+    if (!removeIfPresent(temp) || !removeIfPresent(bak) || !removeIfPresent(path)) {
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    return true;
+}
+
+void loadStars(uint32_t id) {
+    memset(cache->starred, 0, sizeof(cache->starred));
+    char path[48], bak[48], temp[48];
+    sessionPath(id, "STARS.TXT", path);
+    sessionPath(id, "STARS.BAK", bak);
+    sessionPath(id, "STARS.TMP", temp);
+
+    struct stat txtInfo;
+    const bool txtPresent = fileInfo(path, txtInfo) == 0;
+    if (!txtPresent && errno != ENOENT) {
+        hal_storage_mark_unmounted();
+        return;
+    }
+    const PathState bakState = pathState(bak);
+    if (bakState == PathState::Error) {
+        hal_storage_mark_unmounted();
+        return;
+    }
+    const bool txtCorruptEmpty = txtPresent && S_ISREG(txtInfo.st_mode) && txtInfo.st_size == 0;
+
+    if (txtPresent && (!txtCorruptEmpty || bakState != PathState::Present)) {
+        FILE *file = fopen(path, "rb");
+        if (!file) {
+            if (errno != ENOENT) hal_storage_mark_unmounted();
+            return;
+        }
+        const bool ok = parseStarsFile(file);
+        if (!ok) hal_storage_mark_unmounted();
+        fclose(file);
+        if (ok) {
+            if (bakState == PathState::Present) unlink(bak);
+            if (pathState(temp) == PathState::Present) unlink(temp);
+        }
+        return;
+    }
+
+    if (bakState == PathState::Present) {
+        FILE *file = fopen(bak, "rb");
+        if (!file) {
+            if (errno != ENOENT) hal_storage_mark_unmounted();
+            return;
+        }
+        const bool ok = parseStarsFile(file);
+        if (!ok) hal_storage_mark_unmounted();
+        fclose(file);
+        if (ok) {
+            // Restore STARS.BAK -> STARS.TXT if possible; keep STARS.BAK untouched if restoration fails.
+            if (!txtPresent || unlink(path) == 0) {
+                rename(bak, path);
+            }
+            if (pathState(temp) == PathState::Present) unlink(temp);
+        }
+        return;
+    }
+
+    // Neither STARS.TXT nor STARS.BAK exists; ignore any leftover partial STARS.TMP.
+    if (pathState(temp) == PathState::Present) unlink(temp);
 }
 
 bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint32_t length) {
     if (!id || id == UINT32_MAX || !mounted()) return false;
-    char path[48], temp[48];
+    char path[48], temp[48], bak[48];
     sessionPath(id, "STARS.TXT", path);
+    sessionPath(id, "STARS.TMP", temp);
+    sessionPath(id, "STARS.BAK", bak);
+    const uint32_t capped = std::min<uint32_t>(length, Part);
+    const uint32_t bytes = (capped + 7u) / 8u;
     bool any = false;
-    const uint32_t bytes = (std::min<uint32_t>(length, Part) + 7u) / 8u;
     for (uint32_t i = 0; i < bytes; ++i) {
-        if (bits[i]) {
+        const uint8_t mask = (i + 1u == bytes && (capped & 7u))
+            ? uint8_t((1u << (capped & 7u)) - 1u)
+            : 0xFFu;
+        if (bits[i] & mask) {
             any = true;
             break;
         }
     }
     if (!any) {
-        if (!absent(path) && unlink(path) != 0) {
-            hal_storage_mark_unmounted();
-            return false;
-        }
-        return true;
+        return clearStarsFiles(temp, path, bak);
     }
-    sessionPath(id, "STARS.TMP", temp);
     FILE *file = fopen(temp, "wb");
     if (!file) {
         hal_storage_mark_unmounted();
@@ -2412,7 +2528,7 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         for (unsigned bit = 0; ok && bit < 8; ++bit) {
             if (!(mask & (1u << bit))) continue;
             const uint32_t at = b * 8u + bit;
-            if (at >= length) break;
+            if (at >= capped) break;
             const int n = snprintf(line, sizeof(line), "%u\n", unsigned(at));
             ok = n > 0 && writeBytes(file, line, size_t(n));
         }
@@ -2422,31 +2538,32 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         unlink(temp);
         return false;
     }
-    if (rename(temp, path) != 0) {
-        /* Some FAT VFS layers require removing an existing destination before rename */
-        unlink(path);
-        if (rename(temp, path) != 0) {
-            unlink(temp);
-            hal_storage_mark_unmounted();
-            return false;
-        }
-    }
-    return true;
+    return replaceStarsFile(temp, path, bak);
 }
 
-void flushPendingStars() {
-    uint32_t id = 0, len = 0;
-    uint8_t local[(Part + 7) / 8];
-    {
+bool flushPendingStars() {
+    while (true) {
+        uint32_t id = 0, len = 0;
+        uint64_t gen = 0;
+        uint8_t local[(Part + 7) / 8];
+        {
+            Guard lock;
+            starsQueued = false;
+            if (!starsDirty) return true;
+            id = starsDirtyId;
+            len = starsDirtyLength;
+            gen = starsGeneration;
+            memcpy(local, starsSnapshot, sizeof(local));
+        }
+        if (!writeStarsSnapshot(id, local, len)) {
+            return false;
+        }
         Guard lock;
-        starsQueued = false;
-        if (!starsDirty) return;
-        starsDirty = false;
-        id = starsDirtyId;
-        len = starsDirtyLength;
-        memcpy(local, starsSnapshot, sizeof(local));
+        if (starsGeneration == gen) {
+            starsDirty = false;
+            return true;
+        }
     }
-    writeStarsSnapshot(id, local, len);
 }
 
 bool isManagedMediaFilename(const char *name, int folderIdx, bool old, uint32_t &outSecond, unsigned &outSlot) {
@@ -2486,34 +2603,26 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
     plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
 
     if (whole) {
-        sessionPath(id, "STARS.TXT", path);
-        if (fileInfo(path, info) == 0) {
-            if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 65536) return false;
-            plan.hasStars = true;
-            ++plan.preview.files;
-            plan.checksum = crc(path, strlen(path), plan.checksum);
-            plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
-            plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
-        } else if (errno != ENOENT) return false;
+        auto checkAuxFile = [&](const char *name, bool &flag, off_t maxSize) -> bool {
+            sessionPath(id, name, path);
+            if (fileInfo(path, info) == 0) {
+                if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > maxSize) return false;
+                flag = true;
+                ++plan.preview.files;
+                plan.checksum = crc(path, strlen(path), plan.checksum);
+                plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
+                plan.checksum = crc(&info.st_mtime, sizeof(info.st_mtime), plan.checksum);
+            } else if (errno != ENOENT) {
+                return false;
+            }
+            return true;
+        };
+        if (!checkAuxFile("STARS.TXT", plan.hasStars, 65536)) return false;
+        if (!checkAuxFile("STARS.BAK", plan.hasBackupStars, 65536)) return false;
+        if (!checkAuxFile("STARS.TMP", plan.hasTempStars, 65536)) return false;
 
         if (!cache->complete) {
-            sessionPath(id, "STARS.TMP", path);
-            if (fileInfo(path, info) == 0) {
-                if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 65536) return false;
-                plan.hasTempStars = true;
-                ++plan.preview.files;
-                plan.checksum = crc(path, strlen(path), plan.checksum);
-                plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
-            } else if (errno != ENOENT) return false;
-
-            sessionPath(id, "LOG.TMP", path);
-            if (fileInfo(path, info) == 0) {
-                if (!S_ISREG(info.st_mode) || info.st_size < 0 || info.st_size > 256 + Part * 192) return false;
-                plan.hasTempLog = true;
-                ++plan.preview.files;
-                plan.checksum = crc(path, strlen(path), plan.checksum);
-                plan.checksum = crc(&info.st_size, sizeof(info.st_size), plan.checksum);
-            } else if (errno != ENOENT) return false;
+            if (!checkAuxFile("LOG.TMP", plan.hasTempLog, 256 + Part * 192)) return false;
         }
     } else {
         sessionPath(id, "LOG.TMP", path);
@@ -2582,7 +2691,8 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
                 const char *nm = entry->d_name;
                 if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
                 if (old && (!strcmp(nm, "LOG.CSV") || !strcmp(nm, "STARS.TXT") ||
-                            !strcmp(nm, "STARS.TMP") || !strcmp(nm, "LOG.TMP"))) continue;
+                            !strcmp(nm, "STARS.BAK") || !strcmp(nm, "STARS.TMP") ||
+                            !strcmp(nm, "LOG.TMP"))) continue;
                 uint32_t sec = 0;
                 unsigned slot = 0;
                 if (!isManagedMediaFilename(nm, folderIdx, old, sec, slot)) {
@@ -2735,20 +2845,27 @@ bool eraseSelection(const DeletePlan &plan) {
     logPath(preview.id, log);
     if (preview.at == WholeSession) {
         if (!removeMedia(plan)) return false;
-        if (plan.hasTempStars) {
-            sessionPath(preview.id, "STARS.TMP", aux);
-            if (!mounted() || unlink(aux)) return false;
-        }
-        if (plan.hasStars) {
-            sessionPath(preview.id, "STARS.TXT", aux);
-            if (!mounted() || unlink(aux)) return false;
-        }
-        if (plan.hasTempLog) {
-            sessionPath(preview.id, "LOG.TMP", aux);
-            if (!mounted() || unlink(aux)) return false;
+        auto unlinkAux = [&](bool present, const char *name) -> bool {
+            if (!present) return true;
+            sessionPath(preview.id, name, aux);
+            if (!mounted() || unlink(aux)) {
+                if (mounted()) hal_storage_mark_unmounted();
+                return false;
+            }
+            return true;
+        };
+        if (!unlinkAux(plan.hasTempStars, "STARS.TMP") ||
+            !unlinkAux(plan.hasBackupStars, "STARS.BAK") ||
+            !unlinkAux(plan.hasStars, "STARS.TXT") ||
+            !unlinkAux(plan.hasTempLog, "LOG.TMP")) {
+            return false;
         }
         sessionPath(preview.id, "", temp);
         const bool ok = sameLog(log, cache->logCrc) && !unlink(log) && !rmdir(temp);
+        if (ok) {
+            Guard lock;
+            if (starsDirty && starsDirtyId == preview.id) starsDirty = false;
+        }
         if (!ok && mounted()) hal_storage_mark_unmounted();
         return ok;
     }
@@ -2776,7 +2893,14 @@ bool eraseSelection(const DeletePlan &plan) {
     const bool ok = sameLog(backup, cache->logCrc) && !unlink(backup);
     if (ok && preview.at < cache->length && (cache->starred[preview.at >> 3] & (1u << (preview.at & 7u)))) {
         cache->starred[preview.at >> 3] &= ~uint8_t(1u << (preview.at & 7u));
-        writeStarsSnapshot(preview.id, cache->starred, cache->length);
+        if (!writeStarsSnapshot(preview.id, cache->starred, cache->length)) {
+            Guard lock;
+            starsDirty = true;
+            starsDirtyId = preview.id;
+            starsDirtyLength = cache->length;
+            ++starsGeneration;
+            memcpy(starsSnapshot, cache->starred, sizeof(starsSnapshot));
+        }
     }
     return ok;
 }
@@ -2854,6 +2978,9 @@ void worker(void *) {
             bool remounted = false;
             if (!tab5_storage_get_state()->sd_mounted) {
                 remounted = tab5_storage_remount_sd();
+            }
+            if (tab5_storage_get_state()->sd_mounted) {
+                flushPendingStars();
             }
             if (!tab5_storage_get_state()->sd_mounted) {
                 error = "Check the microSD card.";
@@ -3051,6 +3178,7 @@ bool setStarred(uint32_t at, bool starred) {
         starsDirty = true;
         starsDirtyId = state.selected;
         starsDirtyLength = cache->length;
+        ++starsGeneration;
         memcpy(starsSnapshot, cache->starred, sizeof(starsSnapshot));
         if (!starsQueued) {
             starsQueued = true;

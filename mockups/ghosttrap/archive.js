@@ -806,6 +806,43 @@
     return set;
   }
 
+  function formatTab5SessionId(id, fallback = '') {
+    if (Number.isInteger(id) && id > 0) return String(id).padStart(8, '0');
+    return fallback || 'unknown';
+  }
+
+  function looksLikeTab5LogText(text) {
+    return /^GT[1-4](?:,|[^A-Za-z0-9]|$)/.test(String(text || ''));
+  }
+
+  function extractTab5SessionIdFromText(text) {
+    const m = String(text || '').match(/^GT[1-4],(\d+)/);
+    if (!m) return 0;
+    const n = Number(m[1]);
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  }
+
+  function formatTab5ImportSummary(bundle) {
+    const damaged = bundle?.damagedSessions || [];
+    const recovered = bundle?.recoveredSessions || [];
+    const parts = [];
+    if (damaged.length) {
+      const ids = damaged.map(d => d.session).join(', ');
+      parts.push(
+        (damaged.length === 1 ? 'Damaged GhostTrap session ' : 'Damaged GhostTrap sessions ') +
+        ids + ' could not be imported'
+      );
+    }
+    if (recovered.length) {
+      const ids = recovered.map(r => r.session).join(', ');
+      parts.push(
+        (recovered.length === 1 ? 'Recovered session ' : 'Recovered sessions ') +
+        ids + ' from LOG.BAK'
+      );
+    }
+    return parts.length ? parts.join('. ') + '.' : '';
+  }
+
   async function openTab5Folder(fileList) {
     const entries = Array.from(fileList).map(file => ({
       file,
@@ -824,90 +861,226 @@
       .sort((a, b) => b.path.localeCompare(a.path))
       .map(e => ({ name: e.path.split('/').pop(), path: e.path, file: e.file }));
 
-    const logEntries = entries.filter(e => /(?:^|\/)LOG\.(?:CSV|BAK)$/i.test(e.path));
-    logEntries.sort((a, b) => a.path.toUpperCase().endsWith('.CSV') ? -1 : b.path.toUpperCase().endsWith('.CSV') ? 1 : 0);
+    const dirGroups = new Map();
+    const ensureGroup = dir => {
+      const dirKey = dir.toUpperCase();
+      let group = dirGroups.get(dirKey);
+      if (!group) {
+        const gtMatch = dir.match(/(?:^|\/)GT\/(\d{8})$/i);
+        const numMatch = dir.match(/(?:^|\/)(\d{8})$/);
+        const dirIdStr = gtMatch ? gtMatch[1] : numMatch ? numMatch[1] : '';
+        const expectedId = dirIdStr ? Number(dirIdStr) : 0;
+        group = {
+          dir,
+          dirKey,
+          dirIdStr,
+          expectedId,
+          isGtDir: Boolean(gtMatch || (numMatch && expectedId > 0)),
+          csvEntry: null,
+          bakEntry: null,
+        };
+        dirGroups.set(dirKey, group);
+      }
+      return group;
+    };
+
+    for (const entry of entries) {
+      const logMatch = entry.path.match(/^(?:(.*)\/)?(LOG\.(CSV|BAK))$/i);
+      if (logMatch) {
+        const dir = logMatch[1] || '';
+        const ext = logMatch[3].toUpperCase();
+        const group = ensureGroup(dir);
+        if (ext === 'CSV' && !group.csvEntry) group.csvEntry = entry;
+        else if (ext === 'BAK' && !group.bakEntry) group.bakEntry = entry;
+        continue;
+      }
+      const gtDirMatch = entry.path.match(/^((?:.*\/)?GT\/\d{8})\//i);
+      if (gtDirMatch) ensureGroup(gtDirMatch[1]);
+    }
+
+    const readTextSafe = async entry => {
+      if (!entry) return { ok: false, text: '', error: null };
+      try {
+        return { ok: true, text: await entry.file.text(), error: null };
+      } catch (err) {
+        return { ok: false, text: '', error: err instanceof Error ? err : Error(String(err || 'Could not read file.')) };
+      }
+    };
 
     const sessions = [];
-    const seenDirs = new Set();
+    const damagedSessions = [];
+    const recoveredSessions = [];
 
-    for (const entry of logEntries) {
-      const slash = entry.path.lastIndexOf('/');
-      const dir = slash >= 0 ? entry.path.slice(0, slash) : '';
-      const dirKey = dir.toUpperCase();
-      if (seenDirs.has(dirKey)) continue;
-      const dirIdMatch = dir.match(/(?:^|\/)(\d{8})$/);
-      const expectedId = dirIdMatch ? Number(dirIdMatch[1]) : 0;
+    for (const group of dirGroups.values()) {
+      const { dir, dirKey, dirIdStr, expectedId, isGtDir, csvEntry, bakEntry } = group;
+      const csvRead = await readTextSafe(csvEntry);
+      const bakRead = await readTextSafe(bakEntry);
+
+      const contentIsGt =
+        (csvRead.ok && looksLikeTab5LogText(csvRead.text)) ||
+        (bakRead.ok && looksLikeTab5LogText(bakRead.text));
+
+      if (!isGtDir && !contentIsGt) {
+        // Ignore truly unrelated LOG.CSV / LOG.BAK files when user selects a wider directory.
+        continue;
+      }
+
       const prefix = dirKey ? dirKey + '/' : '';
-      const starsFile = byUpper.get(prefix + 'STARS.TXT');
-      const stars = starsFile ? parseStars(await starsFile.text()) : new Set();
-
+      const starsTxt = byUpper.get(prefix + 'STARS.TXT');
+      const starsBak = byUpper.get(prefix + 'STARS.BAK');
+      let stars = new Set();
       try {
-        const recovery = entry.path.toUpperCase().endsWith('.BAK');
-        const run = parseTab5Log(await entry.file.text(), { expectedId, stars, recovery });
-        seenDirs.add(dirKey);
+        if (starsTxt && starsTxt.size > 0) stars = parseStars(await starsTxt.text());
+        else if (starsBak && starsBak.size > 0) stars = parseStars(await starsBak.text());
+        else if (starsTxt) stars = parseStars(await starsTxt.text());
+      } catch {
+        try {
+          if (starsBak && starsBak.size > 0) stars = parseStars(await starsBak.text());
+        } catch { /* Ignore unreadable STARS file so the session log still opens. */ }
+      }
 
-        const locate = (at, ext) => {
-          const stem = String(at).padStart(5, '0') + '.' + ext.toUpperCase();
-          const minDir = 'M' + String(Math.floor(at / 600)).padStart(2, '0');
-          return byUpper.get(prefix + minDir + '/' + stem) || byUpper.get(prefix + stem) || null;
-        };
+      let run = null;
+      let csvError = null;
+      let bakError = null;
+      let usedBackup = false;
 
-        for (const event of run.events) {
-          const bmpFile = locate(event.at, 'BMP');
-          const wavFile = locate(event.at, 'WAV');
-          const grdFile = locate(event.at, 'GRD');
-          const rgbFile = locate(event.at, 'RGB');
-          const rgbFiles = [];
-          if (rgbFile) {
-            rgbFiles.push(rgbFile);
-            for (let p = 1; p <= 8; p++) {
-              const partFile = locate(event.at, 'RG' + p);
-              if (!partFile) break;
-              rgbFiles.push(partFile);
-            }
-          }
-
-          event.bmpFile = bmpFile;
-          event.wavFile = wavFile;
-          event.grdFile = grdFile;
-          event.rgbFiles = rgbFiles;
-          event.frame = Boolean(bmpFile);
-          event.clip = Boolean(wavFile);
-
-          if (grdFile) {
-            try {
-              const parsedGrd = decodeGrd(await grdFile.arrayBuffer());
-              event.trail = parsedGrd.trail;
-            } catch { /* Damaged .GRD leaves readings accessible */ }
-          }
-          if (rgbFiles.length) {
-            try {
-              const clip = await openTab5Clip(rgbFiles, event.trail || null);
-              if (clip?.kind === 'rgb1') {
-                Ghost.setMotionFrames?.(event, clip.frames);
-                if (!event.trail) {
-                  event.trail = Array.from({ length: 60 }, (_, i) => [0, 0, ...new Array(336).fill(0)]);
-                }
-              } else if (clip?.kind === 'gtc2') {
-                event.gtc2 = clip;
-                event.streamFrames = clip.frames;
-              }
-            } catch { /* Damaged .RGB falls back to .GRD */ }
+      if (csvEntry) {
+        if (!csvRead.ok) {
+          csvError = csvRead.error;
+        } else {
+          try {
+            run = parseTab5Log(csvRead.text, { expectedId, stars, recovery: false });
+          } catch (err) {
+            csvError = err instanceof Error ? err : Error(String(err || 'Unreadable LOG.CSV.'));
           }
         }
-        run.audio = run.events.some(e => e.clip);
-        run.frames = run.events.some(e => e.frame);
-        sessions.push(run);
-      } catch {
-        // Ignore unrelated CSV files if user selected a wider directory.
       }
+
+      if (!run && bakEntry) {
+        if (!bakRead.ok) {
+          bakError = bakRead.error;
+        } else {
+          try {
+            run = parseTab5Log(bakRead.text, { expectedId, stars, recovery: true });
+            usedBackup = true;
+          } catch (err) {
+            bakError = err instanceof Error ? err : Error(String(err || 'Unreadable LOG.BAK.'));
+          }
+        }
+      }
+
+      const inferredId = run?.tab5Id || expectedId ||
+        extractTab5SessionIdFromText(csvRead.text) ||
+        extractTab5SessionIdFromText(bakRead.text);
+      const sessionLabel = dirIdStr || formatTab5SessionId(inferredId, dir || csvEntry?.file.name || bakEntry?.file.name);
+
+      if (!run) {
+        let reason;
+        if (!csvEntry && !bakEntry) reason = 'Missing LOG.CSV and LOG.BAK.';
+        else if (csvError && bakError) reason = `LOG.CSV: ${csvError.message} LOG.BAK: ${bakError.message}`;
+        else if (csvError) reason = csvError.message;
+        else if (bakError) reason = `LOG.BAK: ${bakError.message}`;
+        else reason = 'Unreadable session log.';
+        damagedSessions.push({
+          session: sessionLabel,
+          tab5Id: inferredId,
+          dir,
+          path: (csvEntry || bakEntry)?.path || dir,
+          reason,
+        });
+        continue;
+      }
+
+      if (usedBackup) {
+        const reason = csvEntry
+          ? `LOG.CSV was unreadable (${csvError?.message || 'damaged'}); recovered from LOG.BAK.`
+          : 'LOG.CSV was missing; recovered from LOG.BAK.';
+        run.recovery = true;
+        run.recoveredFromBackup = true;
+        run.recoveryReason = reason;
+        recoveredSessions.push({
+          session: formatTab5SessionId(run.tab5Id || inferredId, sessionLabel),
+          tab5Id: run.tab5Id || inferredId,
+          dir,
+          path: bakEntry.path,
+          reason,
+        });
+      } else {
+        run.recovery = false;
+        run.recoveredFromBackup = false;
+      }
+
+      const locate = (at, ext) => {
+        const stem = String(at).padStart(5, '0') + '.' + ext.toUpperCase();
+        const minDir = 'M' + String(Math.floor(at / 600)).padStart(2, '0');
+        return byUpper.get(prefix + minDir + '/' + stem) || byUpper.get(prefix + stem) || null;
+      };
+
+      for (const event of run.events) {
+        const bmpFile = locate(event.at, 'BMP');
+        const wavFile = locate(event.at, 'WAV');
+        const grdFile = locate(event.at, 'GRD');
+        const rgbFile = locate(event.at, 'RGB');
+        const rgbFiles = [];
+        if (rgbFile) {
+          rgbFiles.push(rgbFile);
+          for (let p = 1; p <= 8; p++) {
+            const partFile = locate(event.at, 'RG' + p);
+            if (!partFile) break;
+            rgbFiles.push(partFile);
+          }
+        }
+
+        event.bmpFile = bmpFile;
+        event.wavFile = wavFile;
+        event.grdFile = grdFile;
+        event.rgbFiles = rgbFiles;
+        event.frame = Boolean(bmpFile);
+        event.clip = Boolean(wavFile);
+
+        if (grdFile) {
+          try {
+            const parsedGrd = decodeGrd(await grdFile.arrayBuffer());
+            event.trail = parsedGrd.trail;
+          } catch { /* Damaged .GRD leaves readings accessible */ }
+        }
+        if (rgbFiles.length) {
+          try {
+            const clip = await openTab5Clip(rgbFiles, event.trail || null);
+            if (clip?.kind === 'rgb1') {
+              Ghost.setMotionFrames?.(event, clip.frames);
+              if (!event.trail) {
+                event.trail = Array.from({ length: 60 }, (_, i) => [0, 0, ...new Array(336).fill(0)]);
+              }
+            } else if (clip?.kind === 'gtc2') {
+              event.gtc2 = clip;
+              event.streamFrames = clip.frames;
+            }
+          } catch { /* Damaged .RGB falls back to .GRD */ }
+        }
+      }
+      run.audio = run.events.some(e => e.clip);
+      run.frames = run.events.some(e => e.frame);
+      sessions.push(run);
     }
 
     sessions.sort((a, b) => (b.tab5Id || b.id) - (a.tab5Id || a.id));
+    damagedSessions.sort((a, b) => (b.tab5Id - a.tab5Id) || a.session.localeCompare(b.session));
+    recoveredSessions.sort((a, b) => (b.tab5Id - a.tab5Id) || a.session.localeCompare(b.session));
+    const warnings = damagedSessions.map(d => `Session ${d.session} could not be imported: ${d.reason}`);
+
     if (!sessions.length && !rootEvp.length && !rootEvid.length) {
+      if (damagedSessions.length) {
+        const label = damagedSessions.length === 1 ? 'GhostTrap session' : 'GhostTrap sessions';
+        const detail = damagedSessions.map(d => `${d.session} (${d.reason})`).join('; ');
+        const err = Error(`Could not import damaged ${label}: ${detail}`);
+        err.damagedSessions = damagedSessions;
+        err.warnings = warnings;
+        throw err;
+      }
       throw Error('No Tab5 GhostTrap GT/ logs, EVP_*.WAV, or EVID_*.BMP files were found in that folder.');
     }
-    return { sessions, rootEvp, rootEvid };
+    return { sessions, rootEvp, rootEvid, warnings, damagedSessions, recoveredSessions };
   }
 
   function archive(run) {
@@ -970,6 +1143,6 @@
 
   Object.assign(Ghost, {
     archive, openLog, encodeGrd, decodeGrd, decodeBmp, decodeWav,
-    openTab5Clip, parseTab5Log, openTab5Folder,
+    openTab5Clip, parseTab5Log, openTab5Folder, formatTab5ImportSummary,
   });
 })();

@@ -69,9 +69,10 @@
 .dim-screen b { font: 500 56px var(--mono); }
 .dim-screen span { display: flex; align-items: center; gap: 13px; }
 
-.library { min-height: 0; display: grid; grid-template-rows: 48px minmax(0,1fr); }
+.library { min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.library .section-title { flex: none; min-height: 40px; }
 .session-items, .findings-list { overflow: auto; overscroll-behavior: contain; scrollbar-color: var(--line) var(--bg); scrollbar-width: thin; }
-.session-items { border-block: var(--edge); }
+.session-items { flex: 1; min-height: 0; border-block: var(--edge); }
 .session-item { display: grid; grid-template-columns: 54px 1fr 1fr .75fr 35px; gap: 17px; width: 100%; padding: 19px; border-bottom: var(--edge); text-align: left; }
 .session-item .ic { color: var(--a); width: 29px; height: 29px; }
 .session-item span { display: grid; gap: 5px; font-size: 25px; }
@@ -310,10 +311,30 @@
 .delete-row small { display: block; font-size: 18px; color: var(--dim); text-transform: none; margin-top: 6px; }
 .delete-row .pad { min-width: 220px; min-height: 62px; font-size: 21px; }
 
-.library.with-root-files { grid-template-rows: 44px minmax(0, 1fr) auto; gap: 10px; }
-.sd-root-files { display: grid; gap: 8px; padding-top: 6px; }
+.library.with-root-files { gap: 10px; }
+.sd-root-files { flex: none; display: grid; gap: 8px; padding-top: 6px; }
 .sd-root-grid { display: flex; flex-wrap: wrap; gap: 8px; max-height: 112px; overflow-y: auto; }
 .sd-root-grid .sd-chip { min-height: 44px; padding: 0 14px; font-size: 17px; text-transform: none; }
+
+.sd-import-banner {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px 16px; border: 1px solid var(--alert); background: color-mix(in srgb, var(--alert) 14%, var(--bg));
+  text-transform: none;
+}
+.sd-import-banner.is-recovery { border-color: var(--a); background: color-mix(in srgb, var(--a) 12%, var(--bg)); }
+.sd-import-copy { display: grid; gap: 4px; min-width: 0; }
+.sd-import-copy strong { font-size: 19px; color: var(--alert); letter-spacing: .01em; }
+.sd-import-banner.is-recovery .sd-import-copy strong { color: var(--a); }
+.sd-import-copy span { font: 500 15px var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.sd-banner-close { flex: none; min-height: 42px; padding: 0 12px; font-size: 16px; }
+.recovery-badge {
+  display: inline-block; vertical-align: middle; font-style: normal;
+  font: 700 13px/1.2 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+  padding: 3px 8px; margin-left: 8px; border-radius: 3px;
+  color: var(--bg); background: var(--alert);
+}
+.review-results.has-import-banner { grid-template-rows: auto 54px 94px minmax(0,1fr); }
+.portrait .review-results.has-import-banner { grid-template-rows: auto 149px 103px minmax(0,1fr); }
 
 .portrait .setup-secondary { grid-template-columns: 1fr; }
 .portrait .limit-row { padding: 12px 16px; }

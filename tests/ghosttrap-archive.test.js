@@ -362,3 +362,156 @@ test('Tab5 microSD folder import links M00..M47 BMP, WAV, 60-step GRD, GTC2 RGB,
     assert.equal(longClip.frames[i].image, null, 'step ' + i + ' leaked image after trim');
   }
 });
+
+function makeValidGt3Log(id, stamp = '2026-10-31 22:00:00') {
+  const cols22 = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n';
+  return (
+    sealCsv(`GT3,${id},60,${stamp},15,45,10,6,8`) +
+    cols22 +
+    sealCsv('0,7,4,410,4,28,50,0,0,0,0,64,0,0,0,1,0,0,0,0,0') +
+    'END\n'
+  );
+}
+
+function makeMinimalWav() {
+  const wavBuf = Buffer.alloc(44 + 320);
+  wavBuf.write('RIFF', 0);
+  wavBuf.writeUInt32LE(wavBuf.length - 8, 4);
+  wavBuf.write('WAVEfmt ', 8);
+  wavBuf.writeUInt32LE(16, 16);
+  wavBuf.writeUInt16LE(1, 20);
+  wavBuf.writeUInt16LE(1, 22);
+  wavBuf.writeUInt32LE(16000, 24);
+  wavBuf.writeUInt32LE(32000, 28);
+  wavBuf.writeUInt16LE(2, 32);
+  wavBuf.writeUInt16LE(16, 34);
+  wavBuf.write('data', 36);
+  wavBuf.writeUInt32LE(320, 40);
+  return wavBuf;
+}
+
+function makeMinimalBmp() {
+  const bmpBuf = Buffer.alloc(54 + 4 * 4 * 3);
+  bmpBuf.write('BM');
+  bmpBuf.writeUInt32LE(bmpBuf.length, 2);
+  bmpBuf.writeUInt32LE(54, 10);
+  bmpBuf.writeUInt32LE(40, 14);
+  bmpBuf.writeInt32LE(4, 18);
+  bmpBuf.writeInt32LE(4, 22);
+  bmpBuf.writeUInt16LE(1, 26);
+  bmpBuf.writeUInt16LE(24, 28);
+  return bmpBuf;
+}
+
+test('Damaged LOG.CSV + valid root EVP_*.WAV imports the WAV and reports a warning naming the damaged session.', async () => {
+  const damagedLog = Object.freeze(mockFile('sdcard/GT/00000007/LOG.CSV', 'GT3,7,60,2026-10-31 22:00:00,deadbeef\n'));
+  const rootWav = Object.freeze(mockFile('sdcard/EVP_0001.WAV', makeMinimalWav()));
+  const beforeWav = Buffer.from(await rootWav.arrayBuffer());
+
+  const imported = await Ghost.openTab5Folder([damagedLog, rootWav]);
+  assert.equal(imported.sessions.length, 0);
+  assert.equal(imported.rootEvp.length, 1);
+  assert.equal(imported.rootEvp[0].file, rootWav);
+  assert.equal(imported.recoveredSessions.length, 0);
+  assert.equal(imported.damagedSessions.length, 1);
+  assert.equal(imported.damagedSessions[0].session, '00000007');
+  assert.equal(imported.damagedSessions[0].tab5Id, 7);
+  assert.match(imported.damagedSessions[0].reason, /header/i);
+  assert.equal(imported.warnings.length, 1);
+  assert.match(imported.warnings[0], /00000007/);
+  assert.match(Ghost.formatTab5ImportSummary(imported), /00000007/);
+  assert.deepEqual(Buffer.from(await rootWav.arrayBuffer()), beforeWav);
+});
+
+test('Damaged LOG.CSV + valid LOG.BAK recovers the session and flags backup recovery clearly.', async () => {
+  const damagedCsv = Object.freeze(mockFile('sdcard/GT/00000009/LOG.CSV', 'CORRUPTED_BINARY_BYTES'));
+  const validBak = Object.freeze(mockFile('sdcard/GT/00000009/LOG.BAK', makeValidGt3Log(9)));
+  const zeroStars = Object.freeze(mockFile('sdcard/GT/00000009/STARS.TXT', ''));
+  const bakStars = Object.freeze(mockFile('sdcard/GT/00000009/STARS.BAK', '0\n'));
+
+  const imported = await Ghost.openTab5Folder([damagedCsv, validBak, zeroStars, bakStars]);
+  assert.equal(imported.sessions.length, 1);
+  assert.equal(imported.damagedSessions.length, 0);
+  assert.equal(imported.warnings.length, 0);
+  assert.equal(imported.recoveredSessions.length, 1);
+  assert.equal(imported.recoveredSessions[0].session, '00000009');
+  assert.equal(imported.recoveredSessions[0].tab5Id, 9);
+  assert.match(imported.recoveredSessions[0].reason, /LOG\.BAK/);
+
+  const run = imported.sessions[0];
+  assert.equal(run.tab5Id, 9);
+  assert.equal(run.recoveredFromBackup, true);
+  assert.equal(run.recovery, true);
+  assert.equal(run.status, 'interrupted');
+  assert.equal(run.events.length, 1);
+  assert.equal(run.events[0].saved, true);
+  assert.match(Ghost.formatTab5ImportSummary(imported), /00000009.*LOG\.BAK/);
+});
+
+test('Damaged LOG.CSV + damaged LOG.BAK throws an error naming the affected session when nothing else is importable.', async () => {
+  const damagedCsv = Object.freeze(mockFile('sdcard/GT/00000012/LOG.CSV', 'GT3,12,60,-,00000000\n'));
+  const damagedBak = Object.freeze(mockFile('sdcard/GT/00000012/LOG.BAK', 'truncated_backup'));
+
+  await assert.rejects(
+    Ghost.openTab5Folder([damagedCsv, damagedBak]),
+    err => {
+      assert.match(err.message, /00000012/);
+      assert.equal(err.damagedSessions.length, 1);
+      assert.equal(err.damagedSessions[0].session, '00000012');
+      assert.match(err.damagedSessions[0].reason, /LOG\.CSV:.*LOG\.BAK:/);
+      return true;
+    },
+  );
+});
+
+test('Mixed valid + recovered + damaged sessions + root media imports all valid data and reports damaged & recovered sessions.', async () => {
+  const validLog = Object.freeze(mockFile('sdcard/GT/00000020/LOG.CSV', makeValidGt3Log(20, '2026-10-31 23:00:00')));
+  const recoveredCsv = Object.freeze(mockFile('sdcard/GT/00000019/LOG.CSV', ''));
+  const recoveredBak = Object.freeze(mockFile('sdcard/GT/00000019/LOG.BAK', makeValidGt3Log(19, '2026-10-31 22:30:00')));
+  const damagedDirect = Object.freeze(mockFile('00000018/LOG.CSV', 'corrupt_header_only'));
+  const damagedFlat = Object.freeze(mockFile('backup/LOG.CSV', 'GT3,17,60,-,badcrc00\nbadcols\n'));
+  const rootWav = Object.freeze(mockFile('sdcard/EVP_0002.WAV', makeMinimalWav()));
+  const rootBmp = Object.freeze(mockFile('sdcard/EVID_0002.BMP', makeMinimalBmp()));
+  const files = [validLog, recoveredCsv, recoveredBak, damagedDirect, damagedFlat, rootWav, rootBmp];
+
+  const imported = await Ghost.openTab5Folder(files);
+  assert.deepEqual(Array.from(imported.sessions, s => s.tab5Id), [20, 19]);
+  assert.equal(imported.sessions[0].recoveredFromBackup, false);
+  assert.equal(imported.sessions[1].recoveredFromBackup, true);
+  assert.equal(imported.sessions[1].recovery, true);
+  assert.equal(imported.rootEvp.length, 1);
+  assert.equal(imported.rootEvp[0].file, rootWav);
+  assert.equal(imported.rootEvid.length, 1);
+  assert.equal(imported.rootEvid[0].file, rootBmp);
+
+  assert.deepEqual(Array.from(imported.recoveredSessions, r => r.session), ['00000019']);
+  assert.deepEqual(Array.from(imported.damagedSessions, d => d.session), ['00000018', '00000017']);
+  assert.equal(imported.warnings.length, 2);
+  assert.match(imported.warnings[0], /00000018/);
+  assert.match(imported.warnings[1], /00000017/);
+});
+
+test('Unrelated files (README.txt, DCIM/IMG_001.JPG, non-GhostTrap Other/LOG.CSV) are silently ignored without warnings.', async () => {
+  const validLog = Object.freeze(mockFile('sdcard/GT/00000005/LOG.CSV', makeValidGt3Log(5)));
+  const readme = Object.freeze(mockFile('sdcard/README.txt', 'Personal notes\n'));
+  const photo = Object.freeze(mockFile('sdcard/DCIM/IMG_001.JPG', Buffer.from([0xff, 0xd8, 0xff, 0xe0])));
+  const otherCsv = Object.freeze(mockFile('sdcard/Other/LOG.CSV', 'timestamp,temp_c\n2026-10-31,21.5\n'));
+  const otherBak = Object.freeze(mockFile('sdcard/Other/LOG.BAK', 'timestamp,temp_c\n2026-10-30,20.0\n'));
+
+  const imported = await Ghost.openTab5Folder([validLog, readme, photo, otherCsv, otherBak]);
+  assert.equal(imported.sessions.length, 1);
+  assert.equal(imported.sessions[0].tab5Id, 5);
+  assert.equal(imported.warnings.length, 0);
+  assert.equal(imported.damagedSessions.length, 0);
+  assert.equal(imported.recoveredSessions.length, 0);
+
+  // A folder with ONLY unrelated files throws the standard "not found" error without bogus damaged session IDs.
+  await assert.rejects(
+    Ghost.openTab5Folder([readme, photo, otherCsv]),
+    err => {
+      assert.match(err.message, /No Tab5 GhostTrap/);
+      assert.equal(err.damagedSessions, undefined);
+      return true;
+    },
+  );
+});

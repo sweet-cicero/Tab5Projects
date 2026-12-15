@@ -264,8 +264,27 @@ dialog::backdrop { background: #070a0bd6; backdrop-filter: blur(5px); }
 .notice {
   position: fixed; inset: auto 50% 20px auto; transform: translateX(50%); z-index: 20;
   padding: 12px 20px; color: #111; background: var(--paper); border-radius: 4px; max-width: 95%;
-  box-shadow: 0 4px 20px #0008; white-space: nowrap; font-size: 17px; pointer-events: none;
+  box-shadow: 0 4px 20px #0008; white-space: normal; text-align: center; font-size: 16px; pointer-events: none;
 }
+.import-banner {
+  flex: none; width: min(94vw, 1130px); display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; padding: 10px 14px; border-radius: 6px; border: 1px solid #d97a4b;
+  background: #2b1a14; color: #f7e6de; font-size: 15px;
+}
+.import-banner.is-recovery { border-color: var(--highlight); background: #142722; color: #e2f8ef; }
+.import-banner-body { display: grid; gap: 4px; min-width: 0; }
+.import-banner-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.import-banner-line strong { font: 600 15px var(--mono); color: #fff; }
+.import-banner-line > span:last-child { color: #d5c7c1; font-size: 14px; overflow-wrap: anywhere; }
+.import-banner.is-recovery .import-banner-line > span:last-child { color: #bddbd0; }
+.import-badge {
+  display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 3px;
+  font: 700 12px/1.2 var(--mono); letter-spacing: .04em; text-transform: uppercase;
+}
+.import-badge.is-warning { background: #ff9861; color: #1a0c06; }
+.import-badge.is-recovery { background: var(--highlight); color: #071913; }
+.import-banner-dismiss { flex: none; width: 32px; height: 32px; border-radius: 4px; color: inherit; border: 1px solid #ffffff2e; }
+.import-banner-dismiss:hover { background: #ffffff1a; }
 @media (hover: hover) {
   .review-actions button:hover, .display-actions button:hover, .pager:hover, .sheet-close:hover, .favorite:hover { color: #fff; background: #2b2f33; border-color: #61676c; }
   .choice:hover { color: #fff; border-color: var(--tint); }

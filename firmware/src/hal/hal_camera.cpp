@@ -12,6 +12,7 @@
 #include "camera_rate.h"
 #include "camera_trail.h"
 #include "tab5_capture.h"
+#include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
@@ -1006,10 +1007,14 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
         snprintf(fname, sizeof(fname), "/EVID_%03u.BMP", (unsigned)snap_id);
     }
 
+    if (capture::active()) return;
+    struct CamSdGuard {
+        CamSdGuard()  { hal_storage_io_lock(); }
+        ~CamSdGuard() { hal_storage_io_unlock(); }
+    } sd_guard;
     while (SD_MMC.exists(fname)) {
         snprintf(fname, sizeof(fname), "/EVID_%08u.BMP", (unsigned)++snap_id);
     }
-    if (capture::active()) return;
     File f = SD_MMC.open(fname, FILE_WRITE);
     if (!f) {
         hal_storage_mark_unmounted();
@@ -1072,7 +1077,13 @@ static void save_evidence_bmp_on_core0(uint32_t snap_id) {
     hal_storage_notify_snapshot();
     s_cam.last_snapshot_ok = true;
     snprintf(s_cam.last_snapshot_path, sizeof(s_cam.last_snapshot_path), "/sdcard%s", fname);
-    Serial.printf("[TAB5-CAM] Saved Evidence BMP to %s\n", s_cam.last_snapshot_path);
+    if (!tab5_usb_diag_muted()) {
+        tab5_usb_tx_lock();
+        if (!tab5_usb_diag_muted()) {
+            Serial.printf("[TAB5-CAM] Saved Evidence BMP to %s\n", s_cam.last_snapshot_path);
+        }
+        tab5_usb_tx_unlock();
+    }
 }
 
 static bool is_evidence_bmp_name(const char* name) {

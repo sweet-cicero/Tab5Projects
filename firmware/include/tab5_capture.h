@@ -107,6 +107,7 @@ Finding live();
 void refresh();
 bool open(uint32_t id);
 int sessionCount();
+int cachedSessionCount();
 bool session(int index, Session &out);
 int findingCount();
 bool finding(int index, Finding &out);

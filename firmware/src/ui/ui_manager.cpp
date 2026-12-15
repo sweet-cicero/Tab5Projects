@@ -2,6 +2,7 @@
 #include "ui_trace.h"
 #include "ui_help.h"
 #include "ui_review.h"
+#include "ui_usb_banner.h"
 #include "tab5_capture.h"
 
 UiGhostPalette g_pal;
@@ -445,7 +446,8 @@ static void draw_frame(bool prepare) {
         // The first tap restores the backlight. It must not stop Capture.
         if (!dim) touch = &empty;
     }
-    if (prepare || shell_touch(touch)) touch = &empty;
+    const bool on_main = main_screen() && !s_help;
+    if (prepare || ui_usb_banner_touch(touch, on_main) || shell_touch(touch)) touch = &empty;
     const bool full = s_full_redraw_pending;
     s_full_redraw_pending = false;
     if (full) ui_draw_screen_bg();
@@ -483,6 +485,7 @@ static void draw_frame(bool prepare) {
             break;
         }
     }
+    if (!prepare) ui_usb_banner_draw(full, on_main);
     if (full) tab5_fb_mark_all_dirty();
     if (!prepare) tab5_fb_present_dirty();
 }

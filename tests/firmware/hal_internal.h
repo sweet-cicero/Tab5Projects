@@ -51,6 +51,14 @@ struct Card {
 Card *tab5_storage_get_state() {
     return &SD_MMC;
 }
+void hal_storage_sync_init() {}
+void hal_storage_io_lock() {}
+void hal_storage_io_lock_usb() {}
+void hal_storage_io_unlock() {}
+uint32_t hal_storage_get_epoch() { return 1; }
+void hal_storage_bump_epoch() {}
+void hal_usb_release_sd_handle_locked() {}
+void hal_usb_notify_capture_start() {}
 void hal_storage_mark_unmounted() {
     SD_MMC.sd_mounted = false;
 }

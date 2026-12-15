@@ -5,12 +5,15 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_usb_transfer.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
 #include <ff.h>
 #include <driver/usb_serial_jtag.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
+#include <atomic>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +23,48 @@ static tab5_rtc_time_t        s_rtc;
 static tab5_storage_state_t   s_storage;
 static tab5_expansion_state_t s_exp;
 static portMUX_TYPE           s_pwr_mux = portMUX_INITIALIZER_UNLOCKED;
+static SemaphoreHandle_t      s_sd_io_mutex = nullptr;
+static std::atomic<uint32_t>  s_storage_epoch{1u};
+
+void hal_storage_sync_init(void) {
+    if (!s_sd_io_mutex) {
+        s_sd_io_mutex = xSemaphoreCreateRecursiveMutex();
+    }
+}
+
+void hal_storage_io_lock(void) {
+    if (s_sd_io_mutex) {
+        xSemaphoreTakeRecursive(s_sd_io_mutex, portMAX_DELAY);
+    }
+    hal_usb_release_sd_handle_locked();
+}
+
+void hal_storage_io_lock_usb(void) {
+    if (s_sd_io_mutex) {
+        xSemaphoreTakeRecursive(s_sd_io_mutex, portMAX_DELAY);
+    }
+}
+
+void hal_storage_io_unlock(void) {
+    if (s_sd_io_mutex) {
+        xSemaphoreGiveRecursive(s_sd_io_mutex);
+    }
+}
+
+uint32_t hal_storage_get_epoch(void) {
+    return s_storage_epoch.load(std::memory_order_acquire);
+}
+
+void hal_storage_bump_epoch(void) {
+    uint32_t next = s_storage_epoch.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+    if (next == 0u) {
+        s_storage_epoch.fetch_add(1u, std::memory_order_acq_rel);
+    }
+}
+
+void hal_usb_notify_capture_start(void) {
+    tab5_usb_transfer_notify_capture_start();
+}
 
 static uint32_t s_last_power_poll_ms = 0;
 static uint32_t s_last_rtc_poll_ms   = 0;
@@ -118,6 +163,7 @@ void hal_storage_mark_unmounted(void) {
     portEXIT_CRITICAL(&s_pwr_mux);
 
     if (was_mounted) {
+        hal_storage_bump_epoch();
         hal_evp_on_sd_unmounted();
     }
 }
@@ -129,8 +175,11 @@ bool hal_storage_probe_sd(void) {
     portEXIT_CRITICAL(&s_pwr_mux);
     if (!mounted) return false;
 
+    hal_storage_io_lock();
     uint8_t sector0[512];
-    if (!SD_MMC.readRAW(sector0, 0)) {
+    const bool ok = SD_MMC.readRAW(sector0, 0);
+    hal_storage_io_unlock();
+    if (!ok) {
         hal_storage_mark_unmounted();
         return false;
     }
@@ -144,8 +193,10 @@ void hal_storage_refresh_space(void) {
     portEXIT_CRITICAL(&s_pwr_mux);
     if (!mounted) return;
 
+    hal_storage_io_lock();
     uint64_t total_b = SD_MMC.totalBytes();
     if (total_b == 0) {
+        hal_storage_io_unlock();
         hal_storage_mark_unmounted();
         return;
     }
@@ -154,6 +205,7 @@ void hal_storage_refresh_space(void) {
     uint32_t usd_mb  = (uint32_t)(used_b  / (1024ULL * 1024ULL));
     uint32_t fre_mb  = (tot_mb >= usd_mb) ? (tot_mb - usd_mb) : 0u;
     uint32_t snaps   = count_sd_snapshots();
+    hal_storage_io_unlock();
 
     portENTER_CRITICAL(&s_pwr_mux);
     if (s_storage.sd_mounted) {
@@ -166,10 +218,13 @@ void hal_storage_refresh_space(void) {
 }
 
 void hal_storage_notify_snapshot(void) {
+    hal_storage_bump_epoch();
     hal_storage_refresh_space();
 }
 
 extern "C" bool tab5_storage_remount_sd(void) {
+    hal_storage_io_lock();
+    hal_storage_bump_epoch();
     SD_MMC.end();
     portENTER_CRITICAL(&s_pwr_mux);
     memset(&s_storage, 0, sizeof(s_storage));
@@ -193,8 +248,15 @@ extern "C" bool tab5_storage_remount_sd(void) {
             FATFS* fs;
             if (f_getfree("0:", &clusters, &fs) != FR_OK || !fs) {
                 SD_MMC.end();
+                hal_storage_io_unlock();
                 hal_evp_on_sd_unmounted();
-                Serial.println("[TAB5-SD] Cannot read the free space on the card.");
+                if (!tab5_usb_diag_muted()) {
+                    tab5_usb_tx_lock();
+                    if (!tab5_usb_diag_muted()) {
+                        Serial.println("[TAB5-SD] Cannot read the free space on the card.");
+                    }
+                    tab5_usb_tx_unlock();
+                }
                 return false;
             }
             tab5_storage_state_t next = {};
@@ -212,22 +274,37 @@ extern "C" bool tab5_storage_remount_sd(void) {
             portENTER_CRITICAL(&s_pwr_mux);
             s_storage = next;
             portEXIT_CRITICAL(&s_pwr_mux);
+            hal_storage_bump_epoch();
+            hal_storage_io_unlock();
 
             hal_evp_on_sd_mounted();
             hal_camera_on_sd_mounted();
 
-            Serial.printf("[TAB5-SD] Mounted %s: %u MB free / %u MB total (%u snapshots)\n",
-                          next.card_type,
-                          (unsigned)next.free_mb,
-                          (unsigned)next.total_mb,
-                          (unsigned)next.snapshot_files);
+            if (!tab5_usb_diag_muted()) {
+                tab5_usb_tx_lock();
+                if (!tab5_usb_diag_muted()) {
+                    Serial.printf("[TAB5-SD] Mounted %s: %u MB free / %u MB total (%u snapshots)\n",
+                                  next.card_type,
+                                  (unsigned)next.free_mb,
+                                  (unsigned)next.total_mb,
+                                  (unsigned)next.snapshot_files);
+                }
+                tab5_usb_tx_unlock();
+            }
             return true;
         }
         SD_MMC.end();
     }
 
+    hal_storage_io_unlock();
     hal_storage_mark_unmounted();
-    Serial.println("[TAB5-SD] Cannot mount the microSD card. Check the card and file system.");
+    if (!tab5_usb_diag_muted()) {
+        tab5_usb_tx_lock();
+        if (!tab5_usb_diag_muted()) {
+            Serial.println("[TAB5-SD] Cannot mount the microSD card. Check the card and file system.");
+        }
+        tab5_usb_tx_unlock();
+    }
     return false;
 }
 

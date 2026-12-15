@@ -18,6 +18,7 @@
 #include "hal_internal.h"
 #include "rf_scheduler.h"
 #include "tab5_capture.h"
+#include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include "ui_trace.h"
 #include <Arduino.h>
@@ -319,14 +320,20 @@ static void run_wifi_scan_job(bool force_full) {
         } else {
             snprintf(mode_str, sizeof(mode_str), "TARGET(%uch)", (unsigned)plan.channel_count);
         }
-        Serial.printf("[TAB5-WIFI] gen=%u mode=%s dur=%ums raw=%u active=%u kept=%u occ=%u(0x%04X) top=%s(ch%u,%d dBm)\n",
-                      (unsigned)s_wireless_work.wifi_generation, mode_str,
-                      (unsigned)(now_done - t0), (unsigned)raw_valid,
-                      (unsigned)s_wireless_work.wifi_seen, (unsigned)n,
-                      (unsigned)occ_cnt, (unsigned)occ_mask,
-                      n ? s_wireless_work.wifi_list[0].ssid : "-",
-                      n ? (unsigned)s_wireless_work.wifi_list[0].channel : 0u,
-                      n ? (int)s_wireless_work.wifi_list[0].rssi : 0);
+        if (!tab5_usb_diag_muted()) {
+            tab5_usb_tx_lock();
+            if (!tab5_usb_diag_muted()) {
+                Serial.printf("[TAB5-WIFI] gen=%u mode=%s dur=%ums raw=%u active=%u kept=%u occ=%u(0x%04X) top=%s(ch%u,%d dBm)\n",
+                              (unsigned)s_wireless_work.wifi_generation, mode_str,
+                              (unsigned)(now_done - t0), (unsigned)raw_valid,
+                              (unsigned)s_wireless_work.wifi_seen, (unsigned)n,
+                              (unsigned)occ_cnt, (unsigned)occ_mask,
+                              n ? s_wireless_work.wifi_list[0].ssid : "-",
+                              n ? (unsigned)s_wireless_work.wifi_list[0].channel : 0u,
+                              n ? (int)s_wireless_work.wifi_list[0].rssi : 0);
+            }
+            tab5_usb_tx_unlock();
+        }
     }
 }
 
@@ -350,8 +357,14 @@ static void run_ble_scan_job(bool force_active) {
         s_ble_tried = true;
         uint32_t maj = 0, min = 0, pat = 0;
         hostedGetSlaveVersion(&maj, &min, &pat);
-        Serial.printf("[TAB5-WIFI] ESP-Hosted C6 Slave FW v%u.%u.%u\n",
-                      (unsigned)maj, (unsigned)min, (unsigned)pat);
+        if (!tab5_usb_diag_muted()) {
+            tab5_usb_tx_lock();
+            if (!tab5_usb_diag_muted()) {
+                Serial.printf("[TAB5-WIFI] ESP-Hosted C6 Slave FW v%u.%u.%u\n",
+                              (unsigned)maj, (unsigned)min, (unsigned)pat);
+            }
+            tab5_usb_tx_unlock();
+        }
         /* Allow v1.x+ (e.g. Tab5 C6 v1.4.1 where slave VHCI starts at boot) and v2.6+ */
         if ((maj > 0 || min > 0) && hostedInitBLE()) {
             if (!s_ble_init_done) s_ble_init_done = xSemaphoreCreateBinary();
@@ -361,12 +374,24 @@ static void run_ble_scan_job(bool force_active) {
                 xTaskCreatePinnedToCore(ble_init_probe_task, "ble_probe", 6144, nullptr, 1, &probe, 0) == pdPASS) {
                 if (xSemaphoreTake(s_ble_init_done, pdMS_TO_TICKS(2500)) == pdTRUE) {
                     s_ble_ready = s_ble_init_ok;
-                    Serial.printf("[TAB5-WIFI] ESP-Hosted C6 BLE VHCI initialized (ready=%d)\n", (int)s_ble_ready);
+                    if (!tab5_usb_diag_muted()) {
+                        tab5_usb_tx_lock();
+                        if (!tab5_usb_diag_muted()) {
+                            Serial.printf("[TAB5-WIFI] ESP-Hosted C6 BLE VHCI initialized (ready=%d)\n", (int)s_ble_ready);
+                        }
+                        tab5_usb_tx_unlock();
+                    }
                 } else {
                     if (probe) vTaskSuspend(probe);
                     s_ble_ready = false;
-                    Serial.printf("[TAB5-WIFI] ESP-Hosted C6 Slave FW v%u.%u.%u lacks BLE VHCI; BLE disabled\n",
-                                  (unsigned)maj, (unsigned)min, (unsigned)pat);
+                    if (!tab5_usb_diag_muted()) {
+                        tab5_usb_tx_lock();
+                        if (!tab5_usb_diag_muted()) {
+                            Serial.printf("[TAB5-WIFI] ESP-Hosted C6 Slave FW v%u.%u.%u lacks BLE VHCI; BLE disabled\n",
+                                          (unsigned)maj, (unsigned)min, (unsigned)pat);
+                        }
+                        tab5_usb_tx_unlock();
+                    }
                 }
             }
         }
@@ -480,16 +505,22 @@ static void run_ble_scan_job(bool force_active) {
             if (s_wireless_work.ble_list[i].has_name) named++;
             if (s_wireless_work.ble_list[i].vendor[0]) branded++;
         }
-        Serial.printf("[TAB5-BLE] gen=%u mode=%s dur=%ums burst=%u active=%u kept=%u named=%u brands=%u top=%s(%s,%d dBm)\n",
-                      (unsigned)s_wireless_work.ble_generation,
-                      active ? "ACTIVE" : "PASSIVE",
-                      (unsigned)(now_done - t0),
-                      (unsigned)burst_valid,
-                      (unsigned)s_wireless_work.ble_seen,
-                      (unsigned)n, named, branded,
-                      n ? s_wireless_work.ble_list[0].name : "-",
-                      (n && s_wireless_work.ble_list[0].vendor[0]) ? s_wireless_work.ble_list[0].vendor : "?",
-                      n ? (int)s_wireless_work.ble_list[0].rssi : 0);
+        if (!tab5_usb_diag_muted()) {
+            tab5_usb_tx_lock();
+            if (!tab5_usb_diag_muted()) {
+                Serial.printf("[TAB5-BLE] gen=%u mode=%s dur=%ums burst=%u active=%u kept=%u named=%u brands=%u top=%s(%s,%d dBm)\n",
+                              (unsigned)s_wireless_work.ble_generation,
+                              active ? "ACTIVE" : "PASSIVE",
+                              (unsigned)(now_done - t0),
+                              (unsigned)burst_valid,
+                              (unsigned)s_wireless_work.ble_seen,
+                              (unsigned)n, named, branded,
+                              n ? s_wireless_work.ble_list[0].name : "-",
+                              (n && s_wireless_work.ble_list[0].vendor[0]) ? s_wireless_work.ble_list[0].vendor : "?",
+                              n ? (int)s_wireless_work.ble_list[0].rssi : 0);
+            }
+            tab5_usb_tx_unlock();
+        }
     }
     if (s_wireless_work.c6_link_ready) {
         if (s_ble_ready) {

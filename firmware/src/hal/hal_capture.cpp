@@ -151,6 +151,10 @@ struct Guard {
     Guard() { portENTER_CRITICAL(&mux); }
     ~Guard() { portEXIT_CRITICAL(&mux); }
 };
+struct StorageIoGuard {
+    StorageIoGuard() { hal_storage_io_lock(); }
+    ~StorageIoGuard() { hal_storage_io_unlock(); }
+};
 QueueHandle_t requests;
 SemaphoreHandle_t photoLock;
 std::atomic<bool> busy;
@@ -2513,7 +2517,9 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         }
     }
     if (!any) {
-        return clearStarsFiles(temp, path, bak);
+        const bool ok = clearStarsFiles(temp, path, bak);
+        if (ok) hal_storage_bump_epoch();
+        return ok;
     }
     FILE *file = fopen(temp, "wb");
     if (!file) {
@@ -2538,7 +2544,9 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         unlink(temp);
         return false;
     }
-    return replaceStarsFile(temp, path, bak);
+    const bool replaced = replaceStarsFile(temp, path, bak);
+    if (replaced) hal_storage_bump_epoch();
+    return replaced;
 }
 
 bool flushPendingStars() {
@@ -2916,6 +2924,7 @@ void processDelete(const Request &request) {
         if (plan.checksum != request.token) error = "The files changed. Check the session again.";
         else if (!eraseSelection(plan)) error = "Deletion stopped. Check the card and refresh Review.";
         else {
+            hal_storage_bump_epoch();
             hal_storage_refresh_space();
             if (whole) {
                 uint32_t highest;
@@ -2946,65 +2955,77 @@ void worker(void *) {
     while (true) {
         if (xQueueReceive(requests, &request, portMAX_DELAY) != pdTRUE) continue;
         if (request.command == Command::Stars) {
+            StorageIoGuard ioLock;
             flushPendingStars();
             continue;
         }
         if (request.command == Command::Page) {
+            StorageIoGuard ioLock;
             reader.load(request);
             continue;
         }
-        reader.close();
-        if (request.command == Command::Replay) {
-            readReplay(request.id);
-            continue;
-        }
-        if (request.command == Command::Media) {
-            readMedia();
-            continue;
-        }
-        flushPendingStars();
-        if (request.command == Command::Preview || request.command == Command::Delete) {
-            processDelete(request);
-            continue;
+        {
+            StorageIoGuard ioLock;
+            reader.close();
+            if (request.command == Command::Replay) {
+                readReplay(request.id);
+                continue;
+            }
+            if (request.command == Command::Media) {
+                readMedia();
+                continue;
+            }
+            flushPendingStars();
+            if (request.command == Command::Preview || request.command == Command::Delete) {
+                processDelete(request);
+                continue;
+            }
         }
         const char *error = nullptr;
-        uint32_t highest;
+        uint32_t highest = 0;
         if (request.command == Command::Start && status().temporary) {
             error = record(0);
         } else {
-            if (request.command == Command::List) {
-                hal_storage_probe_sd();
-            }
-            bool remounted = false;
-            if (!tab5_storage_get_state()->sd_mounted) {
-                remounted = tab5_storage_remount_sd();
-            }
-            if (tab5_storage_get_state()->sd_mounted) {
-                flushPendingStars();
-            }
-            if (!tab5_storage_get_state()->sd_mounted) {
-                error = "Check the microSD card.";
-            } else if (request.command == Command::Open) {
-                if (!selectSession(request.id)) {
+            {
+                StorageIoGuard ioLock;
+                if (request.command == Command::List) {
+                    hal_storage_probe_sd();
+                }
+                bool remounted = false;
+                if (!tab5_storage_get_state()->sd_mounted) {
+                    remounted = tab5_storage_remount_sd();
+                }
+                if (tab5_storage_get_state()->sd_mounted) {
+                    flushPendingStars();
+                }
+                if (!tab5_storage_get_state()->sd_mounted) {
+                    error = "Check the microSD card.";
+                } else if (request.command == Command::Open) {
+                    if (!selectSession(request.id)) {
+                        if (!remounted && !tab5_storage_get_state()->sd_mounted &&
+                            tab5_storage_remount_sd() && scan(highest) && selectSession(request.id)) {
+                            error = nullptr;
+                        } else {
+                            error = tab5_storage_get_state()->sd_mounted
+                                ? "Review could not read the log."
+                                : "Check the microSD card.";
+                        }
+                    }
+                } else if (!scan(highest)) {
                     if (!remounted && !tab5_storage_get_state()->sd_mounted &&
-                        tab5_storage_remount_sd() && scan(highest) && selectSession(request.id)) {
+                        tab5_storage_remount_sd() && scan(highest)) {
                         error = nullptr;
                     } else {
-                        error = tab5_storage_get_state()->sd_mounted
-                            ? "Review could not read the log."
-                            : "Check the microSD card.";
+                        error = "Check the microSD card.";
                     }
-                }
-            } else if (!scan(highest)) {
-                if (!remounted && !tab5_storage_get_state()->sd_mounted &&
-                    tab5_storage_remount_sd() && scan(highest)) {
-                    error = nullptr;
-                } else {
-                    error = "Check the microSD card.";
                 }
             }
             if (!error && request.command == Command::Start) {
+                /* StorageIoGuard above already flushed stars & closed any cached USB SD handle,
+                 * and busy==true prevents any new USB SD access for the duration of record(). */
+                hal_storage_bump_epoch();
                 error = record(highest);
+                hal_storage_bump_epoch();
                 if (tab5_storage_get_state()->sd_mounted) {
                     hal_storage_refresh_space();
                 }
@@ -3080,6 +3101,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
     }
     cancelMedia();
     cancelDelete();
+    hal_usb_notify_capture_start();
     return send({Command::Start, 0});
 }
 
@@ -3131,6 +3153,11 @@ bool open(uint32_t id) {
 int sessionCount() {
     Guard lock;
     return state.loading || busy.load() ? 0 : sessionTotal;
+}
+
+int cachedSessionCount() {
+    Guard lock;
+    return sessionTotal;
 }
 
 bool session(int index, Session &out) {

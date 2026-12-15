@@ -12,6 +12,7 @@
 
 #include "hal_internal.h"
 #include "tab5_capture.h"
+#include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include <Arduino.h>
 #include <algorithm>
@@ -798,6 +799,11 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     const tab5_storage_state_t* st = tab5_storage_get_state();
     if (!st || !st->sd_mounted || !s_evp_pcm || num_samples == 0) return;
 
+    struct EvpSdGuard {
+        EvpSdGuard()  { hal_storage_io_lock(); }
+        ~EvpSdGuard() { hal_storage_io_unlock(); }
+    } sd_guard;
+
     const tab5_rtc_time_t* rtc = tab5_rtc_get_time();
     char base_name[36];
     char sd_path[48];
@@ -874,7 +880,13 @@ static void save_evp_wav_if_sd_mounted(uint32_t num_samples) {
     memcpy(s_evp_latest_name, s_evp.last_wav_name, sizeof(s_evp_latest_name));
     scan_saved_evp_clips_on_core0();
     hal_storage_notify_snapshot();
-    Serial.printf("[TAB5-EVP] Saved %u-sample WAV to /sdcard/%s\n", (unsigned)num_samples, base_name);
+    if (!tab5_usb_diag_muted()) {
+        tab5_usb_tx_lock();
+        if (!tab5_usb_diag_muted()) {
+            Serial.printf("[TAB5-EVP] Saved %u-sample WAV to /sdcard/%s\n", (unsigned)num_samples, base_name);
+        }
+        tab5_usb_tx_unlock();
+    }
 }
 
 // A second request keeps the ES7210 stream continuous while the worker reads the first block.

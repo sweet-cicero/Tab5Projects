@@ -42,6 +42,14 @@ void hal_evp_on_sd_unmounted(void);
 
 void hal_power_storage_init(void);
 void hal_power_storage_update(uint32_t now_ms);
+void hal_storage_sync_init(void);
+void hal_storage_io_lock(void);
+void hal_storage_io_lock_usb(void);
+void hal_storage_io_unlock(void);
+uint32_t hal_storage_get_epoch(void);
+void hal_storage_bump_epoch(void);
+void hal_usb_release_sd_handle_locked(void);
+void hal_usb_notify_capture_start(void);
 void hal_storage_notify_snapshot(void);
 void hal_storage_refresh_space(void);
 void hal_storage_mark_unmounted(void);

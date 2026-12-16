@@ -37,8 +37,9 @@ enum class EventType : uint8_t {
 };
 
 struct UsbEvent {
-    EventType type     = EventType::Command;
-    bool      too_long = false;
+    EventType type      = EventType::Command;
+    bool      too_long  = false;
+    uint32_t  modal_seq = 0;   /* DeleteConfirm/DeleteCancel: the exact modal request tapped */
     char      line[gtx::kMaxCmdLine + 1]{};
 };
 
@@ -88,6 +89,30 @@ void publish_banner(void) {
 /* DeleteBackend callbacks bridging gtx::Engine to capture::* + Review UI (non-blocking). */
 bool del_review_busy_cb(void*) {
     return ui_review_delete_busy();
+}
+
+bool del_is_temporary_review_cb(void*) {
+    return capture::status().temporary;
+}
+
+bool del_probe_card_cb(void*, bool& mounted, uint64_t& card_sig) {
+    uint64_t sig = 0;
+    mounted  = hal_storage_probe_card(&sig);
+    card_sig = sig;
+    return true;
+}
+
+static_assert(static_cast<uint8_t>(capture::DeleteOutcome::None) == static_cast<uint8_t>(gtx::DeleteOutcome::None) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::Ok) == static_cast<uint8_t>(gtx::DeleteOutcome::Ok) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::Stale) == static_cast<uint8_t>(gtx::DeleteOutcome::Stale) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::NoSd) == static_cast<uint8_t>(gtx::DeleteOutcome::NoSd) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::NotFound) == static_cast<uint8_t>(gtx::DeleteOutcome::NotFound) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::BadReq) == static_cast<uint8_t>(gtx::DeleteOutcome::BadReq) &&
+              static_cast<uint8_t>(capture::DeleteOutcome::IoErr) == static_cast<uint8_t>(gtx::DeleteOutcome::IoErr),
+              "capture::DeleteOutcome must mirror gtx::DeleteOutcome");
+
+gtx::DeleteOutcome del_last_delete_outcome_cb(void*) {
+    return static_cast<gtx::DeleteOutcome>(capture::lastDeleteOutcome());
 }
 
 bool del_card_loading_cb(void*) {
@@ -145,7 +170,7 @@ void del_cancel_delete_cb(void*) {
 }
 
 void del_on_committed_cb(void*, uint32_t hunt_id) {
-    hal_storage_bump_epoch();
+    /* processDelete() already bumped storage_epoch exactly once for this commit. */
     ui_review_notify_external_change(hunt_id);
     ui_request_full_redraw();
 }
@@ -251,12 +276,12 @@ void usb_worker_task(void*) {
                 publish_banner();
             } else if (ev.type == EventType::DeleteConfirm) {
                 hal_storage_io_lock_usb();
-                s_engine->request_ui_delete_confirm(millis());
+                s_engine->request_ui_delete_confirm(ev.modal_seq, millis());
                 hal_storage_io_unlock();
                 publish_banner();
             } else if (ev.type == EventType::DeleteCancel) {
                 hal_storage_io_lock_usb();
-                s_engine->request_ui_delete_cancel(millis());
+                s_engine->request_ui_delete_cancel(ev.modal_seq, millis());
                 hal_storage_io_unlock();
                 publish_banner();
             } else if (ev.type == EventType::CaptureStart) {
@@ -353,6 +378,9 @@ extern "C" void tab5_usb_transfer_start(void) {
     s_engine = new gtx::Engine(s_ws);
     gtx::DeleteBackend backend{};
     backend.review_delete_busy = del_review_busy_cb;
+    backend.is_temporary_review = del_is_temporary_review_cb;
+    backend.probe_card         = del_probe_card_cb;
+    backend.last_delete_outcome = del_last_delete_outcome_cb;
     backend.card_loading       = del_card_loading_cb;
     backend.selected_session   = del_selected_session_cb;
     backend.selected_log_crc   = del_selected_log_crc_cb;
@@ -405,17 +433,19 @@ extern "C" void tab5_usb_transfer_request_ui_cancel(void) {
     xQueueSend(s_cmd_queue, &ev, 0);
 }
 
-extern "C" void tab5_usb_transfer_confirm_delete(void) {
+extern "C" void tab5_usb_transfer_confirm_delete(uint32_t modal_seq) {
     if (!s_cmd_queue) return;
     UsbEvent ev{};
-    ev.type = EventType::DeleteConfirm;
+    ev.type      = EventType::DeleteConfirm;
+    ev.modal_seq = modal_seq;
     xQueueSend(s_cmd_queue, &ev, 0);
 }
 
-extern "C" void tab5_usb_transfer_cancel_delete(void) {
+extern "C" void tab5_usb_transfer_cancel_delete(uint32_t modal_seq) {
     if (!s_cmd_queue) return;
     UsbEvent ev{};
-    ev.type = EventType::DeleteCancel;
+    ev.type      = EventType::DeleteCancel;
+    ev.modal_seq = modal_seq;
     xQueueSend(s_cmd_queue, &ev, 0);
 }
 

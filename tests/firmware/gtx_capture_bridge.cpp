@@ -163,4 +163,65 @@ bool reading_info(uint32_t at, uint16_t& out_available, uint16_t& out_sources,
     return true;
 }
 
+bool is_temporary_review() {
+    return capture::status().temporary;
+}
+
+bool probe_card(bool& mounted, uint64_t& card_sig) {
+    uint64_t sig = 0;
+    mounted  = hal_storage_probe_card(&sig);
+    card_sig = sig;
+    return true;
+}
+
+uint8_t last_delete_outcome() {
+    return static_cast<uint8_t>(capture::lastDeleteOutcome());
+}
+
+void set_card_present(bool present) {
+    SD_MMC.card_present = present;
+}
+
+void insert_card(uint64_t card_sig) {
+    SD_MMC.card_sig     = card_sig;
+    SD_MMC.card_present = true;
+}
+
+uint64_t inserted_card_sig() {
+    return SD_MMC.card_sig;
+}
+
+uint32_t card_session() {
+    return SD_MMC.card_session;
+}
+
+bool remount() {
+    return tab5_storage_remount_sd();
+}
+
+bool stars_dirty() {
+    capture::Guard lock;
+    return capture::starsDirty;
+}
+
+void refresh_review() {
+    capture::refresh();
+    pump_worker();
+}
+
+bool run_memory_test() {
+    if (!capture::testSensors()) return false;
+    pump_worker();
+    const auto st = capture::status();
+    return st.temporary && st.phase == capture::Phase::Done && !st.loading;
+}
+
+bool review_status(bool& temporary, uint32_t& selected, uint32_t& findings) {
+    const auto st = capture::status();
+    temporary = st.temporary;
+    selected  = st.selected;
+    findings  = st.findings;
+    return !st.loading;
+}
+
 } // namespace test_capture_bridge

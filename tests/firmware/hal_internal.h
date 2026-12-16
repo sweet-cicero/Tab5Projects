@@ -45,6 +45,9 @@ struct Card {
     unsigned remount_calls = 0;
     unsigned refresh_calls = 0;
     uint64_t free = 100 << 20;
+    uint64_t card_sig = 0xC0FFEE01u;     // Identity of the physically inserted card.
+    uint64_t mounted_sig = 0xC0FFEE01u;  // Identity of the card the file system was mounted on.
+    uint32_t card_session = 1;           // Changes only when a different card is detected.
     uint64_t totalBytes() { return card_present ? free : 0; }
     uint64_t usedBytes() { return 0; }
 } SD_MMC;
@@ -70,6 +73,24 @@ bool hal_storage_probe_sd() {
     }
     return true;
 }
+uint32_t hal_storage_card_session() {
+    return SD_MMC.card_session;
+}
+bool hal_storage_probe_card(uint64_t *out_card_sig) {
+    if (out_card_sig) *out_card_sig = 0;
+    if (!SD_MMC.sd_mounted) return false;
+    if (!SD_MMC.card_present) {
+        SD_MMC.sd_mounted = false;
+        return false;
+    }
+    if (SD_MMC.card_sig != SD_MMC.mounted_sig) {
+        ++SD_MMC.card_session;
+        SD_MMC.mounted_sig = SD_MMC.card_sig;
+        SD_MMC.sd_mounted = false;
+    }
+    if (out_card_sig) *out_card_sig = SD_MMC.card_sig;
+    return true;
+}
 void hal_storage_refresh_space() {
     if (!SD_MMC.sd_mounted) return;
     if (!SD_MMC.card_present) {
@@ -81,6 +102,10 @@ void hal_storage_refresh_space() {
 bool tab5_storage_remount_sd() {
     ++SD_MMC.remount_calls;
     SD_MMC.sd_mounted = SD_MMC.card_present;
+    if (SD_MMC.sd_mounted && SD_MMC.card_sig != SD_MMC.mounted_sig) {
+        ++SD_MMC.card_session;
+        SD_MMC.mounted_sig = SD_MMC.card_sig;
+    }
     return SD_MMC.sd_mounted;
 }
 struct tab5_rtc_time_t {

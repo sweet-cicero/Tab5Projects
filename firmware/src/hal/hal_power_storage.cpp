@@ -25,6 +25,12 @@ static tab5_expansion_state_t s_exp;
 static portMUX_TYPE           s_pwr_mux = portMUX_INITIALIZER_UNLOCKED;
 static SemaphoreHandle_t      s_sd_io_mutex = nullptr;
 static std::atomic<uint32_t>  s_storage_epoch{1u};
+static std::atomic<uint32_t>  s_card_session{1u};
+/* Identity of the mounted card (0 = unknown) and of the last card that was mounted.
+ * Guarded by the SD I/O mutex. */
+static uint64_t               s_card_sig      = 0;
+static uint64_t               s_last_card_sig = 0;
+static uint8_t                s_sig_sector[512] __attribute__((aligned(4)));
 
 void hal_storage_sync_init(void) {
     if (!s_sd_io_mutex) {
@@ -64,6 +70,104 @@ void hal_storage_bump_epoch(void) {
 
 void hal_usb_notify_capture_start(void) {
     tab5_usb_transfer_notify_capture_start();
+}
+
+uint32_t hal_storage_card_session(void) {
+    return s_card_session.load(std::memory_order_acquire);
+}
+
+static void bump_card_session(void) {
+    uint32_t next = s_card_session.fetch_add(1u, std::memory_order_acq_rel) + 1u;
+    if (next == 0u) {
+        s_card_session.fetch_add(1u, std::memory_order_acq_rel);
+    }
+}
+
+static uint64_t fnv64(uint64_t h, const uint8_t* p, size_t n) {
+    for (size_t i = 0; i < n; ++i) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+/* Hash only fields that never change while a volume is in use (FatFs rewrites FSInfo and exFAT
+ * VolumeFlags/PercentInUse, so whole-sector hashes would look like a swap). */
+static uint64_t hash_boot_identity(uint64_t h, const uint8_t* s) {
+    if (memcmp(s + 3, "EXFAT   ", 8) == 0) {
+        h = fnv64(h, s + 3, 8);     /* FileSystemName */
+        h = fnv64(h, s + 64, 16);   /* PartitionOffset + VolumeLength */
+        h = fnv64(h, s + 100, 4);   /* VolumeSerialNumber */
+    } else {
+        h = fnv64(h, s + 3, 33);    /* OEM name + static BPB through BPB_TotSec32 */
+        const bool fat32 = (s[22] == 0 && s[23] == 0); /* BPB_FATSz16 == 0 */
+        h = fnv64(h, s + (fat32 ? 67 : 39), 4);        /* BS_VolID (format-time serial) */
+    }
+    return h;
+}
+
+/* Caller holds the SD I/O mutex. Two raw sector reads at most (~1 KB): fast enough to poll. */
+static bool read_card_signature_locked(uint64_t* out_sig) {
+    uint8_t* s = s_sig_sector;
+    if (!SD_MMC.readRAW(s, 0)) return false;
+    uint64_t h = 1469598103934665603ULL;
+    const int sectors = SD_MMC.numSectors();
+    h = fnv64(h, reinterpret_cast<const uint8_t*>(&sectors), sizeof(sectors));
+    const bool boot_sig = (s[510] == 0x55 && s[511] == 0xAA);
+    const bool is_vbr   = boot_sig && (s[0] == 0xEB || s[0] == 0xE9);
+    if (is_vbr) {
+        h = hash_boot_identity(h, s);
+    } else if (boot_sig) {
+        h = fnv64(h, s + 440, 4);   /* MBR disk signature */
+        h = fnv64(h, s + 446, 64);  /* Partition table */
+        const uint32_t lba = (uint32_t)s[454] | ((uint32_t)s[455] << 8) |
+                             ((uint32_t)s[456] << 16) | ((uint32_t)s[457] << 24);
+        if (lba > 0u && (sectors <= 0 || lba < (uint32_t)sectors)) {
+            if (!SD_MMC.readRAW(s, lba)) return false;
+            if (s[510] == 0x55 && s[511] == 0xAA) h = hash_boot_identity(h, s);
+        }
+    } else {
+        h = fnv64(h, s, 512);
+    }
+    *out_sig = h ? h : 1ULL;
+    return true;
+}
+
+bool hal_storage_probe_card(uint64_t* out_card_sig) {
+    if (out_card_sig) *out_card_sig = 0;
+    bool mounted = false;
+    portENTER_CRITICAL(&s_pwr_mux);
+    mounted = s_storage.sd_mounted;
+    portEXIT_CRITICAL(&s_pwr_mux);
+    if (!mounted) return false;
+
+    hal_storage_io_lock_usb();
+    uint64_t sig = 0;
+    const bool ok = read_card_signature_locked(&sig);
+    bool swapped = false;
+    if (ok) {
+        if (s_card_sig == 0) {
+            s_card_sig = sig;
+            s_last_card_sig = sig;
+        } else if (sig != s_card_sig) {
+            swapped = true;
+        }
+    }
+    hal_storage_io_unlock();
+
+    if (!ok) {
+        /* Card pulled (or unreadable): report it now instead of waiting for the next SD op. */
+        hal_storage_mark_unmounted();
+        return false;
+    }
+    if (swapped) {
+        /* A different card: invalidate pending star updates and force a clean remount
+         * (hal_storage_mark_unmounted() also bumps the storage epoch). */
+        bump_card_session();
+        hal_storage_mark_unmounted();
+    }
+    if (out_card_sig) *out_card_sig = sig;
+    return true;
 }
 
 static uint32_t s_last_power_poll_ms = 0;
@@ -270,6 +374,14 @@ extern "C" bool tab5_storage_remount_sd(void) {
             next.free_mb  = (next.total_mb >= next.used_mb) ? (next.total_mb - next.used_mb) : 0;
             next.snapshot_files = count_sd_snapshots();
             next.sd_mounted = true;
+
+            /* Same card as before keeps its identity session (pending stars may retry);
+             * a different or unidentifiable card starts a new one. */
+            uint64_t sig = 0;
+            const bool have_sig = read_card_signature_locked(&sig);
+            if (!have_sig || sig != s_last_card_sig) bump_card_session();
+            s_card_sig      = have_sig ? sig : 0;
+            s_last_card_sig = s_card_sig;
 
             portENTER_CRITICAL(&s_pwr_mux);
             s_storage = next;

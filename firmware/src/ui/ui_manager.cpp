@@ -423,6 +423,7 @@ static void draw_frame(bool prepare) {
     }
 
     const tab5_touch_state_t* touch = tab5_touch_get_state();
+    const tab5_touch_state_t* const raw_touch = touch;
     uint32_t dt_ms = tab5_hal_frame_dt_ms();
     if (dt_ms == 0) dt_ms = 16;
     if (dt_ms > 80) dt_ms = 80;
@@ -448,7 +449,17 @@ static void draw_frame(bool prepare) {
         if (!dim) touch = &empty;
     }
     const bool on_main = main_screen() && !s_help;
-    if (prepare || ui_usb_banner_touch(touch, on_main) || shell_touch(touch)) touch = &empty;
+    /* The USB delete modal must see real finger state (to know when every finger has lifted)
+     * even on frames where the wake tap was swallowed; strip presses so nothing fires. */
+    const tab5_touch_state_t* banner_touch = touch;
+    tab5_touch_state_t held_only;
+    if (touch == &empty && raw_touch) {
+        held_only = *raw_touch;
+        held_only.primary_just_pressed = false;
+        for (auto& p : held_only.points) p.just_pressed = false;
+        banner_touch = &held_only;
+    }
+    if (prepare || ui_usb_banner_touch(banner_touch, on_main) || shell_touch(touch)) touch = &empty;
     const bool full = s_full_redraw_pending.exchange(false, std::memory_order_acq_rel);
     if (full) ui_draw_screen_bg();
     if (s_help) {

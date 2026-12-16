@@ -164,10 +164,6 @@ class GtxFrame:
     def sd_mounted(self) -> bool:
         return bool(self.flags & FLAG_SD_MOUNTED)
 
-    @property
-    def supports_delete_v2(self) -> bool:
-        return "DELETE_V2" in self.caps
-
 
 @dataclass(frozen=True)
 class HelloInfo:
@@ -1172,9 +1168,45 @@ class GtxClient:
                     pass
             raise
 
-        if frame.payload_len != 0:
-            raise GtxError(f"DEL_FINDING ACK must have empty payload, got {frame.payload_len} bytes")
+        # Strict v2 success contract: anything else is a spoofed/malformed reply.
+        # Never retried (the mutation may or may not have happened on the device).
+        if frame.proto_ver != PROTO_VER_V2:
+            raise GtxError(f"DEL_FINDING ACK must be proto v2, got v{frame.proto_ver}")
+        if frame.msg_type != MsgType.ACK:
+            raise GtxError(f"DEL_FINDING reply must be ACK, got {frame.msg_type.name}")
+        if frame.status != Status.OK:
+            raise GtxError(f"DEL_FINDING ACK must have status OK, got {frame.status.name}")
+        if frame.payload_len != 0 or len(frame.payload) != 0:
+            raise GtxError(
+                f"DEL_FINDING ACK must have empty payload, got {frame.payload_len} bytes"
+            )
+        if frame.arg0 != 0 or frame.arg1 != 0:
+            raise GtxError(
+                f"DEL_FINDING ACK must have arg0=0 arg1=0, got arg0={frame.arg0} arg1={frame.arg1}"
+            )
         return frame
+
+    def require_delete_v2(self, hello: HelloInfo) -> None:
+        """Raise GtxError unless the negotiated session can safely issue DEL_FINDING.
+
+        Requires: negotiated HELLO frame proto_ver == 2, HELLO payload proto == 2,
+        device == EXPECTED_DEVICE, non-empty device id, and the exact capability
+        token DELETE_V2.
+        """
+        if self.proto_ver != PROTO_VER_V2:
+            raise GtxError(
+                f"DEL_FINDING requires negotiated protocol v2 (HELLO frame was v{self.proto_ver})"
+            )
+        if hello.proto != PROTO_VER_V2:
+            raise GtxError(f"DEL_FINDING requires HELLO proto=2, device reported proto={hello.proto}")
+        if hello.device != EXPECTED_DEVICE:
+            raise GtxError(f"unexpected device {hello.device!r}, expected {EXPECTED_DEVICE!r}")
+        if not hello.device_id:
+            raise GtxError("device did not report a device id in HELLO")
+        if "DELETE_V2" not in hello.caps:
+            raise GtxError(
+                f"device does not advertise DELETE_V2 capability (caps={','.join(hello.caps)})"
+            )
 
     def cancel(self) -> GtxFrame:
         return self._request("CANCEL", expected_type=MsgType.ACK, timeout=min(self.timeout, 1.5), retries=1)
@@ -1878,6 +1910,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     )
 
             elif args.command == "del-finding":
+                # Validate capabilities BEFORE reading LOG.CSV or sending DEL_FINDING.
+                client.require_delete_v2(hello)
                 sid = normalize_session_id(args.hunt)
                 crc_hex = args.crc
                 if crc_hex is None:

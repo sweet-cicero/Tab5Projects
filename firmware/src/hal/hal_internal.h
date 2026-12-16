@@ -54,6 +54,15 @@ void hal_storage_notify_snapshot(void);
 void hal_storage_refresh_space(void);
 void hal_storage_mark_unmounted(void);
 bool hal_storage_probe_sd(void);
+/* Fast physical card probe (two raw 512-byte sector reads, takes the SD I/O lock): returns false
+ * and marks storage unmounted when the card is gone/unreadable. Otherwise reports a non-zero card
+ * identity signature (MBR disk ID/partition table + volume serial/geometry). A signature that
+ * differs from the mounted card's bumps the card session + storage epoch and marks storage
+ * unmounted so the old card's FAT state can never write to the new card. */
+bool hal_storage_probe_card(uint64_t* out_card_sig);
+/* Monotonic non-zero card identity session: changes only when a DIFFERENT card is detected
+ * (remount with another identity, unreadable identity, or a swap seen by the probe). */
+uint32_t hal_storage_card_session(void);
 void hal_power_set_grove_i2c_active(bool active);
 
 void hal_ghost_init(void);

@@ -379,7 +379,8 @@ Deletes **one** single finding (clearing its trigger bits & media flags in `LOG.
 - **Preconditions (evaluated before displaying the confirmation modal):**
   - Pending USB delete or active local Review delete modal → `BUSY (0x01)` (does **not** cancel an already-pending confirmation).
   - Active capture hunt → `BUSY (0x01)`.
-  - microSD not mounted → `NO_SD (0x02)`.
+  - Completed memory-only **`1 min test`** results shown in Review → `BUSY (0x01)` (`"BUSY: memory-only test in Review"`). Firmware refuses **before** opening the saved hunt, so the unsaved test findings and their stars stay intact.
+  - microSD not mounted (or the physical card probe fails) → `NO_SD (0x02)`.
   - Firmware closes any cached read-only `FILE*` handle before inspecting or changing the hunt.
   - Missing hunt directory or missing `LOG.CSV` → `NOT_FOUND (0x03)`.
   - Current on-disk `LOG.CSV` IEEE 802.3 CRC-32 `!= <log_crc32>` (or SD remounted / changed) → `STALE (0x05)` (`arg0 = expected_crc`, `arg1 = actual_crc`).
@@ -393,22 +394,26 @@ Deletes **one** single finding (clearing its trigger bits & media flags in `LOG.
     - Exact file count from `DeletePreview` (`N files`),
     - Live `30`-second countdown bar,
     - Prominent default **`Cancel`** button (`>= 54 px`), and separate **`Delete finding`** button (`>= 54 px`) requiring a deliberate local tap.
+  - **Fresh-tap rule:** each confirmation request carries a monotonic non-zero sequence number. **`Delete finding`** is accepted only for a fresh single-finger press that lands **after** that exact modal has been drawn **and** every finger has left the screen since. A finger already down when the modal appears, a held finger, a second finger while another is down, or a queued tap aimed at an earlier request is ignored. **`Cancel`** is always available immediately.
   - **Concurrent commands while confirmation is pending:**
-    - `STATUS` continues to work cleanly (`transfer=busy`).
+    - `STATUS` continues to work cleanly and reports `transfer=busy` for the whole confirmation and commit, even when the preceding `READ` reached EOF (the copy-complete settle timer does not run while a delete is pending).
     - Repeated `DEL_FINDING` or any data command (`LIST`, `SESSION`, `FILES`, `ROOT`, `READ`) immediately replies `BUSY (0x01)` for the new `req_id` **without** canceling the pending confirmation.
     - USB `CANCEL`: cancels confirmation, emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`, then emits `ACK` (`proto_ver = 2`) for the `CANCEL` `req_id`.
     - `BYE` or `HELLO 1`: cancels confirmation, emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`, resets version to `1`, then emits `BYE` `ACK` / `HELLO 1` reply (`proto_ver = 1`).
     - USB disconnect: cancels confirmation and resets version to `1`.
     - Active capture start: cancels confirmation and emits `BUSY (0x01)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`.
     - SD card removal or `storage_epoch` change: cancels confirmation and emits `NO_SD (0x02)` or `STALE (0x05)` (`proto_ver = 2`).
+    - Physical card probe (about every `200 ms` while pending, and again immediately before the commit): a pulled card is detected without waiting for another SD operation → `NO_SD (0x02)`; a **different** card (identity = partition table/disk ID + volume serial/geometry), even one holding the same hunt number with an identical `LOG.CSV`, → `STALE (0x05)`. Neither card is changed.
     - Local tap on **`Cancel`** or 30 s timeout: cancels confirmation and emits `CANCELED (0x08)` (`proto_ver = 2`) for the original `DEL_FINDING` `req_id`.
   - **Commit after local tap on `Delete finding`:**
-    - Firmware rechecks `DeletePreview`, SD mount, `storage_epoch`, and exact on-disk `LOG.CSV` CRC-32, closes any cached USB `FILE*` handle again, and commits atomically via `capture::confirmDelete`.
-    - On success: increments `storage_epoch`, refreshes cached hunt & Review UI, and sends **ONE single final reply** with the original `DEL_FINDING` `req_id`: empty `ACK` (`proto_ver = 2`, `msg_type = 0x08`, `status = 0x00`, `payload_len = 0`, `arg0 = 0`, `arg1 = 0`).
-    - On commit failure: sends `IO_ERR (0x07)` (or `NO_SD (0x02)` if card removed, or `STALE (0x05)` if files changed mid-commit).
+    - Firmware rechecks `DeletePreview`, SD mount, `storage_epoch`, exact on-disk `LOG.CSV` CRC-32, and the physical card identity, closes any cached USB `FILE*` handle again, and commits atomically via `capture::confirmDelete`.
+    - On success: increments `storage_epoch` **exactly once** (media + `LOG.CSV` + `STARS.TXT` together), refreshes cached hunt & Review UI, and sends **ONE single final reply** with the original `DEL_FINDING` `req_id`: empty `ACK` (`proto_ver = 2`, `msg_type = 0x08`, `status = 0x00`, `payload_len = 0`, `arg0 = 0`, `arg1 = 0`).
+    - On commit failure the status comes from the card task's typed result (never from error text): `STALE (0x05)` if `LOG.CSV` or the verified files changed after the tap (all media stay), `NO_SD (0x02)` if the card is gone, `NOT_FOUND (0x03)`, `BAD_REQ (0x04)`, or `IO_ERR (0x07)`.
+    - If the finding's media and the rewritten `LOG.CSV` were committed but the `STARS.TXT` update failed, the reply is `IO_ERR (0x07)` (or `NO_SD (0x02)`), **never** `ACK`. The updated `LOG.CSV` stays (Review ignores a star on a deleted row), and the pending star update is retried only on the same card; it is dropped if a different card is detected.
 - **Client timing & no-auto-retry rule:**
   - Companion clients MUST wait up to **`45` seconds** (`30 s` local confirmation window + up to `15 s` SD log rewrite margin) for the single final `DEL_FINDING` frame.
   - Companion clients MUST **NEVER auto-retry** `DEL_FINDING` on timeout, CRC error, `STALE`, `BUSY`, or `CANCELED`. On timeout or user abort, re-read `LOG.CSV` / `SESSION` to verify current state before prompting the user again.
+  - Before sending `DEL_FINDING`, clients MUST verify the `HELLO 2` reply: header `proto_ver = 2`, payload `proto=2`, `device=GhostTrap-Tab5`, a non-empty `id`, and the exact capability token `DELETE_V2`. Clients MUST treat only a v2 `ACK` with `status = 0x00`, the matching `req_id`, `payload_len = 0`, `arg0 = 0` and `arg1 = 0` as success; any other frame (for example a v1 `ACK`) is an error.
 
 #### `CANCEL`
 - Takes `0` arguments.
@@ -510,7 +515,7 @@ Every Tab5 response (both `OK` and `ERROR`) is wrapped in the exact same binary 
 | Code | Name | Meaning | Client Action |
 | --- | --- | --- | --- |
 | `0x00` | `OK` | Success | Process payload |
-| `0x01` | `BUSY` | Hunt capture active, local Review delete modal open, or another `DEL_FINDING` pending | Inform user; do not retry tight loop |
+| `0x01` | `BUSY` | Hunt capture active, local Review delete modal open, another `DEL_FINDING` pending, or memory-only test results in Review | Inform user; do not retry tight loop |
 | `0x02` | `NO_SD` | microSD card is not mounted (`FLAG_SD_MOUNTED = 0`) | Prompt user to check/insert microSD card |
 | `0x03` | `NOT_FOUND` | Session directory, requested file, or target finding at `<elapsed_s>` does not exist | Skip / report missing item |
 | `0x04` | `BAD_REQ` | Malformed/unknown command, v1 `DEL_FINDING` refusal, invalid args/lowercase CRC, damaged/incomplete log or unrecovered `LOG.BAK`/`LOG.TMP` | Fix request or inform user; do not blindly retry |

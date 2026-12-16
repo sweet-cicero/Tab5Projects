@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <string>
 #include <sys/stat.h>
 #include <utime.h>
@@ -809,8 +810,8 @@ static void test_ui_usb_banner() {
     g_del_confirm_cb_calls = 0;
     g_del_cancel_cb_calls = 0;
     ui_usb_banner_set_cancel_callback([]() { ++g_cancel_cb_calls; });
-    ui_usb_banner_set_delete_callbacks([]() { ++g_del_confirm_cb_calls; },
-                                       []() { ++g_del_cancel_cb_calls; });
+    ui_usb_banner_set_delete_callbacks([](uint32_t) { ++g_del_confirm_cb_calls; },
+                                       [](uint32_t) { ++g_del_cancel_cb_calls; });
 
     const UiGhostPalette normal_pal = g_pal;
     const UiGhostPalette night_pal{
@@ -915,6 +916,7 @@ static void test_ui_usb_banner() {
             msnap.delete_modal.file_count   = 3u;
             msnap.delete_modal.remaining_ms = 22400u;
             msnap.delete_modal.total_ms     = 30000u;
+            msnap.delete_modal.seq          = static_cast<uint32_t>(40u + pal_idx);
             ui_usb_banner_set_state(msnap);
             assert(ui_usb_banner_modal_active());
 
@@ -948,9 +950,13 @@ static void test_ui_usb_banner() {
             assert(g_del_cancel_cb_calls == cb_c0 + 1);
             assert(g_del_confirm_cb_calls == cb_d0);
 
-            /* Tap Delete finding button */
+            /* Tap Delete finding button: requires the drawn modal + all fingers lifted first */
             mt.primary_x = static_cast<int16_t>(m_del.x + m_del.w / 2);
             mt.primary_y = static_cast<int16_t>(m_del.y + m_del.h / 2);
+            mt.count     = 1;
+            const tab5_touch_state_t lifted{};
+            assert(ui_usb_banner_touch(&lifted, m.main));
+            assert(ui_usb_banner_modal_armed_seq() == msnap.delete_modal.seq);
             assert(ui_usb_banner_touch(&mt, m.main));
             assert(g_del_confirm_cb_calls == cb_d0 + 1);
 
@@ -1279,8 +1285,8 @@ static void test_v2_async_and_real_e2e_delete() {
     bk.confirm_delete     = [](void*, uint32_t id, uint32_t at) { return test_capture_bridge::confirm_delete(id, at); };
     bk.cancel_delete      = [](void*) { test_capture_bridge::cancel_delete(); };
     bk.on_committed       = [](void* c, uint32_t hid) {
+        /* processDelete() owns the single storage_epoch bump for a commit. */
         auto* s = static_cast<AsyncSink*>(c);
-        test_capture_bridge::bump_epoch();
         s->committed_calls++;
         s->last_committed_hunt = hid;
     };
@@ -1293,6 +1299,11 @@ static void test_v2_async_and_real_e2e_delete() {
         assert(gtx::decode_frame(buf, len, d.hdr, p));
         d.payload.assign(p, p + d.hdr.payload_len);
         static_cast<AsyncSink*>(c)->frames.push_back(std::move(d));
+    };
+    bk.is_temporary_review = [](void*) { return test_capture_bridge::is_temporary_review(); };
+    bk.probe_card          = [](void*, bool& m, uint64_t& sig) { return test_capture_bridge::probe_card(m, sig); };
+    bk.last_delete_outcome = [](void*) {
+        return static_cast<gtx::DeleteOutcome>(test_capture_bridge::last_delete_outcome());
     };
 
     gtx::Engine eng;
@@ -1373,7 +1384,7 @@ static void test_v2_async_and_real_e2e_delete() {
         assert(sink.frames.empty());
 
         /* Local tap on Cancel -> CANCELED for original req_id=500 */
-        eng.request_ui_delete_cancel(21300u);
+        eng.request_ui_delete_cancel(eng.ui_snapshot().delete_modal.seq, 21300u);
         eng.tick(make_dev(21300u), true);
         assert(eng.delete_phase() == gtx::DeletePhase::Idle);
         assert(!eng.ui_snapshot().delete_modal.active);
@@ -1477,7 +1488,7 @@ static void test_v2_async_and_real_e2e_delete() {
         start_pending_delete(900u, 150000u);
 
         /* User deliberately taps "Delete finding" on the Tab5 modal */
-        eng.request_ui_delete_confirm(152000u);
+        eng.request_ui_delete_confirm(eng.ui_snapshot().delete_modal.seq, 152000u);
         eng.tick(make_dev(152000u), true);
         assert(eng.delete_phase() == gtx::DeletePhase::Committing);
         assert(eng.ui_snapshot().delete_modal.active && eng.ui_snapshot().delete_modal.committing);
@@ -1498,7 +1509,9 @@ static void test_v2_async_and_real_e2e_delete() {
         assert(sink.frames[0].hdr.payload_len == 0u);
         assert(sink.frames[0].hdr.arg0 == 0u && sink.frames[0].hdr.arg1 == 0u);
         assert(sink.committed_calls == commits_before + 1 && sink.last_committed_hunt == 1u);
-        assert(test_capture_bridge::storage_epoch() > epoch_before);
+        /* A starred single-finding deletion bumps storage_epoch exactly ONCE. */
+        assert(test_capture_bridge::storage_epoch() == epoch_before + 1u);
+        assert(test_capture_bridge::last_delete_outcome() == static_cast<uint8_t>(gtx::DeleteOutcome::Ok));
 
         /* Verify ALL remaining LOG.CSV rows & preserved finding at 12s & cleared finding at 4s */
         assert(test_capture_bridge::finding_count() == 1);
@@ -1565,6 +1578,557 @@ static void test_v2_async_and_real_e2e_delete() {
     fs::remove(card_root / "EVID_120000_01.BMP");
 }
 
+/* ==========================================================================
+ * Test 8: v2 delete hardening regressions
+ * ========================================================================== */
+using TreeSnap = std::map<std::string, std::string>;
+
+static std::string read_all(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    assert(in.is_open());
+    return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+}
+
+/* Every directory and file (with exact bytes) below root: proves a card was not changed. */
+static TreeSnap snap_tree(const fs::path& root) {
+    TreeSnap out;
+    if (!fs::exists(root)) return out;
+    for (const auto& e : fs::recursive_directory_iterator(root)) {
+        const std::string rel = fs::relative(e.path(), root).generic_string();
+        if (e.is_directory()) {
+            out[rel + "/"] = "";
+        } else {
+            out[rel] = read_all(e.path());
+        }
+    }
+    return out;
+}
+
+static fs::path hunt_dir(const fs::path& root, uint32_t hunt) {
+    char rel[24];
+    std::snprintf(rel, sizeof(rel), "GT/%08u", unsigned(hunt));
+    return root / rel;
+}
+
+static fs::path media_path(const fs::path& root, uint32_t hunt, uint32_t at, const char* ext) {
+    char rel[48];
+    std::snprintf(rel, sizeof(rel), "M%02u/%05u.%s", unsigned(at / 600u), unsigned(at), ext);
+    return hunt_dir(root, hunt) / rel;
+}
+
+struct V2Harness {
+    struct Sink {
+        std::vector<Decoded> frames;
+        int open_calls      = 0;
+        int committed_calls = 0;
+    };
+    Sink        sink{};
+    gtx::Engine eng;
+    fs::path    root;
+    std::string root_str;
+
+    explicit V2Harness(const fs::path& r) : root(r), root_str(r.string()) {
+        gtx::DeleteBackend bk{};
+        bk.ctx                 = &sink;
+        bk.review_delete_busy  = [](void*) { return false; };
+        bk.is_temporary_review = [](void*) { return test_capture_bridge::is_temporary_review(); };
+        bk.probe_card          = [](void*, bool& m, uint64_t& sig) { return test_capture_bridge::probe_card(m, sig); };
+        bk.last_delete_outcome = [](void*) {
+            return static_cast<gtx::DeleteOutcome>(test_capture_bridge::last_delete_outcome());
+        };
+        bk.card_loading       = [](void*) { return test_capture_bridge::card_loading(); };
+        bk.selected_session   = [](void*) { return test_capture_bridge::selected_session(); };
+        bk.selected_log_crc   = [](void*, uint32_t id, uint32_t& crc, bool& comp) {
+            return test_capture_bridge::selected_log_crc(id, crc, comp);
+        };
+        bk.last_card_error    = [](void*, char* out, size_t cap) { return test_capture_bridge::last_card_error(out, cap); };
+        bk.open_session       = [](void* c, uint32_t id) {
+            static_cast<Sink*>(c)->open_calls++;
+            return test_capture_bridge::open_session(id);
+        };
+        bk.preview_delete     = [](void*, uint32_t id, uint32_t at) { return test_capture_bridge::preview_delete(id, at); };
+        bk.get_delete_preview = [](void*, uint32_t& id, uint32_t& at, uint32_t& files, uint32_t& findings) {
+            return test_capture_bridge::get_delete_preview(id, at, files, findings);
+        };
+        bk.confirm_delete     = [](void*, uint32_t id, uint32_t at) { return test_capture_bridge::confirm_delete(id, at); };
+        bk.cancel_delete      = [](void*) { test_capture_bridge::cancel_delete(); };
+        bk.on_committed       = [](void* c, uint32_t) { static_cast<Sink*>(c)->committed_calls++; };
+        bk.on_external_change = [](void*, uint32_t) {};
+        bk.emit_frame         = [](void* c, const uint8_t* buf, size_t len) {
+            Decoded d{};
+            const uint8_t* p = nullptr;
+            assert(gtx::decode_frame(buf, len, d.hdr, p));
+            d.payload.assign(p, p + d.hdr.payload_len);
+            static_cast<Sink*>(c)->frames.push_back(std::move(d));
+        };
+        eng.set_delete_backend(bk);
+    }
+
+    gtx::DeviceState dev(uint32_t now_ms, bool cap = false) const {
+        gtx::DeviceState d{};
+        d.sd_root        = root_str.c_str();
+        d.fw_version     = "1.1.0";
+        d.device_id      = "TAB5-AABBCCDDEEFF";
+        d.capture_active = cap;
+        d.sd_mounted     = test_capture_bridge::is_sd_mounted();
+        d.storage_epoch  = test_capture_bridge::storage_epoch();
+        d.now_ms         = now_ms;
+        return d;
+    }
+
+    std::string crc_of(uint32_t hunt) const { return file_crc_upper_hex(hunt_dir(root, hunt) / "LOG.CSV"); }
+
+    /* HELLO 2 (+ optional partial or complete READ of LOG.CSV), then DEL_FINDING pumped into
+     * AwaitingConfirm. read_mode: 0 = none, 1 = partial READ, 2 = complete READ (EOF). */
+    void start(uint32_t req_id, uint32_t hunt, uint32_t at, uint32_t now_ms, int read_mode = 1) {
+        sink.frames.clear();
+        const auto d = dev(now_ms);
+        assert(run_cmd(eng, "!GTX 1 HELLO 2", d).hdr.proto_ver == 2u);
+        char cmd[128];
+        if (read_mode != 0) {
+            const uint64_t size = fs::file_size(hunt_dir(root, hunt) / "LOG.CSV");
+            assert(size > 64u && size <= gtx::kMaxPayload);
+            std::snprintf(cmd, sizeof(cmd), "!GTX 2 READ S/%08u/LOG.CSV 0 %u", unsigned(hunt),
+                          read_mode == 2 ? unsigned(size) : 64u);
+            const auto r = run_cmd(eng, cmd, d);
+            assert(r.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+            assert(((r.hdr.flags & gtx::kFlagEof) != 0) == (read_mode == 2));
+            assert(eng.ui_snapshot().state == gtx::BannerState::Copying);
+            assert(eng.transfer_state() == gtx::TransferState::Busy);
+        }
+        std::snprintf(cmd, sizeof(cmd), "!GTX %u DEL_FINDING %08u %u %s", unsigned(req_id), unsigned(hunt),
+                      unsigned(at), crc_of(hunt).c_str());
+        uint8_t frame[gtx::kMaxFrameSize];
+        assert(eng.handle_line(cmd, false, d, frame, sizeof(frame)) == 0u);
+        assert(eng.delete_pending() && sink.frames.empty());
+        for (int i = 0; i < 6 && eng.delete_phase() != gtx::DeletePhase::AwaitingConfirm; ++i) {
+            test_capture_bridge::pump_worker();
+            eng.tick(dev(now_ms + static_cast<uint32_t>(i * 20)), true);
+        }
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm);
+        assert(sink.frames.empty());
+        const auto modal = eng.ui_snapshot().delete_modal;
+        assert(modal.active && !modal.committing && modal.seq != 0u && modal.seq == eng.delete_modal_seq());
+        assert(modal.hunt_id == hunt && modal.elapsed_s == at);
+        /* The banner left Copying: no settle timer may flip transfer back to idle. */
+        assert(eng.ui_snapshot().state == gtx::BannerState::Connected);
+    }
+
+    void confirm(uint32_t now_ms) {
+        eng.request_ui_delete_confirm(eng.ui_snapshot().delete_modal.seq, now_ms);
+        eng.tick(dev(now_ms), true);
+    }
+
+    const Decoded& only_frame(uint32_t req_id, gtx::Status st) const {
+        assert(sink.frames.size() == 1u);
+        const Decoded& f = sink.frames[0];
+        assert(f.hdr.proto_ver == 2u && f.hdr.req_id == req_id);
+        assert(f.hdr.status == static_cast<uint8_t>(st));
+        assert(f.hdr.msg_type == static_cast<uint8_t>(st == gtx::Status::Ok ? gtx::MsgType::Ack : gtx::MsgType::Error));
+        return f;
+    }
+
+    std::string status_text(uint32_t now_ms) {
+        auto st = run_cmd(eng, "!GTX 77 STATUS", dev(now_ms));
+        assert(st.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+        return st.text();
+    }
+};
+
+/* 8a. UI: "Delete finding" needs a fresh tap after THIS modal rendered (Landscape + Portrait). */
+static uint32_t g_last_confirm_seq = 0;
+static uint32_t g_last_cancel_seq  = 0;
+
+static tab5_touch_state_t make_touch(const UiRect& r, uint8_t count, bool just_pressed) {
+    tab5_touch_state_t t{};
+    t.count                = count;
+    t.primary_down         = true;
+    t.primary_just_pressed = just_pressed;
+    t.primary_x            = static_cast<int16_t>(r.x + r.w / 2);
+    t.primary_y            = static_cast<int16_t>(r.y + r.h / 2);
+    for (uint8_t i = 0; i < count && i < TAB5_MAX_TOUCH_POINTS; ++i) {
+        t.points[i].valid        = true;
+        t.points[i].pressed      = true;
+        t.points[i].just_pressed = just_pressed && (static_cast<unsigned>(i) + 1u == static_cast<unsigned>(count));
+        t.points[i].x            = t.primary_x;
+        t.points[i].y            = t.primary_y;
+    }
+    return t;
+}
+
+static void test_v2_modal_fresh_tap_ui() {
+    g_del_confirm_cb_calls = 0;
+    g_del_cancel_cb_calls  = 0;
+    ui_usb_banner_set_delete_callbacks(
+        [](uint32_t s) { ++g_del_confirm_cb_calls; g_last_confirm_seq = s; },
+        [](uint32_t s) { ++g_del_cancel_cb_calls; g_last_cancel_seq = s; });
+
+    const struct { int16_t w, h; bool main; } modes[] = {{1280, 720, true}, {720, 1280, false}};
+    uint32_t seq = 1000u;
+    for (const auto& m : modes) {
+        g_fb_w = m.w;
+        g_fb_h = m.h;
+        const UiRect modal = ui_usb_delete_modal_rect();
+        const UiRect del   = ui_usb_delete_confirm_rect(modal);
+        const UiRect can   = ui_usb_delete_cancel_rect(modal);
+        const tab5_touch_state_t lifted{};
+        auto publish = [](uint32_t s) {
+            UiUsbBannerSnapshot snap{};
+            snap.state                     = gtx::BannerState::Connected;
+            snap.delete_modal.active       = true;
+            snap.delete_modal.seq          = s;
+            snap.delete_modal.hunt_id      = 1u;
+            snap.delete_modal.elapsed_s    = 4u;
+            snap.delete_modal.file_count   = 4u;
+            snap.delete_modal.remaining_ms = 30000u;
+            ui_usb_banner_set_state(snap);
+        };
+        const int c0 = g_del_confirm_cb_calls;
+
+        /* 1. Press on Delete in the frame the modal first appears (touch runs BEFORE draw). */
+        const uint32_t s1 = ++seq;
+        publish(s1);
+        auto press = make_touch(del, 1, true);
+        assert(ui_usb_banner_touch(&press, m.main));
+        assert(g_del_confirm_cb_calls == c0);
+        ui_usb_banner_draw(false, m.main);
+        assert(ui_usb_banner_modal_drawn_seq() == s1 && ui_usb_banner_modal_armed_seq() != s1);
+
+        /* 2. That finger stays held across several drawn frames: never arms, never confirms. */
+        auto held = make_touch(del, 1, false);
+        for (int i = 0; i < 5; ++i) {
+            assert(ui_usb_banner_touch(&held, m.main));
+            ui_usb_banner_draw(false, m.main);
+        }
+        assert(ui_usb_banner_modal_armed_seq() != s1 && g_del_confirm_cb_calls == c0);
+
+        /* 3. A 2nd finger lands on Delete while the 1st is still down: rejected (before AND after arming). */
+        auto second = make_touch(del, 2, true);
+        assert(ui_usb_banner_touch(&second, m.main));
+        assert(g_del_confirm_cb_calls == c0);
+        assert(ui_usb_banner_touch(&lifted, m.main));
+        assert(ui_usb_banner_modal_armed_seq() == s1);
+        assert(ui_usb_banner_touch(&second, m.main));
+        assert(ui_usb_banner_touch(&held, m.main));
+        assert(g_del_confirm_cb_calls == c0);
+
+        /* 4. A new request replaces the old one before it is drawn: the earlier arm never carries over. */
+        const uint32_t s2 = ++seq;
+        publish(s2);
+        assert(ui_usb_banner_touch(&press, m.main));
+        assert(ui_usb_banner_touch(&lifted, m.main));
+        assert(ui_usb_banner_modal_armed_seq() != s2 && g_del_confirm_cb_calls == c0);
+        ui_usb_banner_draw(false, m.main);
+        assert(ui_usb_banner_modal_drawn_seq() == s2 && ui_usb_banner_modal_armed_seq() == 0u);
+
+        /* 5. Deliberate new single-finger press after every finger lifted: exactly one confirm(s2). */
+        assert(ui_usb_banner_touch(&lifted, m.main));
+        assert(ui_usb_banner_modal_armed_seq() == s2);
+        assert(ui_usb_banner_touch(&press, m.main));
+        assert(g_del_confirm_cb_calls == c0 + 1 && g_last_confirm_seq == s2);
+        assert(ui_usb_banner_touch(&held, m.main));
+        assert(g_del_confirm_cb_calls == c0 + 1);
+
+        /* 6. Cancel works immediately, even before a new request is drawn; outside taps stay blocked. */
+        const uint32_t s3 = ++seq;
+        publish(s3);
+        const int k0 = g_del_cancel_cb_calls;
+        auto cancel = make_touch(can, 1, true);
+        assert(ui_usb_banner_touch(&cancel, m.main));
+        assert(g_del_cancel_cb_calls == k0 + 1 && g_last_cancel_seq == s3);
+        tab5_touch_state_t outside{};
+        outside.count = 1;
+        outside.primary_down = outside.primary_just_pressed = true;
+        outside.primary_x = 4;
+        outside.primary_y = static_cast<int16_t>(m.h - 4);
+        assert(ui_usb_banner_touch(&outside, m.main));
+        assert(g_del_confirm_cb_calls == c0 + 1);
+
+        UiUsbBannerSnapshot hidden{};
+        ui_usb_banner_set_state(hidden);
+        ui_usb_banner_draw(false, m.main);
+        assert(ui_usb_banner_modal_drawn_seq() == 0u && ui_usb_banner_modal_armed_seq() == 0u);
+    }
+    g_fb_w = 1280;
+    g_fb_h = 720;
+}
+
+/* 8b. Engine: modal seq, transfer=busy after READ, card probe, typed STALE on LOG.CSV change. */
+static void test_v2_hardening_e2e() {
+    const fs::path root = fs::current_path();
+    fs::remove_all(root / "GT");
+    fs::remove_all(root / "GT_cardA");
+    fs::remove_all(root / "GT_cardB");
+    test_capture_bridge::init();
+    const uint32_t hunt = test_capture_bridge::record_real_hunt_two_findings();
+    assert(test_capture_bridge::set_starred(4u, true) && test_capture_bridge::set_starred(12u, true));
+    V2Harness h(root);
+    auto& eng = h.eng;
+
+    /* Queued confirmation from an EARLIER request is discarded. */
+    {
+        h.start(600u, hunt, 4u, 1000u);
+        const uint32_t seq_a = eng.delete_modal_seq();
+        run_cmd(eng, "!GTX 601 CANCEL", h.dev(1200u));
+        h.only_frame(600u, gtx::Status::Canceled);
+
+        h.start(610u, hunt, 4u, 2000u);
+        const uint32_t seq_b = eng.delete_modal_seq();
+        assert(seq_b != 0u && seq_b != seq_a);
+        eng.request_ui_delete_confirm(seq_a, 2300u);   /* late tap aimed at request A */
+        eng.tick(h.dev(2300u), true);
+        eng.request_ui_delete_confirm(0u, 2310u);
+        eng.tick(h.dev(2310u), true);
+        eng.request_ui_delete_cancel(seq_a, 2320u);
+        eng.tick(h.dev(2320u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm && h.sink.frames.empty());
+        eng.request_ui_delete_cancel(seq_b, 2400u);
+        eng.tick(h.dev(2400u), true);
+        h.only_frame(610u, gtx::Status::Canceled);
+    }
+
+    /* STATUS stays transfer=busy during confirmation after a partial AND a complete READ. */
+    for (int read_mode = 1; read_mode <= 2; ++read_mode) {
+        const uint32_t t0 = 5000u + static_cast<uint32_t>(read_mode) * 10000u;
+        const uint32_t req = 620u + static_cast<uint32_t>(read_mode);
+        h.start(req, hunt, 4u, t0, read_mode);
+        eng.tick(h.dev(t0 + gtx::kCopySettleMs + 400u), true);
+        eng.tick(h.dev(t0 + 2u * gtx::kCopySettleMs + 900u), true);
+        assert(eng.delete_phase() == gtx::DeletePhase::AwaitingConfirm);
+        assert(eng.transfer_state() == gtx::TransferState::Busy);
+        assert(eng.ui_snapshot().state == gtx::BannerState::Connected);
+        assert(h.status_text(t0 + 2u * gtx::kCopySettleMs + 950u).find("transfer=busy\n") != std::string::npos);
+        eng.request_ui_delete_cancel(eng.delete_modal_seq(), t0 + 3000u);
+        eng.tick(h.dev(t0 + 3000u), true);
+        h.only_frame(req, gtx::Status::Canceled);
+        assert(h.status_text(t0 + 3100u).find("transfer=idle\n") != std::string::npos);
+    }
+
+    /* Card pulled during the modal, with NO other SD operation: the probe reports NO_SD. */
+    {
+        h.start(630u, hunt, 4u, 40000u);
+        const TreeSnap before = snap_tree(root / "GT");
+        test_capture_bridge::set_card_present(false);
+        assert(test_capture_bridge::is_sd_mounted()); /* nothing else noticed yet */
+        eng.tick(h.dev(40000u + gtx::kCardProbeIntervalMs + 50u), true);
+        h.only_frame(630u, gtx::Status::NoSd);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle && !eng.ui_snapshot().delete_modal.active);
+        assert(!test_capture_bridge::is_sd_mounted());
+        test_capture_bridge::set_card_present(true);
+        assert(test_capture_bridge::remount());
+        assert(snap_tree(root / "GT") == before);
+    }
+
+    /* Card swapped during the modal for a card holding the SAME hunt number (identical bytes, so
+     * LOG.CSV CRC matches): the periodic probe reports STALE and neither card changes. */
+    const uint64_t sig_a = test_capture_bridge::inserted_card_sig();
+    const uint64_t sig_b = sig_a ^ 0xB0B0B0B0ull;
+    {
+        h.start(640u, hunt, 4u, 50000u);
+        const TreeSnap card = snap_tree(root / "GT");
+        fs::rename(root / "GT", root / "GT_cardA");
+        fs::copy(root / "GT_cardA", root / "GT", fs::copy_options::recursive);
+        test_capture_bridge::insert_card(sig_b);
+        char rel_log[32];
+        std::snprintf(rel_log, sizeof(rel_log), "%08u/LOG.CSV", unsigned(hunt));
+        assert(h.crc_of(hunt) == file_crc_upper_hex(root / "GT_cardA" / rel_log)); /* same hunt, same CRC */
+        eng.tick(h.dev(50000u + gtx::kCardProbeIntervalMs + 50u), true);
+        h.only_frame(640u, gtx::Status::Stale);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(snap_tree(root / "GT_cardA") == card);
+        assert(snap_tree(root / "GT") == card);
+        assert(test_capture_bridge::remount()); /* card B is now the mounted card */
+    }
+
+    /* Swap back right before the tap: the pre-commit recheck (inside one probe interval) catches it. */
+    {
+        h.start(650u, hunt, 4u, 60000u);  /* pending against card B */
+        const TreeSnap card = snap_tree(root / "GT");
+        fs::rename(root / "GT", root / "GT_cardB");
+        fs::rename(root / "GT_cardA", root / "GT");
+        test_capture_bridge::insert_card(sig_a);
+        h.confirm(60000u + gtx::kCardProbeIntervalMs - 50u);
+        h.only_frame(650u, gtx::Status::Stale);
+        assert(eng.delete_phase() == gtx::DeletePhase::Idle);
+        assert(snap_tree(root / "GT") == card);
+        assert(snap_tree(root / "GT_cardB") == card);
+        fs::remove_all(root / "GT_cardB");
+        assert(test_capture_bridge::remount());
+    }
+
+    /* LOG.CSV rewritten (valid re-signed header) AFTER the tap, before the card task commits:
+     * typed STALE (5) and every media file stays. */
+    {
+        h.start(660u, hunt, 4u, 70000u);
+        const fs::path log = hunt_dir(root, hunt) / "LOG.CSV";
+        const std::string original = read_all(log);
+        const TreeSnap before = snap_tree(root / "GT");
+        h.confirm(70500u);
+        assert(eng.delete_phase() == gtx::DeletePhase::Committing);
+
+        const size_t nl = original.find('\n');
+        assert(nl != std::string::npos && nl > 10u);
+        std::string body = original.substr(0, nl - 9u);  /* strip ",xxxxxxxx" */
+        assert(body.back() == '8');
+        body.back() = '9';                                /* interval 8 -> 9 */
+        const std::string modified = sign_csv_line(body) + original.substr(nl + 1u);
+        write_file_str(log, modified);
+
+        test_capture_bridge::pump_worker();
+        eng.tick(h.dev(70700u), true);
+        h.only_frame(660u, gtx::Status::Stale);
+        assert(test_capture_bridge::last_delete_outcome() == static_cast<uint8_t>(gtx::DeleteOutcome::Stale));
+        TreeSnap after = snap_tree(root / "GT");
+        char rel[32];
+        std::snprintf(rel, sizeof(rel), "%08u/LOG.CSV", unsigned(hunt));
+        assert(after[rel] == modified);
+        after[rel] = before.at(rel);
+        assert(after == before);   /* media + stars untouched, no LOG.TMP/LOG.BAK */
+        write_file_str(log, original);
+    }
+
+    fs::remove_all(root / "GT");
+    fs::remove_all(root / "GT_cardA");
+    fs::remove_all(root / "GT_cardB");
+}
+
+/* 8c. Failed STARS.TXT updates are reported (never ACK) and never reach another card; a completed
+ *     memory-only "1 min test" survives DEL_FINDING. */
+static void test_v2_star_failures_and_memory_test() {
+    const fs::path root = fs::current_path();
+    fs::remove_all(root / "GT");
+    fs::remove_all(root / "GT_cardA");
+    test_capture_bridge::init();
+    test_capture_bridge::refresh_review();
+    V2Harness h(root);
+    auto& eng = h.eng;
+
+    /* Two stars; the STARS.TXT rewrite after the commit fails. */
+    {
+        const uint32_t hunt = test_capture_bridge::record_real_hunt_two_findings();
+        assert(test_capture_bridge::set_starred(4u, true) && test_capture_bridge::set_starred(12u, true));
+        const fs::path hdir = hunt_dir(root, hunt);
+        assert(read_all(hdir / "STARS.TXT") == "4\n12\n");
+        const std::string crc0 = h.crc_of(hunt);
+        h.start(800u, hunt, 4u, 1000u);
+        const uint32_t epoch0 = test_capture_bridge::storage_epoch();
+        fs::create_directories(hdir / "STARS.TMP" / "blocker");   /* STARS.TMP cannot be created */
+        h.confirm(1500u);
+        assert(eng.delete_phase() == gtx::DeletePhase::Committing);
+        test_capture_bridge::pump_worker();
+        eng.tick(h.dev(1700u), true);
+        h.only_frame(800u, gtx::Status::IoErr);                 /* NEVER ACK */
+        assert(h.sink.committed_calls == 0);
+        assert(test_capture_bridge::last_delete_outcome() == static_cast<uint8_t>(gtx::DeleteOutcome::IoErr));
+        assert(test_capture_bridge::storage_epoch() == epoch0 + 1u);
+        for (const char* ext : {"GRD", "RGB", "BMP", "WAV"}) {
+            assert(!fs::exists(media_path(root, hunt, 4u, ext)));
+            assert(fs::exists(media_path(root, hunt, 12u, ext)));
+        }
+        assert(h.crc_of(hunt) != crc0);                         /* updated LOG.CSV kept */
+        assert(!fs::exists(hdir / "LOG.TMP") && !fs::exists(hdir / "LOG.BAK"));
+        assert(read_all(hdir / "STARS.TXT") == "4\n12\n");
+        assert(test_capture_bridge::stars_dirty());
+
+        /* A different card with the SAME hunt number must never receive the pending stars. */
+        fs::rename(root / "GT", root / "GT_cardA");
+        fs::copy(root / "GT_cardA", root / "GT", fs::copy_options::recursive);
+        fs::remove_all(hdir / "STARS.TMP");                    /* card B would accept a write */
+        const TreeSnap card_b = snap_tree(root / "GT");
+        const uint64_t sig_a = test_capture_bridge::inserted_card_sig();
+        test_capture_bridge::insert_card(sig_a ^ 0x5A5A5A5Aull);
+        test_capture_bridge::refresh_review();                  /* remount + pending-star flush */
+        assert(test_capture_bridge::is_sd_mounted());
+        assert(!test_capture_bridge::stars_dirty());
+        assert(snap_tree(root / "GT") == card_b);
+
+        /* Recovery on the original card: Review reloads the updated log; the stale star on the
+         * deleted row is ignored and the other star stays. */
+        fs::remove_all(root / "GT");
+        fs::rename(root / "GT_cardA", root / "GT");
+        fs::remove_all(hdir / "STARS.TMP");
+        test_capture_bridge::insert_card(sig_a);
+        test_capture_bridge::refresh_review();
+        assert(test_capture_bridge::open_session(hunt));
+        test_capture_bridge::pump_worker();
+        assert(test_capture_bridge::selected_session() == hunt);
+        assert(test_capture_bridge::finding_count() == 1);
+        assert(!test_capture_bridge::is_starred(4u) && test_capture_bridge::is_starred(12u));
+        char cmd[64];
+        std::snprintf(cmd, sizeof(cmd), "!GTX 801 SESSION %08u", unsigned(hunt));
+        const auto sess = run_cmd(eng, cmd, h.dev(2000u));
+        assert(sess.text().find("findings=1\n") != std::string::npos);
+        assert(sess.text().find("status=complete\n") != std::string::npos);
+    }
+
+    /* Removing the LAST star fails: reported, then retried only on the same card. */
+    uint32_t hunt2 = 0;
+    {
+        hunt2 = test_capture_bridge::record_real_hunt_two_findings();
+        assert(test_capture_bridge::set_starred(4u, true));
+        const fs::path hdir = hunt_dir(root, hunt2);
+        assert(read_all(hdir / "STARS.TXT") == "4\n");
+        h.start(810u, hunt2, 4u, 10000u);
+        fs::create_directories(hdir / "STARS.TMP" / "blocker");
+        h.confirm(10500u);
+        test_capture_bridge::pump_worker();
+        eng.tick(h.dev(10700u), true);
+        h.only_frame(810u, gtx::Status::IoErr);
+        assert(read_all(hdir / "STARS.TXT") == "4\n");
+        assert(!fs::exists(media_path(root, hunt2, 4u, "GRD")));
+        assert(test_capture_bridge::stars_dirty());
+
+        fs::remove_all(hdir / "STARS.TMP");
+        const uint32_t session0 = test_capture_bridge::card_session();
+        test_capture_bridge::refresh_review();                  /* same card remounts: retry */
+        assert(test_capture_bridge::card_session() == session0);
+        assert(!test_capture_bridge::stars_dirty());
+        assert(!fs::exists(hdir / "STARS.TXT") && !fs::exists(hdir / "STARS.TMP") &&
+               !fs::exists(hdir / "STARS.BAK"));
+        assert(test_capture_bridge::open_session(hunt2));
+        test_capture_bridge::pump_worker();
+        assert(test_capture_bridge::finding_count() == 1);
+        assert(!test_capture_bridge::is_starred(4u) && !test_capture_bridge::is_starred(12u));
+    }
+
+    /* Completed memory-only 1 min test with 2 starred findings stays intact. */
+    {
+        assert(test_capture_bridge::run_memory_test());
+        auto check_intact = [&]() {
+            bool temporary = false;
+            uint32_t selected = 0, findings = 0;
+            assert(test_capture_bridge::review_status(temporary, selected, findings));
+            assert(temporary && findings == 2u);
+            assert(test_capture_bridge::finding_count() == 2);
+            assert(test_capture_bridge::is_starred(4u) && test_capture_bridge::is_starred(12u));
+        };
+        assert(test_capture_bridge::set_starred(4u, true) && test_capture_bridge::set_starred(12u, true));
+        check_intact();
+        const int opens0 = h.sink.open_calls;
+        h.sink.frames.clear();
+        assert(run_cmd(eng, "!GTX 1 HELLO 2", h.dev(20000u)).hdr.proto_ver == 2u);
+        char cmd[96];
+        std::snprintf(cmd, sizeof(cmd), "!GTX 820 DEL_FINDING %08u 4 %s", unsigned(hunt2), h.crc_of(hunt2).c_str());
+        const auto busy = run_cmd(eng, cmd, h.dev(20010u));
+        assert(busy.hdr.proto_ver == 2u && busy.hdr.req_id == 820u);
+        assert(busy.hdr.status == static_cast<uint8_t>(gtx::Status::Busy));
+        assert(!eng.delete_pending() && h.sink.open_calls == opens0 && h.sink.frames.empty());
+        check_intact();
+        assert(run_cmd(eng, "!GTX 821 CANCEL", h.dev(20100u)).hdr.msg_type == static_cast<uint8_t>(gtx::MsgType::Ack));
+        check_intact();
+        eng.tick(h.dev(20010u + gtx::kDeleteConfirmTimeoutMs + 1000u), true);   /* timeout window */
+        check_intact();
+        eng.tick(h.dev(20010u + gtx::kDeleteConfirmTimeoutMs + 2000u), false);  /* USB unplugged */
+        assert(!eng.session_connected());
+        check_intact();
+        assert(h.sink.frames.empty() && h.sink.open_calls == opens0);
+        test_capture_bridge::refresh_review();
+    }
+
+    fs::remove_all(root / "GT");
+    fs::remove_all(root / "GT_cardA");
+}
+
 int main() {
     test_crc_and_framing();
     test_line_reader_and_legacy_coexistence();
@@ -1573,6 +2137,9 @@ int main() {
     test_ui_usb_banner();
     test_v2_negotiation_and_validation();
     test_v2_async_and_real_e2e_delete();
+    test_v2_modal_fresh_tap_ui();
+    test_v2_hardening_e2e();
+    test_v2_star_failures_and_memory_test();
     std::printf("gtx_protocol_test: ALL PASS\n");
     return 0;
 }

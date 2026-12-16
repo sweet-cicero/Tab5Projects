@@ -139,6 +139,12 @@ bool deletePreview(DeletePreview &out);
 bool confirmDelete(uint32_t id, uint32_t at);
 void cancelDelete();
 bool selectedLogCrc(uint32_t id, uint32_t &outCrc, bool &outComplete);
+// Typed result of the most recent preview/commit on the card task (None until one finishes).
+// Ok means the on-card commit completed. Stale: LOG.CSV or the verified files changed. NoSd: the
+// card is not mounted. NotFound: the hunt or finding is missing. BadReq: a damaged/incomplete log
+// or leftover LOG.BAK/LOG.TMP. IoErr: a read, write, or STARS.TXT update failed.
+enum class DeleteOutcome : uint8_t { None, Ok, Stale, NoSd, NotFound, BadReq, IoErr };
+DeleteOutcome lastDeleteOutcome();
 
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);

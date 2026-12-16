@@ -76,6 +76,12 @@ class MockTab5Transport(gtx.SerialTransport):
         self.mutate_file_on_read_call: Optional[Tuple[int, str, bytes]] = None
         self.inject_noise_before_next_frame: bytes = b""
         self.raw_override_responses: List[bytes] = []
+        # DEL_FINDING success-reply spoofing: keys proto_ver/msg_type/arg0/arg1/payload
+        self.del_finding_ack_override: Optional[dict] = None
+        # HELLO spoofing knobs (None = honest behaviour)
+        self.hello_caps_override: Optional[str] = None
+        self.hello_payload_proto_override: Optional[int] = None
+        self.hello_frame_proto_override: Optional[int] = None
         self._read_cmd_count: int = 0
         self._bytes_delivered: int = 0
 
@@ -176,14 +182,20 @@ class MockTab5Transport(gtx.SerialTransport):
                 if ver == 2
                 else "READONLY,RESUME,PAGINATE,CRC32,DELETE_V2"
             )
+            if self.hello_caps_override is not None:
+                caps = self.hello_caps_override
+            payload_proto = ver if self.hello_payload_proto_override is None else self.hello_payload_proto_override
+            frame_proto = ver if self.hello_frame_proto_override is None else self.hello_frame_proto_override
+            self.proto_ver = frame_proto
             payload = (
-                f"proto={ver}\nfw={self.fw_version}\ndevice={self.device_name}\n"
+                f"proto={payload_proto}\nfw={self.fw_version}\ndevice={self.device_name}\n"
                 f"id={self.device_id}\nmax_chunk=4096\n"
                 f"caps={caps}\n"
             ).encode("ascii")
             self._enqueue_frame(
                 gtx.encode_frame(
-                    gtx.MsgType.HELLO, gtx.Status.OK, self._dev_flags(), req_id, ver, 4096, payload, proto_ver=ver
+                    gtx.MsgType.HELLO, gtx.Status.OK, self._dev_flags(), req_id, payload_proto, 4096, payload,
+                    proto_ver=frame_proto,
                 )
             )
             return
@@ -268,9 +280,17 @@ class MockTab5Transport(gtx.SerialTransport):
                 )
                 return
             self.storage_epoch += 1
+            ov = self.del_finding_ack_override or {}
             self._enqueue_frame(
                 gtx.encode_frame(
-                    gtx.MsgType.ACK, gtx.Status.OK, self._dev_flags(), req_id, 0, 0, b"", proto_ver=2
+                    ov.get("msg_type", gtx.MsgType.ACK),
+                    gtx.Status.OK,
+                    self._dev_flags(),
+                    req_id,
+                    ov.get("arg0", 0),
+                    ov.get("arg1", 0),
+                    ov.get("payload", b""),
+                    proto_ver=ov.get("proto_ver", 2),
                 )
             )
             return
@@ -1186,6 +1206,161 @@ class TestProtocolV2DelFinding(unittest.TestCase):
             client.del_finding("00000007", 28800, log_crc)
         with self.assertRaises(ValueError):
             client.del_finding("00000007", 12, "aabbccdd")
+
+    # -- Strict DEL_FINDING ACK validation ----------------------------------
+
+    @staticmethod
+    def _v2_client(**mock_kwargs) -> Tuple[MockTab5Transport, gtx.GtxClient, str]:
+        mock = build_populated_mock(**mock_kwargs)
+        mock.open()
+        client = gtx.GtxClient(mock, timeout=2.0, retries=3)
+        client.hello(2)
+        log_crc = f"{gtx.crc32_ieee(mock.files['S/00000007/LOG.CSV']['data']):08X}"
+        return mock, client, log_crc
+
+    @staticmethod
+    def _del_cmds(mock: MockTab5Transport) -> List[str]:
+        return [c for c in mock.commands_received if " DEL_FINDING " in c]
+
+    def _assert_spoofed_ack_rejected(self, override: dict, needle: str) -> None:
+        mock, client, log_crc = self._v2_client()
+        mock.del_finding_ack_override = override
+        with self.assertRaises(gtx.GtxError) as ctx:
+            client.del_finding("00000007", 12, log_crc, timeout=1.0)
+        self.assertNotIsInstance(ctx.exception, gtx.GtxTimeoutError)
+        self.assertIn(needle, str(ctx.exception))
+        self.assertEqual(len(self._del_cmds(mock)), 1, "DEL_FINDING must never auto-retry")
+
+    def test_spoofed_v1_ack_to_del_finding_rejected(self) -> None:
+        self._assert_spoofed_ack_rejected({"proto_ver": 1}, "proto v2")
+
+    def test_v2_ack_with_nonzero_args_rejected(self) -> None:
+        self._assert_spoofed_ack_rejected({"arg0": 12, "arg1": 31}, "arg0=12 arg1=31")
+        self._assert_spoofed_ack_rejected({"arg0": 0, "arg1": 1}, "arg1=1")
+
+    def test_ack_with_nonempty_payload_rejected(self) -> None:
+        self._assert_spoofed_ack_rejected({"payload": b"ok"}, "empty payload")
+
+    def test_del_finding_exactly_one_request_on_success(self) -> None:
+        mock, client, log_crc = self._v2_client()
+        ack = client.del_finding("00000007", 12, log_crc, timeout=1.0)
+        self.assertEqual((ack.proto_ver, ack.arg0, ack.arg1, ack.payload), (2, 0, 0, b""))
+        self.assertEqual(len(self._del_cmds(mock)), 1)
+
+    def test_bye_still_accepts_v1_ack_after_v2_session(self) -> None:
+        mock, client, log_crc = self._v2_client()
+        client.del_finding("00000007", 12, log_crc, timeout=1.0)
+        bye = client.bye()
+        self.assertEqual(bye.proto_ver, 1)
+        self.assertEqual(bye.msg_type, gtx.MsgType.ACK)
+        self.assertEqual(client.proto_ver, 1)
+
+    # -- require_delete_v2 capability gate -----------------------------------
+
+    def _gate(self, **knobs) -> Tuple[MockTab5Transport, gtx.GtxClient, gtx.HelloInfo]:
+        ctor = {k: knobs.pop(k) for k in ("device_name", "device_id") if k in knobs}
+        mock = build_populated_mock(**ctor)
+        for k, v in knobs.items():
+            setattr(mock, k, v)
+        mock.open()
+        client = gtx.GtxClient(mock, timeout=2.0, retries=0)
+        hello = client.hello(2)
+        return mock, client, hello
+
+    def test_require_delete_v2_accepts_honest_v2_device(self) -> None:
+        _mock, client, hello = self._gate()
+        client.require_delete_v2(hello)  # must not raise
+
+    def test_require_delete_v2_rejects_missing_cap(self) -> None:
+        _mock, client, hello = self._gate(hello_caps_override="RESUME,PAGINATE,CRC32")
+        with self.assertRaisesRegex(gtx.GtxError, "DELETE_V2"):
+            client.require_delete_v2(hello)
+
+    def test_require_delete_v2_is_exact_token_not_substring(self) -> None:
+        for caps in ("RESUME,DELETE_V2X", "NODELETE_V2,CRC32", "DELETE_V20", "delete_v2"):
+            _mock, client, hello = self._gate(hello_caps_override=caps)
+            self.assertFalse(hello.supports_delete_v2, caps)
+            with self.assertRaises(gtx.GtxError, msg=caps):
+                client.require_delete_v2(hello)
+
+    def test_require_delete_v2_rejects_wrong_device(self) -> None:
+        _mock, client, hello = self._gate(device_name="GhostTrap-Tab4")
+        with self.assertRaisesRegex(gtx.GtxError, "unexpected device"):
+            client.require_delete_v2(hello)
+
+    def test_require_delete_v2_rejects_empty_device_id(self) -> None:
+        _mock, client, hello = self._gate(device_id="")
+        with self.assertRaisesRegex(gtx.GtxError, "device id"):
+            client.require_delete_v2(hello)
+
+    def test_require_delete_v2_rejects_proto_mismatch(self) -> None:
+        # HELLO frame header says v1 while payload claims proto=2
+        _m1, c1, h1 = self._gate(hello_frame_proto_override=1)
+        self.assertEqual(c1.proto_ver, 1)
+        with self.assertRaisesRegex(gtx.GtxError, "negotiated protocol v2"):
+            c1.require_delete_v2(h1)
+        # HELLO frame header says v2 while payload claims proto=1
+        _m2, c2, h2 = self._gate(hello_payload_proto_override=1)
+        self.assertEqual(c2.proto_ver, 2)
+        with self.assertRaisesRegex(gtx.GtxError, "proto=1"):
+            c2.require_delete_v2(h2)
+        # v1-negotiated session (honest device) is also refused by the gate
+        mock = build_populated_mock()
+        mock.open()
+        c3 = gtx.GtxClient(mock, timeout=2.0, retries=0)
+        h3 = c3.hello(1)
+        self.assertTrue(h3.supports_delete_v2)
+        with self.assertRaises(gtx.GtxError):
+            c3.require_delete_v2(h3)
+
+    # -- CLI: gate runs before LOG.CSV read and DEL_FINDING ------------------
+
+    def _run_cli(self, mock: MockTab5Transport, argv: List[str]) -> Tuple[int, str, str]:
+        import contextlib
+        import io
+        from unittest import mock as umock
+
+        out, err = io.StringIO(), io.StringIO()
+        with umock.patch.object(gtx, "open_default_transport", return_value=mock), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = gtx.main(["--port", "/dev/null-mock"] + argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def _assert_cli_refuses(self, mock: MockTab5Transport, needle: str) -> None:
+        rc, _out, err = self._run_cli(mock, ["del-finding", "00000007", "12"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn(needle, err)
+        self.assertEqual(self._del_cmds(mock), [], "CLI must never send DEL_FINDING")
+        self.assertFalse(any(" READ " in c for c in mock.commands_received), "CLI must not read LOG.CSV")
+
+    def test_cli_del_finding_refuses_without_delete_v2_cap(self) -> None:
+        mock = build_populated_mock()
+        mock.hello_caps_override = "RESUME,PAGINATE,CRC32"
+        self._assert_cli_refuses(mock, "DELETE_V2")
+
+    def test_cli_del_finding_refuses_empty_device_id(self) -> None:
+        self._assert_cli_refuses(build_populated_mock(device_id=""), "device id")
+
+    def test_cli_del_finding_refuses_hello_proto_mismatch(self) -> None:
+        mock = build_populated_mock()
+        mock.hello_frame_proto_override = 1
+        self._assert_cli_refuses(mock, "negotiated protocol v2")
+
+    def test_cli_del_finding_rejects_spoofed_ack_after_one_request(self) -> None:
+        mock = build_populated_mock()
+        mock.del_finding_ack_override = {"arg0": 12, "arg1": 31}
+        rc, _out, err = self._run_cli(mock, ["del-finding", "00000007", "12", "--json"])
+        self.assertEqual(rc, 2, err)
+        self.assertIn("arg0=12 arg1=31", err)
+        self.assertEqual(len(self._del_cmds(mock)), 1)
+
+    def test_cli_del_finding_success_path(self) -> None:
+        mock = build_populated_mock()
+        rc, out, err = self._run_cli(mock, ["del-finding", "00000007", "12", "--json"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn('"proto_ver": 2', out)
+        self.assertEqual(len(self._del_cmds(mock)), 1)
+        self.assertTrue(mock.commands_received[-1].endswith(" BYE"))
 
     def test_cli_parsers_for_hello_proto2_and_del_finding(self) -> None:
         parser = gtx.build_arg_parser()

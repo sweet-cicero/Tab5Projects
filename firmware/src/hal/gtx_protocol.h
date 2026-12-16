@@ -54,6 +54,7 @@ static constexpr uint32_t kIdleTimeoutMs          = 15000u;
 static constexpr uint32_t kDeleteConfirmTimeoutMs = 30000u;
 static constexpr uint32_t kToastDurationMs        = 3000u;
 static constexpr uint32_t kCopySettleMs           = 800u;
+static constexpr uint32_t kCardProbeIntervalMs    = 200u;  /* Card presence/identity poll while a delete is pending */
 static constexpr uint32_t kMaxSessionPartSec      = 8u * 3600u;
 
 enum class MsgType : uint8_t {
@@ -1271,6 +1272,7 @@ struct DeviceState {
 struct DeleteModalSnapshot {
     bool     active       = false;
     bool     committing   = false;
+    uint32_t seq          = 0;   /* Monotonic non-zero ID of this confirmation request (0 = none) */
     uint32_t hunt_id      = 0;
     uint32_t elapsed_s    = 0;
     uint32_t file_count   = 0;
@@ -1297,10 +1299,27 @@ enum class DeletePhase : uint8_t {
     Committing      = 4
 };
 
+/* Typed result of the card task's last delete preview/commit (mirrors capture::DeleteOutcome). */
+enum class DeleteOutcome : uint8_t {
+    None     = 0,
+    Ok       = 1,
+    Stale    = 2,
+    NoSd     = 3,
+    NotFound = 4,
+    BadReq   = 5,
+    IoErr    = 6
+};
+
 struct DeleteBackend {
     void* ctx = nullptr;
 
     bool     (*review_delete_busy)(void* ctx) = nullptr;
+    /* True while Review holds a completed memory-only "1 min test" (never touch it). */
+    bool     (*is_temporary_review)(void* ctx) = nullptr;
+    /* Lightweight physical card probe: present/readable + identity signature (0 = unknown). */
+    bool     (*probe_card)(void* ctx, bool& mounted, uint64_t& card_sig) = nullptr;
+    /* Typed outcome of the most recent card-task delete commit. */
+    DeleteOutcome (*last_delete_outcome)(void* ctx) = nullptr;
     bool     (*card_loading)(void* ctx) = nullptr;
     uint32_t (*selected_session)(void* ctx) = nullptr;
     bool     (*selected_log_crc)(void* ctx, uint32_t id, uint32_t& out_crc, bool& out_complete) = nullptr;
@@ -1350,9 +1369,19 @@ class Engine {
         bool        user_canceled    = false;
         bool        opened_session   = false;
         bool        disconnected     = false;
+        uint32_t    modal_seq        = 0;
+        uint64_t    card_sig         = 0;
+        uint32_t    last_probe_ms    = 0;
     };
     PendingDelete del_{};
     DeleteBackend del_backend_{};
+    uint32_t      modal_seq_counter_ = 0;
+
+    uint32_t next_modal_seq() {
+        ++modal_seq_counter_;
+        if (modal_seq_counter_ == 0u) ++modal_seq_counter_;
+        return modal_seq_counter_;
+    }
 
     /* Single reusable read-only FILE* cache for O(1) sequential chunk streaming */
     std::FILE*    cached_fp_        = nullptr;
@@ -1481,6 +1510,37 @@ class Engine {
         last_activity_ms_ = dev.now_ms;
         if (!silent) {
             emit_async_error(dev, orig_req_id, st, reason, arg0, arg1, force_sd_off);
+        }
+    }
+
+    /* Probe the physical card (presence + identity). On removal -> NO_SD, on a different card
+     * (even one holding the same hunt number) -> STALE. Neither card is touched. */
+    bool probe_pending_card(const DeviceState& dev) {
+        if (!del_backend_.probe_card) return true;
+        bool present  = false;
+        uint64_t sig  = 0;
+        const bool ok = del_backend_.probe_card(del_backend_.ctx, present, sig);
+        del_.last_probe_ms = dev.now_ms;
+        if (!ok || !present) {
+            abort_pending_delete(dev, Status::NoSd, "microSD removed", true, 0u, 0u, true);
+            set_banner(BannerState::CheckCard, dev.now_ms);
+            return false;
+        }
+        if (sig != del_.card_sig) {
+            abort_pending_delete(dev, Status::Stale, "microSD card changed", true);
+            return false;
+        }
+        return true;
+    }
+
+    static Status status_for_outcome(DeleteOutcome o) {
+        switch (o) {
+            case DeleteOutcome::Ok:       return Status::Ok;
+            case DeleteOutcome::Stale:    return Status::Stale;
+            case DeleteOutcome::NoSd:     return Status::NoSd;
+            case DeleteOutcome::NotFound: return Status::NotFound;
+            case DeleteOutcome::BadReq:   return Status::BadReq;
+            default:                      return Status::IoErr;
         }
     }
 
@@ -1749,6 +1809,11 @@ class Engine {
             set_banner(BannerState::HuntActive, dev.now_ms);
             return send_error(out_frame, out_cap, req_id, Status::Busy, "capture active", dev);
         }
+        /* A completed memory-only "1 min test" lives only in Review RAM: opening a saved hunt
+         * would discard it, so refuse BEFORE touching the Review selection. */
+        if (del_backend_.is_temporary_review && del_backend_.is_temporary_review(del_backend_.ctx)) {
+            return send_error(out_frame, out_cap, req_id, Status::Busy, "memory-only test in Review", dev);
+        }
         if (del_backend_.review_delete_busy && del_backend_.review_delete_busy(del_backend_.ctx)) {
             return send_error(out_frame, out_cap, req_id, Status::Busy, "local delete active", dev);
         }
@@ -1764,6 +1829,18 @@ class Engine {
 
         /* Close any cached USB FILE* read handle before inspecting or changing a hunt. */
         release_cached_file();
+
+        /* Record the physical card identity so a removal or swap during the wait is detected. */
+        uint64_t card_sig = 0;
+        if (del_backend_.probe_card) {
+            bool present = false;
+            if (!del_backend_.probe_card(del_backend_.ctx, present, card_sig) || !present) {
+                transfer_ = TransferState::Idle;
+                set_banner(BannerState::CheckCard, dev.now_ms);
+                return send_error(out_frame, out_cap, req_id, Status::NoSd, "microSD not mounted", dev,
+                                  0u, 0u, true);
+            }
+        }
 
         const detail::DeleteLogCheck chk = detail::inspect_log_for_delete(
             sd_root_or(dev), hunt_id, elapsed_s, expected_crc);
@@ -1795,6 +1872,8 @@ class Engine {
         del_.elapsed_s     = elapsed_s;
         del_.expected_crc  = expected_crc;
         del_.storage_epoch = dev.storage_epoch;
+        del_.card_sig      = card_sig;
+        del_.last_probe_ms = dev.now_ms;
 
         bool already_loaded = false;
         if (del_backend_.selected_session(del_backend_.ctx) == hunt_id && del_backend_.selected_log_crc) {
@@ -1822,8 +1901,11 @@ class Engine {
         }
 
         transfer_ = TransferState::Busy;
+        /* A finished READ must not settle the banner/transfer back to idle while deleting. */
+        eof_pending_ = false;
         if (ui_.state == BannerState::Hidden || ui_.state == BannerState::Disconnected ||
-            ui_.state == BannerState::CheckCard || ui_.state == BannerState::HuntActive) {
+            ui_.state == BannerState::CheckCard || ui_.state == BannerState::HuntActive ||
+            ui_.state == BannerState::Copying || ui_.state == BannerState::Complete) {
             set_banner(BannerState::Connected, dev.now_ms);
         }
         /* Non-blocking: send ONE final reply asynchronously once confirmed/canceled/failed. */
@@ -1862,6 +1944,13 @@ class Engine {
         if (dev.storage_epoch != del_.storage_epoch && del_.phase != DeletePhase::Committing) {
             abort_pending_delete(dev, Status::Stale, "storage changed", true);
             return;
+        }
+
+        /* 5. Periodic lightweight card probe: catches a pulled or swapped card without waiting
+         *    for another SD operation to fail (the hunt number alone proves nothing). */
+        if (del_.phase != DeletePhase::Committing &&
+            static_cast<uint32_t>(dev.now_ms - del_.last_probe_ms) >= kCardProbeIntervalMs) {
+            if (!probe_pending_card(dev)) return;
         }
 
         if (del_.phase == DeletePhase::LoadingSession) {
@@ -1943,9 +2032,11 @@ class Engine {
             del_.user_confirmed   = false;
             del_.user_canceled    = false;
             del_.phase            = DeletePhase::AwaitingConfirm;
+            del_.modal_seq        = next_modal_seq();
 
             ui_.delete_modal.active       = true;
             ui_.delete_modal.committing   = false;
+            ui_.delete_modal.seq          = del_.modal_seq;
             ui_.delete_modal.hunt_id      = del_.hunt_id;
             ui_.delete_modal.elapsed_s    = del_.elapsed_s;
             ui_.delete_modal.file_count   = del_.file_count;
@@ -2001,6 +2092,8 @@ class Engine {
                                          del_.expected_crc, cur_crc);
                     return;
                 }
+                /* Final physical card presence + identity recheck right before the commit. */
+                if (!probe_pending_card(dev)) return;
                 if (!del_backend_.confirm_delete(del_backend_.ctx, del_.hunt_id, del_.elapsed_s)) {
                     abort_pending_delete(dev, Status::Stale, "cannot start delete commit", true);
                     return;
@@ -2022,17 +2115,25 @@ class Engine {
             const uint32_t hunt_id     = del_.hunt_id;
             const bool silent          = del_.disconnected;
 
-            if (has_err) {
-                Status st = Status::IoErr;
-                if (!dev.sd_mounted) st = Status::NoSd;
-                else if (std::strstr(err, "changed") != nullptr) st = Status::Stale;
+            /* Typed card-task outcome (never parse error text). Legacy backends fall back to
+             * "any card error -> IO_ERR". */
+            DeleteOutcome outcome = del_backend_.last_delete_outcome
+                                        ? del_backend_.last_delete_outcome(del_backend_.ctx)
+                                        : DeleteOutcome::None;
+            if (outcome == DeleteOutcome::None) {
+                outcome = has_err ? DeleteOutcome::IoErr : DeleteOutcome::Ok;
+            }
+
+            if (outcome != DeleteOutcome::Ok) {
+                const Status st   = status_for_outcome(outcome);
+                const bool sd_off = (st == Status::NoSd) || !dev.sd_mounted;
                 clear_pending_delete(true);
                 last_activity_ms_ = dev.now_ms;
                 if (!silent) {
                     emit_async_error(dev, orig_req_id, st, err[0] ? err : "delete commit failed",
-                                     0u, 0u, !dev.sd_mounted);
+                                     0u, 0u, sd_off);
                 }
-                if (!dev.sd_mounted) set_banner(BannerState::CheckCard, dev.now_ms);
+                if (sd_off) set_banner(BannerState::CheckCard, dev.now_ms);
                 return;
             }
 
@@ -2692,6 +2793,7 @@ public:
     /* Triggered when the child taps Cancel on the Tab5 banner while copying */
     void request_ui_cancel(uint32_t now_ms) {
         release_cached_file();
+        if (del_.phase != DeletePhase::Idle) return; /* The delete modal owns the screen. */
         if (connected_ && (transfer_ == TransferState::Busy || ui_.state == BannerState::Copying)) {
             ui_cancel_pending_ = true;
             transfer_          = TransferState::Canceled;
@@ -2700,20 +2802,29 @@ public:
         }
     }
 
-    /* Triggered when the user taps "Delete finding" on the local confirmation modal */
-    void request_ui_delete_confirm(uint32_t now_ms) {
+    /* Triggered when the user taps "Delete finding" on the local confirmation modal.
+     * `modal_seq` identifies the exact confirmation request that was drawn and tapped; a
+     * queued tap from an earlier request (or seq 0) is discarded. */
+    void request_ui_delete_confirm(uint32_t modal_seq, uint32_t now_ms) {
         (void)now_ms;
-        if (del_.phase == DeletePhase::AwaitingConfirm && !del_.user_canceled) {
+        if (del_.phase == DeletePhase::AwaitingConfirm && !del_.user_canceled &&
+            modal_seq != 0u && modal_seq == del_.modal_seq) {
             del_.user_confirmed = true;
         }
     }
 
     /* Triggered when the user taps "Cancel" on the local confirmation modal */
-    void request_ui_delete_cancel(uint32_t now_ms) {
+    void request_ui_delete_cancel(uint32_t modal_seq, uint32_t now_ms) {
         (void)now_ms;
-        if (del_.phase == DeletePhase::AwaitingConfirm) {
+        if (del_.phase == DeletePhase::AwaitingConfirm &&
+            modal_seq != 0u && modal_seq == del_.modal_seq) {
             del_.user_canceled = true;
         }
+    }
+
+    /* Sequence number of the confirmation modal currently awaiting a tap (0 = none). */
+    uint32_t delete_modal_seq() const {
+        return (del_.phase == DeletePhase::AwaitingConfirm) ? del_.modal_seq : 0u;
     }
 
     /* Periodic maintenance: pending v2 delete, capture abort, USB unplug, idle timeout, UI toast expiry */
@@ -2758,9 +2869,10 @@ public:
             }
         }
 
-        /* 3. Settle Copying -> "Copy complete" after final EOF chunk finishes */
-        if (connected_ && ui_.state == BannerState::Copying && eof_pending_ &&
-            static_cast<uint32_t>(now_ms - eof_at_ms_) >= kCopySettleMs) {
+        /* 3. Settle Copying -> "Copy complete" after final EOF chunk finishes (never while a
+         *    v2 delete is pending: STATUS must keep reporting transfer=busy until it ends). */
+        if (connected_ && del_.phase == DeletePhase::Idle && ui_.state == BannerState::Copying &&
+            eof_pending_ && static_cast<uint32_t>(now_ms - eof_at_ms_) >= kCopySettleMs) {
             eof_pending_ = false;
             transfer_    = TransferState::Idle;
             set_banner(BannerState::Complete, now_ms);

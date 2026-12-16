@@ -12,11 +12,26 @@ namespace {
 std::atomic<uint32_t> s_seq{0};
 UiUsbBannerSnapshot   s_shared{};
 std::atomic<void (*)(void)> s_cancel_cb{nullptr};
-std::atomic<void (*)(void)> s_delete_confirm_cb{nullptr};
-std::atomic<void (*)(void)> s_delete_cancel_cb{nullptr};
+std::atomic<void (*)(uint32_t)> s_delete_confirm_cb{nullptr};
+std::atomic<void (*)(uint32_t)> s_delete_cancel_cb{nullptr};
 
 bool s_was_visible       = false;
 bool s_modal_was_visible = false;
+
+/* UI-thread only. s_modal_drawn_seq is written ONLY by ui_usb_banner_draw() after it has drawn
+ * that modal; s_modal_armed_seq is written ONLY by ui_usb_banner_touch() once the drawn modal is
+ * on screen AND every finger has left the glass. A confirming tap needs armed == seq. */
+uint32_t s_modal_drawn_seq = 0;
+uint32_t s_modal_armed_seq = 0;
+
+bool no_fingers_down(const tab5_touch_state_t* t) {
+    if (!t) return false;
+    if (t->count != 0 || t->primary_down || t->primary_just_pressed) return false;
+    for (const auto& p : t->points) {
+        if (p.valid && (p.pressed || p.just_pressed)) return false;
+    }
+    return true;
+}
 
 void draw_usb_icon(int16_t cx, int16_t cy, uint16_t col, uint16_t bg, gtx::BannerState st) {
     if (st == gtx::BannerState::CheckCard) {
@@ -93,9 +108,17 @@ void ui_usb_banner_set_cancel_callback(void (*cb)(void)) {
     s_cancel_cb.store(cb, std::memory_order_release);
 }
 
-void ui_usb_banner_set_delete_callbacks(void (*on_confirm)(void), void (*on_cancel)(void)) {
+void ui_usb_banner_set_delete_callbacks(void (*on_confirm)(uint32_t), void (*on_cancel)(uint32_t)) {
     s_delete_confirm_cb.store(on_confirm, std::memory_order_release);
     s_delete_cancel_cb.store(on_cancel, std::memory_order_release);
+}
+
+uint32_t ui_usb_banner_modal_drawn_seq(void) {
+    return s_modal_drawn_seq;
+}
+
+uint32_t ui_usb_banner_modal_armed_seq(void) {
+    return s_modal_armed_seq;
 }
 
 bool ui_usb_banner_modal_active(void) {
@@ -183,22 +206,34 @@ UiRect ui_usb_delete_confirm_rect(const UiRect& modal_rect) {
 bool ui_usb_banner_touch(const tab5_touch_state_t* touch, bool on_main_screen) {
     const UiUsbBannerSnapshot snap = ui_usb_banner_get_state();
     if (snap.delete_modal.active) {
+        /* Block all underlying screen touches while the confirmation modal is active. */
         if (!touch) return true;
-        if (!snap.delete_modal.committing) {
+        const uint32_t seq = snap.delete_modal.seq;
+
+        /* Arm only once THIS modal has actually been drawn and every finger has lifted, so a
+         * finger that was already down (or landed before the first draw) can never confirm. */
+        if (seq != 0u && s_modal_drawn_seq == seq && s_modal_armed_seq != seq && no_fingers_down(touch)) {
+            s_modal_armed_seq = seq;
+            return true;
+        }
+
+        if (!snap.delete_modal.committing && seq != 0u) {
             const UiRect modal   = ui_usb_delete_modal_rect();
             const UiRect cancel  = ui_usb_delete_cancel_rect(modal);
             const UiRect confirm = ui_usb_delete_confirm_rect(modal);
+            const bool fresh_single = touch->primary_just_pressed && touch->count == 1;
             if (ui_rect_tapped(cancel, touch, 6)) {
                 tab5_audio_play_sfx(TAB5_SFX_CLICK);
-                void (*cb)(void) = s_delete_cancel_cb.load(std::memory_order_acquire);
-                if (cb) cb();
-            } else if (ui_rect_tapped(confirm, touch, 0)) {
+                void (*cb)(uint32_t) = s_delete_cancel_cb.load(std::memory_order_acquire);
+                if (cb) cb(seq);
+            } else if (s_modal_armed_seq == seq && fresh_single && ui_rect_tapped(confirm, touch, 0)) {
+                /* One deliberate confirmation per modal: disarm until fingers lift again. */
+                s_modal_armed_seq = 0u;
                 tab5_audio_play_sfx(TAB5_SFX_CLICK);
-                void (*cb)(void) = s_delete_confirm_cb.load(std::memory_order_acquire);
-                if (cb) cb();
+                void (*cb)(uint32_t) = s_delete_confirm_cb.load(std::memory_order_acquire);
+                if (cb) cb(seq);
             }
         }
-        /* Block all underlying screen touches while confirmation modal is active. */
         return true;
     }
 
@@ -311,8 +346,15 @@ void ui_usb_banner_draw(bool full_redraw, bool on_main_screen) {
         s_modal_was_visible = true;
         s_was_visible       = (snap.state != gtx::BannerState::Hidden);
         draw_delete_modal(snap.delete_modal);
+        /* Only now is this exact confirmation request visible to the user. */
+        if (s_modal_drawn_seq != snap.delete_modal.seq) {
+            s_modal_drawn_seq = snap.delete_modal.seq;
+            s_modal_armed_seq = 0u;
+        }
         return;
     }
+    s_modal_drawn_seq = 0u;
+    s_modal_armed_seq = 0u;
 
     if (s_modal_was_visible) {
         s_modal_was_visible = false;

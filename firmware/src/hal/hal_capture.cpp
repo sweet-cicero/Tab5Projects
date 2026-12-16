@@ -179,6 +179,12 @@ ReplayState mediaState = ReplayState::Missing;
 bool mediaQueued;
 bool starsQueued, starsDirty;
 uint32_t starsDirtyId, starsDirtyLength;
+// Card identity session (hal_storage_card_session) the pending stars belong to. A pending star
+// update is dropped, never written, once a different card (even with the same hunt ID) is seen.
+uint32_t starsDirtyCard;
+// Card identity session that the Review cache was read from.
+std::atomic<uint32_t> reviewCard{0};
+DeleteOutcome deleteOutcome = DeleteOutcome::None;
 uint64_t starsGeneration;
 uint8_t starsSnapshot[(Part + 7) / 8];
 DeletePreview prepared;
@@ -1246,6 +1252,7 @@ bool scan(uint32_t &highest) {
 }
 
 bool selectSession(uint32_t id) {
+    reviewCard = hal_storage_card_session();
     for (int i = 0; i < sessionTotal; ++i) {
         if (sessions[i].id != id) continue;
         return reserve(cache) && readLog(sessions[i], true);
@@ -1836,6 +1843,7 @@ void endSampling(uint32_t target) {
 }
 
 const char *record(uint32_t highest) {
+    reviewCard = hal_storage_card_session();
     if (!reserve(cache) || !reserve(grids, Depth * GridRate) ||
         (wantPhotos && (!photoLock || !reserve(photos, 4))) ||
         (wantAudio && !reserve(pcm, Depth * AudioSlot))) return "Capture needs more memory.";
@@ -2519,9 +2527,8 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         }
     }
     if (!any) {
-        const bool ok = clearStarsFiles(temp, path, bak);
-        if (ok) hal_storage_bump_epoch();
-        return ok;
+        // Callers own the storage_epoch bump (exactly once per user-visible change).
+        return clearStarsFiles(temp, path, bak);
     }
     FILE *file = fopen(temp, "wb");
     if (!file) {
@@ -2546,9 +2553,7 @@ bool writeStarsSnapshot(uint32_t id, const uint8_t (&bits)[(Part + 7) / 8], uint
         unlink(temp);
         return false;
     }
-    const bool replaced = replaceStarsFile(temp, path, bak);
-    if (replaced) hal_storage_bump_epoch();
-    return replaced;
+    return replaceStarsFile(temp, path, bak);
 }
 
 bool flushPendingStars() {
@@ -2560,14 +2565,32 @@ bool flushPendingStars() {
             Guard lock;
             starsQueued = false;
             if (!starsDirty) return true;
+            // Never apply a pending update to a different card, even one with the same hunt ID.
+            if (starsDirtyCard != hal_storage_card_session()) {
+                starsDirty = false;
+                return true;
+            }
             id = starsDirtyId;
             len = starsDirtyLength;
             gen = starsGeneration;
             memcpy(local, starsSnapshot, sizeof(local));
         }
+        // Confirm the physical card identity right before writing: a swap that no remount has
+        // seen yet bumps the card session here and the pending update is dropped.
+        uint64_t sig = 0;
+        hal_storage_probe_card(&sig);
+        {
+            Guard lock;
+            if (starsDirtyCard != hal_storage_card_session()) {
+                starsDirty = false;
+                return true;
+            }
+        }
         if (!writeStarsSnapshot(id, local, len)) {
             return false;
         }
+        // A standalone star write owns exactly one storage_epoch bump.
+        hal_storage_bump_epoch();
         Guard lock;
         if (starsGeneration == gen) {
             starsDirty = false;
@@ -2595,18 +2618,34 @@ bool isManagedMediaFilename(const char *name, int folderIdx, bool old, uint32_t 
     return false;
 }
 
-bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = false) {
+DeleteOutcome missingOr(DeleteOutcome otherwise) {
+    return errno == ENOENT || errno == ENOTDIR ? DeleteOutcome::NotFound : otherwise;
+}
+
+// Verify the selected hunt/finding against the cached log. On failure `why` classifies the cause.
+bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, DeleteOutcome &why, bool staged = false) {
     const bool whole = at == WholeSession;
     const bool old = legacyId.load() == id;
     char path[48];
     struct stat info;
-    if ((!whole && !cache->complete) || fileInfo(Root, info) || !S_ISDIR(info.st_mode)) return false;
+    auto deny = [&](DeleteOutcome o) {
+        why = mounted() ? o : DeleteOutcome::NoSd;
+        return false;
+    };
+    why = DeleteOutcome::Ok;
+    if (!mounted()) return deny(DeleteOutcome::NoSd);
+    if (!whole && !cache->complete) return deny(DeleteOutcome::BadReq);
+    if (fileInfo(Root, info)) return deny(missingOr(DeleteOutcome::IoErr));
+    if (!S_ISDIR(info.st_mode)) return deny(DeleteOutcome::BadReq);
     sessionPath(id, "", path);
-    if (fileInfo(path, info) || !S_ISDIR(info.st_mode)) return false;
+    if (fileInfo(path, info)) return deny(missingOr(DeleteOutcome::IoErr));
+    if (!S_ISDIR(info.st_mode)) return deny(DeleteOutcome::NotFound);
     uint32_t entries = 0, folders = 0;
-    if (whole && !countEntries(path, entries)) return false;
+    if (whole && !countEntries(path, entries)) return deny(DeleteOutcome::IoErr);
     logPath(id, path);
-    if (!sameLog(path, cache->logCrc) || fileInfo(path, info)) return false;
+    // Any byte change to LOG.CSV since Review read it (or its removal) means the request is stale.
+    if (!sameLog(path, cache->logCrc)) return deny(DeleteOutcome::Stale);
+    if (fileInfo(path, info)) return deny(DeleteOutcome::IoErr);
     plan.preview = {id, at, whole ? 1u : 0u, 0};
     plan.checksum = crc(&info.st_ino, sizeof(info.st_ino), cache->logCrc);
     plan.checksum = crc(&info.st_dev, sizeof(info.st_dev), plan.checksum);
@@ -2627,18 +2666,18 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
             }
             return true;
         };
-        if (!checkAuxFile("STARS.TXT", plan.hasStars, 65536)) return false;
-        if (!checkAuxFile("STARS.BAK", plan.hasBackupStars, 65536)) return false;
-        if (!checkAuxFile("STARS.TMP", plan.hasTempStars, 65536)) return false;
+        if (!checkAuxFile("STARS.TXT", plan.hasStars, 65536)) return deny(DeleteOutcome::BadReq);
+        if (!checkAuxFile("STARS.BAK", plan.hasBackupStars, 65536)) return deny(DeleteOutcome::BadReq);
+        if (!checkAuxFile("STARS.TMP", plan.hasTempStars, 65536)) return deny(DeleteOutcome::BadReq);
 
         if (!cache->complete) {
-            if (!checkAuxFile("LOG.TMP", plan.hasTempLog, 256 + Part * 192)) return false;
+            if (!checkAuxFile("LOG.TMP", plan.hasTempLog, 256 + Part * 192)) return deny(DeleteOutcome::BadReq);
         }
     } else {
         sessionPath(id, "LOG.TMP", path);
-        if (!staged && !absent(path)) return false;
+        if (!staged && !absent(path)) return deny(DeleteOutcome::BadReq);
         sessionPath(id, "LOG.BAK", path);
-        if (!absent(path)) return false;
+        if (!absent(path)) return deny(DeleteOutcome::BadReq);
     }
 
     if (!old) {
@@ -2650,9 +2689,10 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
             mediaFolder(id, i * 600, path);
             if (fileInfo(path, info)) {
                 if (errno == ENOENT) continue;
-                return false;
+                return deny(DeleteOutcome::IoErr);
             }
-            if (!S_ISDIR(info.st_mode) || (whole && !countEntries(path, entries))) return false;
+            if (!S_ISDIR(info.st_mode)) return deny(DeleteOutcome::BadReq);
+            if (whole && !countEntries(path, entries)) return deny(DeleteOutcome::IoErr);
             plan.folders |= uint64_t(1) << i;
             ++folders;
         }
@@ -2674,12 +2714,12 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
             if (fileInfo(path, info)) {
                 if (errno == ENOENT && k >= 4) break;
                 if (errno == ENOENT) continue;
-                return false;
+                return deny(DeleteOutcome::IoErr);
             }
-            if (!S_ISREG(info.st_mode) || info.st_size < 0) return false;
+            if (!S_ISREG(info.st_mode) || info.st_size < 0) return deny(DeleteOutcome::BadReq);
             const bool validFile = knownMedia(path, id, second, k, info.st_size,
                                               cache->remove[i] & GridFile, clip, plan.checksum);
-            if (!validFile && cache->complete) return false;
+            if (!validFile && cache->complete) return deny(DeleteOutcome::BadReq);
             cache->remove[i] |= bit;
             ++plan.preview.files;
             plan.checksum = crc(path, strlen(path), plan.checksum);
@@ -2741,19 +2781,25 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, bool staged = fal
 
         if (old) {
             sessionPath(id, "", path);
-            if (!scanOrphansInFolder(-1, path)) return false;
+            if (!scanOrphansInFolder(-1, path)) return deny(DeleteOutcome::BadReq);
         } else {
             for (uint32_t i = 0; i < Part / 600; ++i) {
                 if (!(plan.folders & (uint64_t(1) << i))) continue;
                 mediaFolder(id, i * 600, path);
-                if (!scanOrphansInFolder(int(i), path)) return false;
+                if (!scanOrphansInFolder(int(i), path)) return deny(DeleteOutcome::BadReq);
             }
         }
     }
 
     plan.checksum = crc(&plan.folders, sizeof(plan.folders), plan.checksum);
+    if (!mounted()) return deny(DeleteOutcome::NoSd);
     // A count mismatch indicates a file or directory outside the log.
-    return mounted() && (whole ? entries == folders + plan.preview.files : plan.preview.findings == 1);
+    if (whole) {
+        if (entries != folders + plan.preview.files) return deny(DeleteOutcome::BadReq);
+    } else if (plan.preview.findings != 1) {
+        return deny(plan.preview.findings == 0 ? DeleteOutcome::NotFound : DeleteOutcome::BadReq);
+    }
+    return true;
 }
 
 bool copyLog(FILE *from, FILE *to, uint32_t at, uint32_t &sum) {
@@ -2849,12 +2895,17 @@ bool removeMedia(const DeletePlan &plan) {
     return true;
 }
 
-bool eraseSelection(const DeletePlan &plan) {
+// Returns Ok once the selection is fully committed (media, LOG.CSV and STARS.TXT); otherwise the
+// failure class. `starsFailed` reports a STARS.TXT update that failed AFTER the new LOG.CSV was
+// installed and the media removed: the updated log stays in place so Review recovers.
+DeleteOutcome eraseSelection(const DeletePlan &plan, bool &starsFailed) {
+    starsFailed = false;
+    auto ioFail = []() { return mounted() ? DeleteOutcome::IoErr : DeleteOutcome::NoSd; };
     const auto &preview = plan.preview;
     char log[48], temp[48], backup[48], aux[48];
     logPath(preview.id, log);
     if (preview.at == WholeSession) {
-        if (!removeMedia(plan)) return false;
+        if (!removeMedia(plan)) return ioFail();
         auto unlinkAux = [&](bool present, const char *name) -> bool {
             if (!present) return true;
             sessionPath(preview.id, name, aux);
@@ -2868,7 +2919,7 @@ bool eraseSelection(const DeletePlan &plan) {
             !unlinkAux(plan.hasBackupStars, "STARS.BAK") ||
             !unlinkAux(plan.hasStars, "STARS.TXT") ||
             !unlinkAux(plan.hasTempLog, "LOG.TMP")) {
-            return false;
+            return ioFail();
         }
         sessionPath(preview.id, "", temp);
         const bool ok = sameLog(log, cache->logCrc) && !unlink(log) && !rmdir(temp);
@@ -2877,42 +2928,53 @@ bool eraseSelection(const DeletePlan &plan) {
             if (starsDirty && starsDirtyId == preview.id) starsDirty = false;
         }
         if (!ok && mounted()) hal_storage_mark_unmounted();
-        return ok;
+        return ok ? DeleteOutcome::Ok : ioFail();
     }
     sessionPath(preview.id, "LOG.TMP", temp);
     sessionPath(preview.id, "LOG.BAK", backup);
     uint32_t sum = 0;
-    if (!stageLog(log, temp, preview.at, sum)) return false;
+    if (!stageLog(log, temp, preview.at, sum)) return ioFail();
     // The card can change during a long rewrite. Verify the selected files again before either rename.
     DeletePlan current{};
-    if (!inspectDelete(preview.id, preview.at, current, true) || current.checksum != plan.checksum ||
-        !sameLog(temp, sum) || rename(log, backup)) {
+    DeleteOutcome why = DeleteOutcome::Ok;
+    if (!inspectDelete(preview.id, preview.at, current, why, true) || current.checksum != plan.checksum) {
         if (sameLog(temp, sum)) unlink(temp);
-        return false;
+        if (why == DeleteOutcome::Ok) why = DeleteOutcome::Stale;
+        return mounted() ? why : DeleteOutcome::NoSd;
+    }
+    if (!sameLog(temp, sum) || rename(log, backup)) {
+        if (sameLog(temp, sum)) unlink(temp);
+        return ioFail();
     }
     if (rename(temp, log)) {
         if (mounted() && absent(log) && !rename(backup, log) && sameLog(temp, sum)) unlink(temp);
-        return false;
+        return ioFail();
     }
     // A failed log installation must leave all original media in place.
     if (!sameLog(log, sum) || !removeMedia(plan)) {
         if (mounted() && absent(temp) && !rename(log, temp) && !rename(backup, log) && sameLog(temp, sum))
             unlink(temp);
-        return false;
+        return ioFail();
     }
-    const bool ok = sameLog(backup, cache->logCrc) && !unlink(backup);
-    if (ok && preview.at < cache->length && (cache->starred[preview.at >> 3] & (1u << (preview.at & 7u)))) {
+    if (!sameLog(backup, cache->logCrc) || unlink(backup)) return ioFail();
+    if (preview.at < cache->length && (cache->starred[preview.at >> 3] & (1u << (preview.at & 7u)))) {
         cache->starred[preview.at >> 3] &= ~uint8_t(1u << (preview.at & 7u));
+        const bool wasMounted = mounted();
         if (!writeStarsSnapshot(preview.id, cache->starred, cache->length)) {
+            // Keep the updated LOG.CSV (loadStars() ignores stars on deleted rows) and retry the
+            // star update only on this same card; never report success.
             Guard lock;
             starsDirty = true;
             starsDirtyId = preview.id;
             starsDirtyLength = cache->length;
+            starsDirtyCard = hal_storage_card_session();
             ++starsGeneration;
             memcpy(starsSnapshot, cache->starred, sizeof(starsSnapshot));
+            starsFailed = true;
+            return wasMounted ? DeleteOutcome::IoErr : DeleteOutcome::NoSd;
         }
     }
-    return ok;
+    return DeleteOutcome::Ok;
 }
 
 void processDelete(const Request &request) {
@@ -2920,33 +2982,48 @@ void processDelete(const Request &request) {
     const bool whole = request.at == WholeSession;
     DeletePlan plan{};
     const char *error = nullptr;
-    if (!mounted() || !inspectDelete(request.id, request.at, plan)) {
-        error = "Cannot verify the session. Check the card and files.";
+    DeleteOutcome outcome = DeleteOutcome::Ok;
+    if (!inspectDelete(request.id, request.at, plan, outcome)) {
+        error = outcome == DeleteOutcome::Stale ? "The files changed. Check the session again."
+                                                : "Cannot verify the session. Check the card and files.";
     } else if (!preview) {
-        if (plan.checksum != request.token) error = "The files changed. Check the session again.";
-        else if (!eraseSelection(plan)) error = "Deletion stopped. Check the card and refresh Review.";
-        else {
+        if (plan.checksum != request.token) {
+            outcome = DeleteOutcome::Stale;
+            error = "The files changed. Check the session again.";
+        } else {
+            bool starsFailed = false;
+            outcome = eraseSelection(plan, starsFailed);
+            // The single storage_epoch bump for this commit attempt (media + LOG.CSV + STARS.TXT).
             hal_storage_bump_epoch();
-            hal_storage_refresh_space();
-            if (whole) {
-                uint32_t highest;
-                if (!scan(highest)) error = "Review could not refresh the session list.";
-            } else if (!selectSession(request.id)) error = "Review could not read the updated log.";
+            if (outcome != DeleteOutcome::Ok) {
+                error = starsFailed ? "Finding deleted but bookmarks failed. Check the card."
+                        : outcome == DeleteOutcome::Stale ? "The files changed. Check the session again."
+                        : "Deletion stopped. Check the card and refresh Review.";
+            } else {
+                hal_storage_refresh_space();
+                if (whole) {
+                    uint32_t highest;
+                    if (!scan(highest)) error = "Review could not refresh the session list.";
+                } else if (!selectSession(request.id)) error = "Review could not read the updated log.";
+            }
         }
     }
     Guard lock;
     state.loading = false;
     if (preview) {
         if (request.token != deleteSequence) return;
+        deleteOutcome = outcome;
         if (!error) {
             prepared = plan.preview;
             preparedCrc = plan.checksum;
         }
     } else if (whole || error) {
+        deleteOutcome = outcome;
         state.selected = 0;
         if (error) sessionTotal = 0;
-    } else if (request.id == state.id && state.findings) {
-        --state.findings;
+    } else {
+        deleteOutcome = outcome;
+        if (request.id == state.id && state.findings) --state.findings;
     }
     if (error) snprintf(state.error, sizeof(state.error), "%s", error);
 }
@@ -2991,7 +3068,9 @@ void worker(void *) {
             {
                 StorageIoGuard ioLock;
                 if (request.command == Command::List) {
-                    hal_storage_probe_sd();
+                    // Presence AND identity: a swapped card is unmounted here and remounted below.
+                    uint64_t sig = 0;
+                    hal_storage_probe_card(&sig);
                 }
                 bool remounted = false;
                 if (!tab5_storage_get_state()->sd_mounted) {
@@ -3216,6 +3295,7 @@ bool setStarred(uint32_t at, bool starred) {
         starsDirty = true;
         starsDirtyId = state.selected;
         starsDirtyLength = cache->length;
+        starsDirtyCard = reviewCard.load();
         ++starsGeneration;
         memcpy(starsSnapshot, cache->starred, sizeof(starsSnapshot));
         if (!starsQueued) {
@@ -3251,6 +3331,7 @@ bool previewDelete(uint32_t id, uint32_t at) {
         token = ++deleteSequence;
         state.loading = true;
         state.error[0] = 0;
+        deleteOutcome = DeleteOutcome::None;
     }
     cancelMedia();
     return send({Command::Preview, id, at, token});
@@ -3273,9 +3354,15 @@ bool confirmDelete(uint32_t id, uint32_t at) {
         prepared = {};
         state.loading = true;
         state.error[0] = 0;
+        deleteOutcome = DeleteOutcome::None;
     }
     cancelMedia();
     return send({Command::Delete, id, at, token});
+}
+
+DeleteOutcome lastDeleteOutcome() {
+    Guard lock;
+    return deleteOutcome;
 }
 
 void cancelDelete() {

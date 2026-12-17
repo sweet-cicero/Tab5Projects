@@ -1931,7 +1931,7 @@ const char *record(uint32_t highest) {
         xSemaphoreGive(photoLock);
     }
     uint32_t second = 0;
-    uint32_t nextEvent = 0;
+    uint32_t nextEvent = 0, nextGrid = 0;
     bool continuing = false;
     MotionRecording recording{};
     AudioRecording audioRec{};
@@ -2025,13 +2025,18 @@ const char *record(uint32_t highest) {
             row.at = part.elapsed;
             const bool drop = levels.check(row, spotHighC);
             row.peak = score(row);
-            if (recording.file) row.sources &= ~Motion;
-            if (second < nextEvent || second < 3) row.sources = drop ? Ncir : 0;
+            // An open clip already includes this movement. Space standalone grids
+            // independently so the memory test stays within its fixed trail capacity.
+            if (recording.file || (second < nextGrid && !status().motionFrames)) row.sources &= ~Motion;
+            const bool waiting = second < nextEvent;
+            if (second < 3) row.sources = drop ? Ncir : 0;
+            else if (waiting) row.sources = (row.sources & Motion) | (drop ? Ncir : 0);
             if (continuing && row.motion >= (limits.motion + 1) / 2) row.sources |= Motion;
             if (row.sources || part.elapsed >= 1) continuing = false;
             if (row.sources) {
-                // A standalone drop does not postpone a finding from another sensor.
-                if (!drop || row.sources != Ncir) nextEvent = second + limits.interval;
+                // Independent findings during the wait must not extend it.
+                if (row.sources & Motion) nextGrid = second + limits.interval;
+                if (!waiting && (!drop || row.sources != Ncir)) nextEvent = second + limits.interval;
                 if (temporary) {
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
@@ -3267,14 +3272,27 @@ bool testSensors() {
     return begin(60, false, false, false, true);
 }
 
-void stop() {
-    Guard lock;
+static void stopLocked() {
     if (state.phase == Phase::Starting) endSampling(0);
     else if (state.phase == Phase::Running) {
         uint32_t end = (elapsedMs() + 999) / 1000;
         if (state.duration) end = std::min(end, state.duration);
         endSampling(end);
     }
+}
+
+void stop() {
+    Guard lock;
+    stopLocked();
+}
+
+void batterySample(int percent, int currentMa, bool charging) {
+    // Use the Tab5 INA226 discharge threshold. USB detection alone misses wall chargers.
+    if (percent < 0 || percent > 2 || currentMa >= -10 || charging) return;
+    Guard lock;
+    if (state.temporary || state.phase != Phase::Running) return;
+    state.lowBatteryStop = true;
+    stopLocked();
 }
 
 void refresh() {

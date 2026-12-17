@@ -800,10 +800,17 @@ void drawLevels(UiRect r) {
     }
 }
 
+bool savedOnLowBattery() {
+    const auto st = capture::status();
+    return st.lowBatteryStop && st.id == run.id && st.phase == capture::Phase::Done && !run.interrupted;
+}
+
 void drawSession(int x, int y) {
     char elapsed[16], status[96];
     span(elapsed, run.elapsed);
     if (run.id == UINT32_MAX) snprintf(status, sizeof(status), "Test    /    Memory only    /    %s", elapsed);
+    else if (savedOnLowBattery())
+        snprintf(status, sizeof(status), "Saved    /    Low battery    /    %s", elapsed);
     else snprintf(status, sizeof(status), "Session %lu    /    %s    /    %s", (unsigned long)run.id,
              run.interrupted ? "Interrupted" : "Saved", elapsed);
     label(x, y, status, run.interrupted ? g_pal.alert : g_pal.text_muted);
@@ -883,7 +890,8 @@ void drawEvent(UiRect r) {
     const bool saved = starredAt(selected.at);
     char buf[96];
     const int n = sourceCount(selected.sources);
-    snprintf(buf, sizeof(buf), "Finding %d of %d     /     %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
+    if (savedOnLowBattery()) snprintf(buf, sizeof(buf), "Finding %d of %d    /    Saved on low battery", cursor + 1, count);
+    else snprintf(buf, sizeof(buf), "Finding %d of %d     /     %d %s", cursor + 1, count, n, n == 1 ? "sensor" : "sensors");
     label(r.x, r.y + 12, buf, g_pal.text_muted);
     stamp(buf, selected.at, true);
     label(r.x, r.y + 54, buf, g_pal.primary, BM_FONT_40);

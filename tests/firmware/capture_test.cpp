@@ -4,6 +4,7 @@
 using namespace capture;
 using namespace std::filesystem;
 bool fast = false, low = false, rotate = false;
+int cutoff = -1;
 uint16_t pixels[640 * 360];
 int16_t noise[512];
 void vTaskDelay(int ms) {
@@ -42,6 +43,19 @@ void vTaskDelay(int ms) {
         camera(nullptr, levels, rotate && s >= 4 ? 1 : 0);
     }
     update();
+    if (cutoff >= 0) {
+        batterySample(3, -500, false);
+        batterySample(-1, -500, false);
+        batterySample(2, 0, false);
+        batterySample(2, -10, false);
+        batterySample(2, 250, true);
+        batterySample(2, -500, true);
+        assert(state.phase == Phase::Running);
+        if (elapsedMs() >= 5500) {
+            batterySample(cutoff, -500, false);
+            assert(state.phase == Phase::Stopping);
+        }
+    }
 }
 void waitWorker() {
     try {
@@ -158,5 +172,18 @@ int main() {
     waitWorker();
     assert(state.phase == Phase::Done && reading(4, f) && !(f.sources & Motion));
     assert(reading(7, f) && (f.available & Motion) && !f.motion);
+    rotate = false;
+    for (int level : {2, 1, 0}) {
+        cutoff = level;
+        assert(start(level == 2 ? 0 : 12, true, true));
+        assert(!status().lowBatteryStop);
+        waitWorker();
+        assert(state.phase == Phase::Done && state.lowBatteryStop && state.saved == 6);
+        assert(session(0, s) && !s.interrupted && s.elapsed == 6);
+        assert(finding(0, f) && f.at == 4 && f.photo && f.audio && f.trail);
+        assert(capture::open(s.id));
+        waitWorker();
+        assert(reading(5, f) && !reading(6, f));
+    }
     puts("Passed");
 }

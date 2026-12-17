@@ -5,7 +5,7 @@
 using namespace capture;
 namespace fs = std::filesystem;
 
-enum class Scene { Sustained, Changes, Stop, Low, Rollover };
+enum class Scene { Sustained, Changes, Stop, Low, RadioFirst, Rollover };
 static Scene scene;
 
 void vTaskDelay(int ms) {
@@ -20,7 +20,13 @@ void vTaskDelay(int ms) {
     memset(levels, 95, sizeof(levels));
     // The first change is smaller than the peak. The last changes reach only half of the trigger limit.
     const uint32_t start = scene == Scene::Rollover ? (Part - 4) * GridRate : 45;
-    if (tick >= start && tick < start + 180) {
+    if (scene == Scene::RadioFirst) {
+        radio(true, true, 2, tick / GridRate == 3 ? -30 : -50);
+        if (tick / GridRate == 8 || tick / GridRate == 13)
+            memset(levels, tick % 2 ? 185 : 40, 120);
+        if (tick / GridRate == 11) acceleration(0, 0, 2);
+        else acceleration(0, 0, 1);
+    } else if (tick >= start && tick < start + 180) {
         const int cells = tick < start + 6 ? 40 : tick < start + 120 ? 70 : 21;
         memset(levels, tick % 2 ? 185 : 40, cells);
     }
@@ -108,6 +114,15 @@ int main() {
     const uint32_t length = checkClip(low, 3, 15);
     assert(length >= 115 && length <= 130 && !status().motionFrames);
     assert(reading(19, row));
+
+    // A BLE finding at 3 s and vibration at 11 s must not hide either movement.
+    const auto radioFirst = recordScene(Scene::RadioFirst, 18);
+    assert(finding(0, row) && row.at == 3 && (row.sources & Ble));
+    assert(finding(1, row) && row.at == 8 && row.sources == Motion && row.trail);
+    assert(checkClip(radioFirst, 8, 6 * GridRate) >= 4 * GridRate);
+    assert(finding(2, row) && row.at == 11 && (row.sources & Vibration));
+    assert(finding(3, row) && row.at == 13 && row.sources == Motion && row.trail);
+    assert(checkClip(radioFirst, 13, 11 * GridRate) >= 4 * GridRate);
 
     const auto last = recordScene(Scene::Rollover, Part + 6);
     assert(checkClip(last - 1, Part - 4, (Part - 6) * GridRate) == 6 * GridRate);

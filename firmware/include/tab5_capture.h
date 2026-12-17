@@ -15,11 +15,11 @@ struct Thresholds {
     int vibration = 45;  // Acceleration in mg.
     int motion = 10;     // Percent of the image that changed.
     int radio = 6;       // Absolute change in dB.
-    int interval = 8;    // Minimum seconds between findings.
+    int interval = 8;    // Wait between regular findings.
 };
 constexpr Thresholds MinThresholds{5, 5, 1, 1, 8};
 constexpr Thresholds MaxThresholds{40, 500, 80, 40, 120};
-// Independent temperature drops can add findings between the regular triggers.
+// Motion and temperature drops can add findings between the regular triggers.
 constexpr int MaxFindings = 8 * 3600;
 Thresholds thresholds();
 bool setThresholds(const Thresholds &limits);
@@ -44,7 +44,7 @@ struct Status {
     // Timers count seconds across all log files. Only a successful card flush advances saved.
     uint32_t id, elapsed, duration, saved, findings;
     uint16_t available;
-    bool loading, mediaFull, temporary, motionFrames;
+    bool loading, mediaFull, temporary, motionFrames, lowBatteryStop;
     uint32_t selected;
     char error[64];
 };
@@ -104,6 +104,7 @@ inline bool start(uint32_t seconds) {
 // A one-minute sensor test uses memory only. Review shows the results once.
 bool testSensors();
 void stop();
+void batterySample(int percent, int currentMa, bool charging);
 bool active();
 Status status();
 Finding live();

@@ -23,6 +23,8 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 5. Tap **Arm all sensors**. Capture stays silent so its own speaker never triggers a sound finding. After 30 seconds without a touch, the screen dims while logging continues—tap once to wake the display.
 6. Let the timer finish or tap **Stop and save** to open **Review**.
 
+If the battery supplies power and its estimated level reaches 2% or less, the Tab5 stops capture and saves the session automatically. The Tab5 checks battery current every half second. A weak external supply can still let the battery discharge. The memory-only test does not save files.
+
 ### Inspect sound and sensor readings
 
 **Arm all sensors** saves a summary each second. In **Review → Findings**, select a finding.
@@ -61,6 +63,8 @@ A drop of at least 3 °C below the reference creates a finding, even during the 
 In **Review → Findings**, select a finding to see the U028 object temperature for eight seconds on each side. The center line marks the finding. Gaps indicate missing readings. Tap the graph on the Tab5 to select **16 seconds**, **1 minute**, or **4 minutes**. Use **Port A** to filter the list by sensor triggers.
 
 ### Motion video
+
+After the first three seconds, motion can start a video during the wait between findings. An open video includes ongoing movement. If color video is off, the wait between motion grids still applies.
 
 In **Capture Options**, enable **Save motion frames**. Select **15 fps** (default) or **30 fps**. Tap **Apply** to save the choice across restarts.
 

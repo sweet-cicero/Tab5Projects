@@ -220,6 +220,7 @@ static void refresh_power_telemetry(void) {
         capture::measure({{capture::Millivolts, float(mv)}, {capture::Milliamps, float(ma)},
                           {capture::Milliwatts, next.power_mw}, {capture::Charging, float(next.is_charging)}});
         if (next.battery_percent >= 0) capture::measure({{capture::Battery, float(next.battery_percent)}});
+        capture::batterySample(next.battery_percent, ma, next.is_charging);
     }
 }
 

@@ -28,6 +28,7 @@ static void check(const Options &expected) {
     const auto value = options();
     assert(value.motionFrames == expected.motionFrames);
     assert(value.bright30 == expected.bright30);
+    assert(value.fahrenheit == expected.fahrenheit);
     assert(value.photos == expected.photos);
     assert(value.soundClips == expected.soundClips);
     assert(start(1));
@@ -47,8 +48,8 @@ int main() {
     check({false, false, false});
     assert(setThresholds(MaxThresholds));
 
-    for (int mask = 0; mask < 16; ++mask) {
-        Options value{bool(mask & 1), bool(mask & 2), bool(mask & 4), bool(mask & 8)};
+    for (int mask = 0; mask < 32; ++mask) {
+        Options value{bool(mask & 1), bool(mask & 2), bool(mask & 4), bool(mask & 8), bool(mask & 16)};
         assert(setOptions(value));
         const auto writes = Preferences::mediaWrites;
         assert(setOptions(value));
@@ -77,5 +78,5 @@ int main() {
     SD_MMC.free = 100 << 20;
     check({});
     assert(status().motionFrames);
-    puts("All 16 recording choices persisted across hunts and restarts.");
+    puts("All 32 option combinations persisted across hunts and restarts.");
 }

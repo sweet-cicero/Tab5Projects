@@ -205,8 +205,8 @@ constexpr const char* ghostLore[] = {
     "Tablet warmth vs. air\n"
     "Hunters look for sudden temperature shifts\n"
     "when investigating an old room.\n"
-    "Your Tab5 has a built-in chip thermometer\n"
-    "measured in degrees Celsius (C).\n"
+    "The Tab5 has a chip thermometer.\n"
+    "Select C or F in Options.\n"
     "Check it at startup and after 10 minutes.\n"
     "It measures the busy computer chip inside!\n"
     "Here the chip warmed to 31.8 C on its own.",
@@ -446,7 +446,7 @@ constexpr const char* guidePages[] = {
     "camera, plug it into red Port A.\n"
     "Open Port A and tap Thermal sensor.\n"
     "Aim at a wall and wave a warm hand.\n"
-    "Read temperatures in degrees Celsius (C).\n"
+    "Select Celsius or Fahrenheit in Options.\n"
     "Warm hands glow gold; cool air turns blue!",
 
     "Optional doorway beam\n"
@@ -462,7 +462,7 @@ constexpr const char* guidePages[] = {
     "If you have an optional U028 non-contact\n"
     "infrared (NCIR) thermometer, tap Port A.\n"
     "Open Thermal sensor and aim at a book.\n"
-    "Read the spot in degrees Celsius (C).\n"
+    "Select Celsius or Fahrenheit in Options.\n"
     "Rest your warm palm on the book for 1 min.\n"
     "Lift your hand and check that same spot!\n"
     "Your invisible handprint warmed to 26.7 C!",

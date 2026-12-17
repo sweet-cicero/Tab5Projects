@@ -1,6 +1,6 @@
 #include "ui_plots.h"
 #include "ui_common.h"
-#include "tab5_capture.h"
+#include "ui_temperature.h"
 
 namespace {
 
@@ -296,6 +296,7 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
     constexpr uint16_t kPortSources = capture::Emf | capture::Thermal | capture::Ncir | capture::Distance;
     const uint16_t portAvail = latestLive.available & kPortSources;
     const bool portTrig = (latestLive.sources & kPortSources) != 0;
+    const UiTemperature units;
     char portText[48] = {};
     if (portAvail & capture::Emf) {
         if (fabsf(latestLive.emfMg - roundf(latestLive.emfMg)) >= 0.05f) {
@@ -304,9 +305,9 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
             snprintf(portText, sizeof(portText), "Optional Port A  EMF %.0f mG", latestLive.emfMg);
         }
     } else if (portAvail & capture::Thermal) {
-        snprintf(portText, sizeof(portText), "Optional Port A  %.1f to %.1f C", latestLive.coolC, latestLive.warmC);
+        snprintf(portText, sizeof(portText), "Optional Port A  %.1f to %.1f %c", units.value(latestLive.coolC), units.value(latestLive.warmC), units.unit());
     } else if (portAvail & capture::Ncir) {
-        snprintf(portText, sizeof(portText), "Optional Port A  %.1f C", latestLive.spotC);
+        snprintf(portText, sizeof(portText), "Optional Port A  %.1f %c", units.value(latestLive.spotC), units.unit());
     } else if (portAvail & capture::Distance) {
         snprintf(portText, sizeof(portText), "Optional Port A  %.0f mm", latestLive.distanceMm);
     }

@@ -3,7 +3,7 @@
  */
 
 #include "ui_common.h"
-#include "tab5_capture.h"
+#include "ui_temperature.h"
 
 namespace {
 /* Landscape (1280x720) Geometry */
@@ -247,20 +247,21 @@ void thermal(const tab5_grove_ghost_state_t& g, bool portrait, bool full) {
     char buffer[56];
     const int x = info.x + 16, y = info.y + (portrait ? 24 : 44), step = portrait ? 34 : 56;
     const bool hasSpot = state.gridValid || g.ncir_connected;
+    const UiTemperature units;
     const float reading = hasSpot ? g.spot_temp_c : base;
     const char* label = state.gridValid ? "Lowest temperature" :
                         (g.ncir_connected ? "Object temperature" : "Ambient temperature");
     text(x, y, label, g_pal.text_primary);
-    if (isfinite(reading)) snprintf(buffer, sizeof(buffer), "%.1f C   %.1f F", reading, reading * 1.8 + 32);
+    if (isfinite(reading)) snprintf(buffer, sizeof(buffer), "%.1f %c", units.value(reading), units.unit());
     else snprintf(buffer, sizeof(buffer), "Waiting for data");
     text(x, y + step, buffer, g_pal.primary, portrait ? BM_FONT_24 : BM_FONT_40);
     if (hasSpot) {
-        if (isfinite(base)) snprintf(buffer, sizeof(buffer), "%s  %.1f C", state.gridValid ? "Reference" : "Ambient", base);
+        if (isfinite(base)) snprintf(buffer, sizeof(buffer), "%s  %.1f %c", state.gridValid ? "Reference" : "Ambient", units.value(base), units.unit());
         else snprintf(buffer, sizeof(buffer), "Ambient  --");
         text(x, y + 2 * step, buffer, g_pal.text_primary);
     }
     if (hasSpot && isfinite(reading) && isfinite(base)) {
-        snprintf(buffer, sizeof(buffer), "Drop  %.1f C", g.cold_drop_c);
+        snprintf(buffer, sizeof(buffer), "Drop  %.1f %c", units.change(g.cold_drop_c), units.unit());
         text(x, y + 3 * step, buffer, g.cold_spot_alert ? g_pal.amber : g_pal.text_muted);
     }
     if (isfinite(g.humidity_pct)) {

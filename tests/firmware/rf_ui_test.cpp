@@ -2,6 +2,9 @@
 // Traces, Wi-Fi and BLE tabs; no "BLE" text or tab appears without a BLE controller; the
 // controls and tabs stay >= 56 px tall; Lock/Rescan reach the HAL.
 #include "ui_common.h"
+#include "tab5_capture.h"
+
+capture::Options capture::options() { return {}; }
 #include <cassert>
 #include <cstdio>
 #include <string>

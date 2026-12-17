@@ -1,7 +1,7 @@
 #include "ui_trace.h"
 #include "ui_plots.h"
 #include "ui_review.h"
-#include "tab5_capture.h"
+#include "ui_temperature.h"
 
 namespace {
 TracePanel panel;
@@ -99,12 +99,12 @@ void settings(const tab5_touch_state_t* t, bool full) {
             bool& enabled;
         };
         const Option settings[] = {
-            {"Save motion frames", "Records until motion stays low for 2 s.", TraceIcon::Camera, draftOptions.motionFrames},
+            {"Save motion frames", "Use 30 fps in bright light.", TraceIcon::Camera, draftOptions.motionFrames},
             {"Save photos", "One still picture per finding.", TraceIcon::Camera, draftOptions.photos},
             {"Save sound clips", "Listen with Play sound in Review.", TraceIcon::Mic, draftOptions.soundClips},
         };
         for (int i = 0; i < 3; i++) {
-            const auto r = rect(x + 24, y + 118 + 86 * i, 608, 79);
+            const auto r = rect(x + 24, y + 114 + 81 * i, 608, 74);
             const Option& option = settings[i];
             bool& on = option.enabled;
             const bool tap = ui_rect_tapped(r, t, 0);
@@ -114,26 +114,33 @@ void settings(const tab5_touch_state_t* t, bool full) {
                 ui_trace_icon(option.icon, r.x + 38, r.y + 39, g_pal.primary, g_pal.bg_inset);
                 text(r.x + 74, r.y + 24, option.name, g_pal.text_primary, BM_FONT_24);
                 text(r.x + 74, r.y + 56, option.hint, g_pal.text_muted);
-                ui_draw_pill(rect(r.x + 472, r.y + 9, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
+                ui_draw_pill(rect(r.x + 472, r.y + 6, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
                 ui_mark_rect_dirty(r);
             }
         }
+        const auto celsius = rect(x + 24, y + 380, 138, 54);
+        const auto fahrenheit = rect(x + 172, y + 380, 138, 54);
         const auto slow = rect(x + 350, y + 380, 132, 54);
         const auto fast = rect(x + 492, y + 380, 140, 54);
+        const bool chooseC = !saveFailed && ui_rect_tapped(celsius, t, 0);
+        const bool chooseF = !saveFailed && ui_rect_tapped(fahrenheit, t, 0);
+        if (chooseC || chooseF) draftOptions.fahrenheit = chooseF;
         const bool chooseSlow = !saveFailed && ui_rect_tapped(slow, t, 0);
         const bool chooseFast = !saveFailed && ui_rect_tapped(fast, t, 0);
         if (chooseSlow || chooseFast) draftOptions.bright30 = chooseFast;
-        if (full || save || chooseSlow || chooseFast) {
-            bm_fill_rect(x + 24, y + 376, 608, 65, g_pal.bg_panel);
+        if (full || save || chooseSlow || chooseFast || chooseC || chooseF) {
+            bm_fill_rect(x + 24, y + 351, 608, 90, g_pal.bg_panel);
             if (saveFailed) {
                 text(x + 24, y + 406, "The tablet could not save these choices.", g_pal.amber);
             } else {
-                text(x + 24, y + 393, "Motion video", g_pal.text_primary);
-                text(x + 24, y + 420, "Use 30 fps in bright light.", g_pal.text_muted);
+                text(x + 24, y + 365, "Temperature", g_pal.text_primary);
+                text(x + 350, y + 365, "Motion video", g_pal.text_primary);
+                ui_draw_pill(celsius, "Celsius", g_pal.primary, !draftOptions.fahrenheit);
+                ui_draw_pill(fahrenheit, "Fahrenheit", g_pal.primary, draftOptions.fahrenheit);
                 ui_draw_pill(slow, "15 fps", g_pal.primary, !draftOptions.bright30);
                 ui_draw_pill(fast, "30 fps", g_pal.primary, draftOptions.bright30);
             }
-            tab5_fb_mark_dirty(x + 24, y + 376, 608, 65);
+            tab5_fb_mark_dirty(x + 24, y + 351, 608, 90);
         }
     }
 }
@@ -243,9 +250,10 @@ void footer(const UiRect& r) {
     auto p = tab5_power_get_state();
     auto imu = tab5_imu_get_state();
     const auto live = capture::live();
-    char power[24] = "-- mW", temp[24] = "-- C", radio[48], wifi[8] = "--";
+    const UiTemperature units;
+    char power[24] = "-- mW", temp[24] = "--", radio[48], wifi[8] = "--";
     if (p->ina226_available) snprintf(power, sizeof power, "%.0f mW", p->power_mw);
-    if (imu->available) snprintf(temp, sizeof temp, "%.1f C", imu->temp_c);
+    if (imu->available) snprintf(temp, sizeof temp, "%.1f %c", units.value(imu->temp_c), units.unit());
     if (live.available & capture::Wifi) snprintf(wifi, sizeof wifi, "%u", live.wifiCount);
     if (live.available & capture::Ble) {
         snprintf(radio, sizeof radio, "Wi-Fi %s  /  BLE %u", wifi, (unsigned)live.bleCount);

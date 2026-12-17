@@ -421,15 +421,23 @@ static void checkLimits(bool portrait) {
     assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("Save motion frames"));
     assert(labels.count("15 fps") && labels.count("30 fps"));
-    assert(!savedChoices.bright30);
+    assert(!savedChoices.bright30 && !savedChoices.fahrenheit);
+    assert(labels.count("Celsius") && labels.count("Fahrenheit"));
+    tapLabel("Fahrenheit");
+    tap(x - 156, y + 247);
+    assert(!savedChoices.fahrenheit);
+    tap(portrait ? 198 : 950, optionsY);
+    tapLabel("Fahrenheit");
     tapLabel("30 fps");
     tap(x + 156, y + 247);
-    assert(savedChoices.bright30 && labels.count("Motion at 30 fps + photos + sound"));
+    assert(savedChoices.fahrenheit && savedChoices.bright30 && labels.count("Motion at 30 fps + photos + sound"));
     tap(portrait ? 198 : 950, optionsY);
+    tapLabel("Celsius");
     tapLabel("15 fps");
     assert(savedChoices.photos && savedChoices.soundClips && savedChoices.motionFrames);
     tap(x + 156, y + 247);
 
+    assert(!savedChoices.fahrenheit);
     tap(limitsX, optionsY);
     assert(ui_trace_panel() == TracePanel::Limits);
     const int plus = x + 272, minus = x + 12;

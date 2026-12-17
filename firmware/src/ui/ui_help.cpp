@@ -32,8 +32,8 @@ constexpr const char* home[] = {
     "Always ask everyone before you record!\n"
     "All three switches start ON.\n"
     "Tap any switch to turn it ON or OFF.\n"
-    "Want numbers only, with no pics or sound?\n"
-    "Turn all three switches OFF!\n"
+    "Select Celsius or Fahrenheit.\n"
+    "Use 30 fps in bright light.\n"
     "Tap Apply to save your choices.\n"
     "Your choices stay until you change them.",
 

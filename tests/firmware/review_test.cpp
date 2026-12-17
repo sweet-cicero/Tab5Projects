@@ -107,6 +107,8 @@ bool session(int index, Session &out) {
     out = {1, 28800, 28800, uint32_t(findingCount()), "2026-03-01 14:22:11", false};
     return true;
 }
+Options choices;
+Options options() { return choices; }
 Status status() {
     Status state{};
     state.phase = Phase::Done;
@@ -171,6 +173,8 @@ bool reading(uint32_t at, Finding &out) {
             out.sources = Sound | Vibration | Motion | Wifi | Ble | Thermal | Ncir | Distance;
             out.audio = out.photo = true;
             out.readings.data[Ambient] = 245;
+            out.readings.data[Humidity] = 475;
+            out.readings.data[ImuTemp] = 320;
             out.readings.data[AudioLead] = 250;
             break;
         case 4: break;
@@ -465,7 +469,11 @@ static void checkReadings() {
     assert(isnan(trace.values[6]) && trace.low == 29.4f && trace.high == 32.5f);
     tap(Action::Temperature);
     assert(view == View::Temperature && contains("Low 29.4 C") && contains("High 32.5 C"));
+    capture::choices.fahrenheit = true;
+    assert(fabs(UiTemperature{}.change(3) - 5.4) < 0.001);
     tap(Action::Temperature, 30);
+    assert(contains("Low 84.9 F") && contains("High 90.5 F"));
+    capture::choices.fahrenheit = false;
     assert(contains("-30 s") && contains("+30 s"));
     tap(Action::Temperature, 120);
     assert(contains("-120 s") && contains("+120 s"));
@@ -927,7 +935,13 @@ static void checkSpectrum() {
     openLatest(false);
     tap(Action::Select, 3);
     tap(Action::Sensors);
-    assert(view == View::Sensors && contains("24.5 / -"));
+    assert(view == View::Sensors && contains("24.5 / 47.5"));
+    tap(Action::Findings);
+    capture::choices.fahrenheit = true;
+    tap(Action::Sensors);
+    assert(contains("Ambient / humidity   F / %") && contains("76.1 / 47.5"));
+    assert(contains("IMU temperature   F") && contains("89.6"));
+    capture::choices.fahrenheit = false;
     tap(Action::Findings);
     cardResult = ReplayState::Ready;
     tap(Action::Spectrum);

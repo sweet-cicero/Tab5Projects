@@ -29,6 +29,7 @@ struct Options {
     bool photos = true;
     bool soundClips = true;
     bool bright30 = false;
+    bool fahrenheit = false;
 };
 Options options();
 bool setOptions(const Options &value);

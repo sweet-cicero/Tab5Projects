@@ -172,12 +172,12 @@ int sessionTotal;
 Review *cache;
 Thresholds limits;
 Options savedOptions;
-// One key keeps the three switches together if power fails during a write.
+// One key keeps the capture options together if power fails during a write.
 constexpr char OptionsKey[] = "media1";
-constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4, FastBit = 8;
+constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4, FastBit = 8, FahrenheitBit = 16;
 constexpr uint8_t optionBits(const Options &v) {
     return (v.motionFrames ? MotionBit : 0) | (v.photos ? PhotoBit : 0) | (v.soundClips ? SoundBit : 0) |
-           (v.bright30 ? FastBit : 0);
+           (v.bright30 ? FastBit : 0) | (v.fahrenheit ? FahrenheitBit : 0);
 }
 std::atomic<uint32_t> legacyId;
 int loadedIndex = -1, loadingIndex = -1;
@@ -3219,10 +3219,11 @@ void init() {
     Preferences prefs;
     if (prefs.begin("ghosttrap", true)) {
         const uint8_t bits = prefs.getUChar(OptionsKey, optionBits({}));
-        if (!(bits & ~(MotionBit | PhotoBit | SoundBit | FastBit))) {
+        if (!(bits & ~(MotionBit | PhotoBit | SoundBit | FastBit | FahrenheitBit))) {
             Guard lock;
             savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit),
-                            bool(bits & FastBit)};
+                            bool(bits & FastBit),
+                            bool(bits & FahrenheitBit)};
         }
         Thresholds saved;
         if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {

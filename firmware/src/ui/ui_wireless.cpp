@@ -9,6 +9,7 @@
  */
 
 #include "ui_common.h"
+#include "ui_temperature.h"
 #include <atomic>
 
 namespace {
@@ -730,14 +731,14 @@ void ui_rf_update(const tab5_touch_state_t* touch, float dt_sec, bool full_redra
     }
     /* ---- Chip temperature (BMI270) */
     {
-        char tv[24], td[24], tc[24];
-        snprintf(tv, sizeof(tv), "%.1f C", chip / 10.0);
-        snprintf(td, sizeof(td), "%.1f F", chip * 0.18 + 32);
-        snprintf(tc, sizeof(tc), "%+.1f C", (chip - st.chipBase) / 10.0);
-        const uint32_t h = fnvs(fnvs(fnvs(fnvi(2166136261u, temp), tv), td), tc);
+        const UiTemperature units;
+        char tv[24], tc[24];
+        snprintf(tv, sizeof(tv), "%.1f %c", units.value(chip / 10.0), units.unit());
+        snprintf(tc, sizeof(tc), "%+.1f %c", units.change((chip - st.chipBase) / 10.0), units.unit());
+        const uint32_t h = fnvs(fnvs(fnvi(2166136261u, temp), tv), tc);
         if (h != st.chipHdr) {
             st.chipHdr = h;
-            header(l.chip, "Chip temperature", temp ? td : "No reading", temp ? tv : "-- C", temp ? tc : "", g_pal.secondary);
+            header(l.chip, "Chip temperature", temp ? "BMI270" : "No reading", temp ? tv : "--", temp ? tc : "", g_pal.secondary);
         }
         const UiRect cb = plotBox(l.chip);
         if (!st.chip.drawn || st.chip.drawnValid != temp) wiperRedraw(cb, st.chip, temp, g_pal.secondary, "Waiting for data");

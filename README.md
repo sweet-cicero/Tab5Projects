@@ -25,6 +25,10 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 
 If the battery supplies power and its estimated level reaches 2% or less, the Tab5 stops capture and saves the session automatically. The Tab5 checks battery current every half second. A weak external supply can still let the battery discharge. The memory-only test does not save files.
 
+### Select a temperature unit
+
+On the Tab5, open **Home → Options**. Under **Temperature**, select **Celsius** (default) or **Fahrenheit**. Tap **Apply**. The Tab5 keeps the setting after a restart. It applies to live readings and previous findings. The card stores Celsius values in either mode. The U028 drop threshold stays at 3 °C (5.4 °F).
+
 ### Inspect sound and sensor readings
 
 **Arm all sensors** saves a summary each second. In **Review → Findings**, select a finding.

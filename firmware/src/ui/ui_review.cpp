@@ -1,6 +1,6 @@
 #include "ui_review.h"
 #include "ui_trace.h"
-#include "tab5_capture.h"
+#include "ui_temperature.h"
 #include "tab5_fft.h"
 #include <atomic>
 #include <math.h>
@@ -628,6 +628,7 @@ void drawTimeline(UiRect area) {
 }
 
 void portReadings(char (&out)[96], const Finding& f, uint16_t mask) {
+    const UiTemperature units;
     const uint16_t sensors = f.available & mask;
     out[0] = 0;
     if (sensors & capture::Emf) {
@@ -639,11 +640,11 @@ void portReadings(char (&out)[96], const Finding& f, uint16_t mask) {
     }
     if (sensors & capture::Thermal) {
         size_t n = strlen(out);
-        snprintf(out + n, sizeof(out) - n, "%sU016 %.1f to %.1f C", n ? "    " : "", f.coolC, f.warmC);
+        snprintf(out + n, sizeof(out) - n, "%sU016 %.1f to %.1f %c", n ? "    " : "", units.value(f.coolC), units.value(f.warmC), units.unit());
     }
     if (sensors & capture::Ncir) {
         size_t n = strlen(out);
-        snprintf(out + n, sizeof(out) - n, "%sU028 %.1f C", n ? "    " : "", f.spotC);
+        snprintf(out + n, sizeof(out) - n, "%sU028 %.1f %c", n ? "    " : "", units.value(f.spotC), units.unit());
     }
     if (sensors & capture::Distance) {
         size_t n = strlen(out);
@@ -820,6 +821,7 @@ constexpr int MaxRadius = 120;
 static int temperatureRadius = 8;
 
 struct TemperatureTrace {
+    const UiTemperature units{};
     float values[2 * MaxRadius + 1];
     float low = 381, high = -71;
     int radius;
@@ -848,7 +850,7 @@ struct TemperatureTrace {
         char text[40];
         if (compact) {
             label(area.x, area.y + 12, "U028", color);
-            if (isfinite(values[radius])) snprintf(text, sizeof text, "%.1f C", values[radius]);
+            if (isfinite(values[radius])) snprintf(text, sizeof text, "%.1f %c", units.value(values[radius]), units.unit());
             else strcpy(text, "No data");
             label(area.x, area.y + 39, text, g_pal.text_primary, BM_FONT_24);
             label(area.x, area.y + 68, "Tap to enlarge", g_pal.text_muted);
@@ -859,7 +861,7 @@ struct TemperatureTrace {
         const int divisions = compact ? 1 : 4;
         for (int i = 0; i <= divisions; ++i) {
             const int y = top + i * (bottom - top) / divisions;
-            snprintf(text, sizeof text, "%.1f C", upper - i * (upper - lower) / divisions);
+            snprintf(text, sizeof text, "%.1f %c", units.value(upper - i * (upper - lower) / divisions), units.unit());
             label(left - 12, y, text, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
             bm_hline(left, y, right - left + 1, g_pal.line);
         }
@@ -1200,8 +1202,10 @@ void drawSensors() {
     const int top = portrait ? 270 : 160;
     const int rows = 7, height = (bar.y - top - 10) / rows;
     struct Group { const char *name; Measurement first; int count, scale; };
-    static constexpr Group groups[] = {
-        {"Ambient / humidity   C / %", Ambient, 2, 10}, {"IMU temperature   C", ImuTemp, 1, 10},
+    const UiTemperature units;
+    const Group groups[] = {
+        {units.fahrenheit ? "Ambient / humidity   F / %" : "Ambient / humidity   C / %", Ambient, 2, 10},
+        {units.fahrenheit ? "IMU temperature   F" : "IMU temperature   C", ImuTemp, 1, 10},
         {"Voltage / current   mV / mA", Millivolts, 2, 1}, {"Power / battery   mW / %", Milliwatts, 2, 1},
         {"Acceleration XYZ   mg", AccelX, 3, 1}, {"Rotation XYZ   deg/s", GyroX, 3, 10},
         {"Pitch / roll / yaw   deg", Pitch, 3, 10}, {"Field XYZ   uT", FieldX, 3, 10},
@@ -1217,6 +1221,8 @@ void drawSensors() {
             const int v = row.readings.data[g.first + j];
             if (j) strcat(text, " / ");
             if (v == MissingValue) strcat(text, "-");
+            else if (g.first + j == Ambient || g.first + j == ImuTemp)
+                snprintf(text + strlen(text), sizeof(text) - strlen(text), "%.1f", units.value(v / 10.0));
             else if (g.first == Charging) strcat(text, v ? "Yes" : "No");
             else snprintf(text + strlen(text), sizeof(text) - strlen(text), "%.*f", g.scale == 1 ? 0 : 1,
                           double(v) / g.scale);
@@ -1238,12 +1244,13 @@ void drawTemperature() {
     const TemperatureTrace trace(temperatureRadius);
     if (trace.available()) {
         char text[96];
-        snprintf(text, sizeof text, "Object temperature    Low %.1f C    High %.1f C", trace.low, trace.high);
+        snprintf(text, sizeof text, "Object temperature    Low %.1f %c    High %.1f %c",
+                 trace.units.value(trace.low), trace.units.unit(), trace.units.value(trace.high), trace.units.unit());
         center(portrait ? 316 : 190, text, g_pal.text_primary);
         const int top = portrait ? 392 : 236;
         trace.draw(box(bar.x, top, bar.w, bar.y - top - 58), false);
         if (isfinite(trace.values[temperatureRadius]))
-            snprintf(text, sizeof text, "At the finding    %.1f C", trace.values[temperatureRadius]);
+            snprintf(text, sizeof text, "At the finding    %.1f %c", trace.units.value(trace.values[temperatureRadius]), trace.units.unit());
         else strcpy(text, "No reading at the finding");
         center(bar.y - 32, text, g_pal.primary);
     } else center(g_fb_h / 2, "No U028 readings", g_pal.text_muted);
@@ -2169,7 +2176,7 @@ const char* ui_review_help(int page) {
             if (page == 1) return "Optional Port A thermal add-ons:\n"
                                   "You need no Port A add-ons to hunt!\n"
                                   "If you have an optional U016 thermal camera,\n"
-                                  "coolest and warmest spots show in Celsius.\n"
+                                  "you can see the lowest and highest values.\n"
                                   "If you have an optional U028 non-contact\n"
                                   "infrared (NCIR) thermometer, read one spot.";
             if (page == 2) return "Optional Port A doorway & EMF add-ons:\n"

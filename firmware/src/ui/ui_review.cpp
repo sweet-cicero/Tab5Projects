@@ -2,6 +2,7 @@
 #include "ui_trace.h"
 #include "tab5_capture.h"
 #include <atomic>
+#include <math.h>
 #include <esp_heap_caps.h>
 #include <stdlib.h>
 #include <time.h>
@@ -12,12 +13,12 @@ using capture::ReplayState;
 using capture::Session;
 
 enum class View {
-    Scan, Open, Library, Findings, Readings, Motion, Photo, Trends,
+    Scan, Open, Library, Findings, Readings, Motion, Photo, Trends, Temperature,
     Delete, Preview, Confirm, Deleting, Canceling
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Mode, Seek,
+    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Temperature, Mode, Seek,
     Delete, DeleteFinding, DeleteHunt, Cancel, Confirm
 };
 enum class Mode { Trails, Camera, Grid };
@@ -807,6 +808,76 @@ void drawSession(int x, int y) {
     label(x, y, status, run.interrupted ? g_pal.alert : g_pal.text_muted);
 }
 
+constexpr int MaxRadius = 120;
+static int temperatureRadius = 8;
+
+struct TemperatureTrace {
+    float values[2 * MaxRadius + 1];
+    float low = 381, high = -71;
+    int radius;
+
+    explicit TemperatureTrace(int seconds) : radius(seconds) {
+        for (int i = 0; i <= 2 * radius; ++i) {
+            const int at = int(selected.at) + i - radius;
+            Finding f{};
+            values[i] = NAN;
+            if (at < 0 || at >= int(run.elapsed) || !capture::reading(at, f) ||
+                !(f.available & capture::Ncir) || !isfinite(f.spotC)) continue;
+            values[i] = f.spotC;
+            low = fminf(low, f.spotC);
+            high = fmaxf(high, f.spotC);
+        }
+    }
+
+    bool available() const { return low <= high; }
+
+    void draw(UiRect area, bool compact) const {
+        const int left = area.x + (compact ? 221 : 104);
+        const int right = area.x + area.w - 8;
+        const int top = area.y + 10, bottom = area.y + area.h - 32;
+        const int mid = (left + right) / 2;
+        const auto color = ui_is_night_red() ? g_pal.primary : g_pal.secondary;
+        char text[40];
+        if (compact) {
+            label(area.x, area.y + 12, "U028", color);
+            if (isfinite(values[radius])) snprintf(text, sizeof text, "%.1f C", values[radius]);
+            else strcpy(text, "No data");
+            label(area.x, area.y + 39, text, g_pal.text_primary, BM_FONT_24);
+            label(area.x, area.y + 68, "Tap to enlarge", g_pal.text_muted);
+        }
+        // Keep a stable scale for small changes and leave gaps for missing samples.
+        const float padding = fmaxf(0.f, ceilf((1.f - (high - low)) * 5.f) / 10.f);
+        const float upper = high + padding, lower = low - padding;
+        const int divisions = compact ? 1 : 4;
+        for (int i = 0; i <= divisions; ++i) {
+            const int y = top + i * (bottom - top) / divisions;
+            snprintf(text, sizeof text, "%.1f C", upper - i * (upper - lower) / divisions);
+            label(left - 12, y, text, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+            bm_hline(left, y, right - left + 1, g_pal.line);
+        }
+        bm_vline(mid, top, bottom - top + 1, g_pal.primary);
+        const int axis = bottom + 21;
+        snprintf(text, sizeof text, "-%d s", radius);
+        label(left, axis, text, g_pal.text_muted);
+        label(mid, axis, "Finding", g_pal.primary, BM_FONT_18, BM_ALIGN_MID_CENTER);
+        snprintf(text, sizeof text, "+%d s", radius);
+        label(right, axis, text, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        int prevX = -1, prevY = 0;
+        for (int i = 0; i <= 2 * radius; ++i) {
+            if (!isfinite(values[i])) {
+                prevX = -1;
+                continue;
+            }
+            const int x = left + (right - left) * i / (2 * radius);
+            const int y = top + lroundf((upper - values[i]) * (bottom - top) / (upper - lower));
+            if (prevX >= 0) bm_draw_thick_line(prevX, prevY, x, y, compact ? 2 : 3, color);
+            bm_fill_circle(x, y, i == radius ? 5 : 2, i == radius ? g_pal.primary : color);
+            prevX = x;
+            prevY = y;
+        }
+    }
+};
+
 void drawEvent(UiRect r) {
     const bool saved = starredAt(selected.at);
     char buf[96];
@@ -817,9 +888,15 @@ void drawEvent(UiRect r) {
     label(r.x, r.y + 54, buf, g_pal.primary, BM_FONT_40);
     button(box(r.x + r.w - 142, r.y, 142, 74), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
     bm_hline(r.x, r.y + 88, r.w, g_pal.line);
-    drawLevels(box(r.x, r.y + 92, r.w, 90));
-    const int top = r.y + 218;
-    const int h = (r.h - 230) / 2;
+    const TemperatureTrace trace(8);
+    drawLevels(box(r.x, r.y + 92, r.w, trace.available() ? 84 : 90));
+    if (trace.available()) {
+        const UiRect plot = box(r.x, r.y + 182, r.w, 82);
+        trace.draw(plot, true);
+        target(plot, Action::Temperature, 8);
+    }
+    const int top = r.y + (trace.available() ? 298 : 218);
+    const int h = (r.y + r.h - top - 12) / 2;
     const UiRect first = box(r.x, top, r.w, h);
     const UiRect last = box(r.x, top + h + 12, r.w, h);
     if (selected.audio) {
@@ -953,6 +1030,29 @@ void detailTitle(const char* title, uint32_t at, bool back = false) {
     button(box(bar.x + bar.w - 182, 94, 182, port ? 74 : 54), back ? "Back" : "Findings",
            back ? Action::Back : Action::Findings);
     center(port ? 220 : 120, time, g_pal.text_primary, BM_FONT_40);
+}
+
+void drawTemperature() {
+    const UiRect bar = footer();
+    const bool portrait = ui_is_portrait();
+    detailTitle("U028", selected.at);
+    const TemperatureTrace trace(temperatureRadius);
+    if (trace.available()) {
+        char text[96];
+        snprintf(text, sizeof text, "Object temperature    Low %.1f C    High %.1f C", trace.low, trace.high);
+        center(portrait ? 316 : 190, text, g_pal.text_primary);
+        const int top = portrait ? 392 : 236;
+        trace.draw(box(bar.x, top, bar.w, bar.y - top - 58), false);
+        if (isfinite(trace.values[temperatureRadius]))
+            snprintf(text, sizeof text, "At the finding    %.1f C", trace.values[temperatureRadius]);
+        else strcpy(text, "No reading at the finding");
+        center(bar.y - 32, text, g_pal.primary);
+    } else center(g_fb_h / 2, "No U028 readings", g_pal.text_muted);
+    const int radii[] = {8, 30, MaxRadius};
+    const char* names[] = {"16 seconds", "1 minute", "4 minutes"};
+    for (int i = 0; i < 3; ++i)
+        button(column(bar, i, 3), names[i], Action::Temperature, radii[i],
+               temperatureRadius == radii[i] ? Active : Plain);
 }
 
 void drawTrends() {
@@ -1501,6 +1601,10 @@ bool activate(const Target& item, int x) {
             requestMedia(value, false);
             break;
         case Action::Back: view = photoSource; break;
+        case Action::Temperature:
+            temperatureRadius = value;
+            view = View::Temperature;
+            break;
         case Action::Trends: view = View::Trends; break;
         case Action::Home: return true;
         case Action::Refresh: ui_review_open(false); break;
@@ -1718,6 +1822,7 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             case View::Findings: drawFindings(); break;
             case View::Readings: drawReadings(); break;
             case View::Photo: drawPhoto(); break;
+            case View::Temperature: drawTemperature(); break;
             case View::Trends: drawTrends(); break;
             case View::Motion: drawMotion(); break;
         }
@@ -1811,6 +1916,13 @@ const char* ui_review_help(int page) {
                    "Check the edges for shadows, pets, or hands.\n"
                    "The card file path is shown underneath.\n"
                    "Tap Back to return to your clue.";
+        case View::Temperature:
+            if (page) return nullptr;
+            return "The U028 measures object temperature.\n"
+                   "The center line marks the finding.\n"
+                   "A gap indicates missing readings.\n"
+                   "Tap a time range to change the scale.\n"
+                   "Tap Findings to return to the list.";
         case View::Trends:
             if (page) return nullptr;
             return "Diamonds mark every finding on the hunt!\n"

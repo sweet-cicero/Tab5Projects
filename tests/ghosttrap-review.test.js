@@ -462,6 +462,10 @@ test('Tab5 folder import surfaces damaged session banners, LOG.BAK recovery badg
   assert.equal(state.captureView, 'results');
   assert.match(screen(), /Recovered from LOG\.BAK/);
   assert.match(notices.at(-1), /00000009/);
+  assert.doesNotMatch(screen(), /log-temperature/);
+  Object.assign(state.run.tab5Rows[0], {available: 71, spotC: 19.5});
+  assert.match(screen(), /log-temperature/);
+  assert.match(screen(), /Low 19.5 °C/);
 
   // Returning to Sessions list also shows the LOG.BAK badge on the recovered row and dismisses cleanly.
   cap.action('sessions');
@@ -610,4 +614,25 @@ test('review.js sd-picker surfaces #import-banner, #notice, and transport recove
   await sdChange({ target: { files: [makeFile('sdcard/GT/00000015/LOG.CSV', validLog(15)), makeFile('sdcard/README.txt', 'hi')], value: 'x' } });
   assert.equal(banner.hidden, true);
   assert.equal(sourceDemo.textContent, 'Tab5 microSD');
+});
+
+test('The U028 graph shows a drop at the finding and leaves a gap for a disconnected sensor.', () => {
+  const { state, api } = review();
+  state.channel = 'all';
+  state.cursor = 0;
+  state.run = {
+    events: [{ at: 2 }],
+    rows: Array(6).fill([0]),
+    tab5Rows: [23, 22, 19, null, 21, 23].map(spotC => ({ available: spotC === null ? 0 : 64, spotC })),
+  };
+  const path = [];
+  const ctx = {
+    beginPath() {}, fillRect() {}, stroke() {},
+    moveTo(x, y) { path.push(['move', x, y]); },
+    lineTo(x, y) { path.push(['line', x, y]); },
+  };
+  const canvas = { dataset: { plot: 'log-temperature' }, getContext: () => ctx, width: 320, height: 40 };
+  api.drawCapture(canvas, state, { accent: '#ffffff', ink: '#000000' });
+  assert.deepEqual(path.map(point => point[0]), ['move', 'line', 'line', 'move', 'line']);
+  assert.deepEqual(path[2], ['line', 160, 38]);
 });

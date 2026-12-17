@@ -100,7 +100,7 @@ bool open(uint32_t) { return true; }
 int sessionCount() { return card.removedHunt ? 0 : 1; }
 int findingCount() {
     if (card.quiet || card.removedHunt) return 0;
-    return (legacyLog ? MaxFindings : 5) - int(card.removedAt != UINT32_MAX);
+    return (legacyLog ? 28800 / 8 : 5) - int(card.removedAt != UINT32_MAX);
 }
 bool session(int index, Session &out) {
     assert(index == 0);
@@ -153,9 +153,13 @@ bool reading(uint32_t at, Finding &out) {
         out.coolC = -12.3f;
         out.warmC = 124.7f;
         out.spotC = 29.4f;
+        if (at >= 4 && at <= 11 && at != 6) {
+            out.available |= Ncir;
+            if (at != 8) out.spotC = 32.5f;
+        }
         out.distanceMm = 3942;
     }
-    if (at % 8 || at / 8 >= unsigned(legacyLog ? MaxFindings : 5) || at == card.removedAt || card.quiet) return true;
+    if (at % 8 || at / 8 >= unsigned(legacyLog ? 28800 / 8 : 5) || at == card.removedAt || card.quiet) return true;
     out.sources = Motion;
     out.trail = true;
     if (legacyLog) return true;
@@ -445,6 +449,7 @@ static void checkMotion() {
 static void checkReadings() {
     openLatest(true);
     assert(!findTarget(Action::Filter, PortA).w);
+    assert(!findTarget(Action::Temperature).w);
     assert(!findTarget(Action::Play).w && !findTarget(Action::Photo).w);
     checkMotion();
     openLatest(false);
@@ -452,6 +457,17 @@ static void checkReadings() {
     assert(count == 4 && !findTarget(Action::Motion).w);
     tap(Action::Filter, Linked);
     assert(count == 2 && selected.at == 8 && contains("2 sensors"));
+    assert(contains("Tap to enlarge") && contains("-8 s") && contains("+8 s"));
+    TemperatureTrace trace(8);
+    assert(isnan(trace.values[6]) && trace.low == 29.4f && trace.high == 32.5f);
+    tap(Action::Temperature);
+    assert(view == View::Temperature && contains("Low 29.4 C") && contains("High 32.5 C"));
+    tap(Action::Temperature, 30);
+    assert(contains("-30 s") && contains("+30 s"));
+    tap(Action::Temperature, 120);
+    assert(contains("-120 s") && contains("+120 s"));
+    tap(Action::Findings);
+    assert(selected.at == 8);
     tap(Action::Select, 1);
     assert(selected.at == 24 && contains("8 sensors"));
     tap(Action::Readings);

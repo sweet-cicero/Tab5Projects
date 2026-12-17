@@ -74,6 +74,8 @@ struct Review {
     bool complete;
     // A memory test keeps all its grids. Card sessions use two slots for asynchronous playback.
     Trail trails[TestFindings];
+    uint8_t testTrail[60];
+    int trailCount;
     uint8_t bins[320];
     int count;
     uint32_t length;
@@ -263,16 +265,20 @@ struct PortLevel {
 
 struct PortLevels {
     PortLevel cool, warm, spot, range;
-    bool emfTriggered = false;
+    bool emfTriggered = false, cold = false;
 
-    void check(Finding &row, float spotHighC) {
+    bool check(Finding &row, float spotHighC) {
         const bool lowChanged = cool.check(row.coolC, row.available & Thermal);
         const bool highChanged = warm.check(row.warmC, row.available & Thermal);
         if (lowChanged || highChanged) row.sources |= Thermal;
-        // Keep the largest departure from the spot temperature baseline.
-        if (spot.seconds && fabsf(spotHighC - spot.base) > fabsf(row.spotC - spot.base))
+        // A drop can follow a warm reading without a sample at the baseline.
+        const bool ready = (row.available & Ncir) && spot.seconds >= 3;
+        if (!ready || row.spotC >= spot.base - 1.5f) cold = false;
+        const bool drop = ready && !cold && row.spotC <= spot.base - 3.f;
+        if (drop) cold = true;
+        if (!drop && spot.seconds && fabsf(spotHighC - spot.base) > fabsf(row.spotC - spot.base))
             row.spotC = spotHighC;
-        if (spot.check(row.spotC, row.available & Ncir)) row.sources |= Ncir;
+        if (spot.check(row.spotC, row.available & Ncir) || drop) row.sources |= Ncir;
         if (range.check(row.distanceMm, row.available & Distance, true)) row.sources |= Distance;
         if (!(row.available & Emf)) {
             emfTriggered = false;
@@ -282,6 +288,7 @@ struct PortLevels {
             emfTriggered = true;
             row.sources |= Emf;
         }
+        return drop;
     }
 };
 
@@ -1440,7 +1447,9 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
               uint32_t *outFirstTick = nullptr, uint32_t *outEndTick = nullptr) {
     const bool temporary = id == UINT32_MAX;
     const bool color = recording && status().motionFrames;
-    Trail &trail = cache->trails[temporary ? cache->count : 0];
+    // Only motion findings need a trail in the one-minute test.
+    if (temporary) cache->testTrail[cache->count] = cache->trailCount++;
+    Trail &trail = cache->trails[temporary ? cache->testTrail[cache->count] : 0];
     memset(&trail, 0, sizeof(trail));
     // Color recording starts before the first crossing. A grid-only replay centers the largest change.
     uint32_t trigger = second * GridRate;
@@ -1864,7 +1873,7 @@ const char *record(uint32_t highest) {
     const bool temporary = status().temporary;
     legacyId.store(0);
     if (temporary) {
-        cache->count = 0;
+        cache->count = cache->trailCount = 0;
         memset(cache->bins, 255, sizeof(cache->bins));
     }
     if (!temporary && mkdir(Root, 0775) && errno != EEXIST) {
@@ -1977,16 +1986,16 @@ const char *record(uint32_t highest) {
                 continue;
             }
             row.at = part.elapsed;
-            levels.check(row, spotHighC);
+            const bool drop = levels.check(row, spotHighC);
             row.peak = score(row);
             if (recording.file) row.sources &= ~Motion;
-            if (second < nextEvent || second < 3) row.sources = 0;
+            if (second < nextEvent || second < 3) row.sources = drop ? Ncir : 0;
             if (continuing && row.motion >= (limits.motion + 1) / 2) row.sources |= Motion;
             if (row.sources || part.elapsed >= 1) continuing = false;
             if (row.sources) {
-                nextEvent = second + limits.interval;
+                // A standalone drop does not postpone a finding from another sensor.
+                if (!drop || row.sources != Ncir) nextEvent = second + limits.interval;
                 if (temporary) {
-                    // The trigger interval limits a 60-second test to eight findings.
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
                 } else if (!status().mediaFull && !saveMedia(part, second, row, lastFolder, recording, audioRec)) {
@@ -3482,7 +3491,7 @@ bool frame(int index, int step, Frame &out) {
         return true;
     }
     if (step >= CurrentReplay.steps) return false;
-    const Trail &trail = cache->trails[state.temporary ? index : loadedSlot];
+    const Trail &trail = cache->trails[state.temporary ? cache->testTrail[index] : loadedSlot];
     if (!(trail.valid & (uint64_t(1) << step))) return false;
     out = trail.steps[step];
     return true;

@@ -352,6 +352,19 @@
     </div>`;
   }
 
+  function temperatures(run, at) {
+    if (!run.tab5Rows) return null;
+    const samples = Array.from({length: 17}, (_, i) => {
+      const row = run.tab5Rows[at + i - 8];
+      return (row?.available & 64) && Number.isFinite(row.spotC) ? row.spotC : null;
+    });
+    const valid = samples.filter(Number.isFinite);
+    if (!valid.length) return null;
+    const low = Math.min(...valid), high = Math.max(...valid);
+    const pad = Math.max(0, (1 - (high - low)) / 2);
+    return {samples, low, high, min: low - pad, max: high + pad};
+  }
+
   function details(s, list, e) {
     const r = s.run;
     const results = list.map((item, i) => `<button class="finding" data-act="event" data-value="${i}" aria-pressed="${e === item}">
@@ -359,6 +372,7 @@
       <time>${stamp(r, item.at)}</time><span>${sourceNames(item, r)}<small>${mediaSummary(item)}</small></span>${icon('right')}
     </button>`).join('');
     const values = r.rows[e.at];
+    const temp = temperatures(r, e.at);
     const realPhoto = Boolean(r.tab5 || e.bmpFile || e.bmpImage);
     return `<div class="result-columns">
       <div class="findings-list" aria-label="Findings in time order">${results}</div>
@@ -366,7 +380,10 @@
         <div class="event-title"><time>${stamp(r, e.at, 'date')} · ${stamp(r, e.at)}</time>
           <span>${info(r, e)}</span>${action('bookmark', e.saved ? 'Starred' : 'Star', 'star', '', e.saved)}</div>
         <div class="event-data">
-          <div class="event-lines">
+          <div class="event-lines${temp ? ' with-temperature' : ''}">
+            ${temp ? `<div class="event-channel" title="U028 from 8 seconds before to 8 seconds after the finding. Low ${temp.low.toFixed(1)} °C. High ${temp.high.toFixed(1)} °C.">
+              <span>U028</span><b>${temp.samples[8]?.toFixed(1) ?? '–'}<small>°C</small></b>
+              ${plot('log-temperature', 330, 39, 'U028 temperature from 8 seconds before to 8 seconds after the finding')}</div>` : ''}
             ${r.camera ? `<div class="event-channel"><span>Motion</span><b>${values[0]}%</b>${plot('log-0', 330, 39, 'Changed area')}</div>
               <div class="event-channel"><span>Light</span><b>${values[1]}%</b>${plot('log-1', 330, 39, 'Brightness level')}</div>
               <div class="event-channel"><span>Trigger</span><b>${r.threshold}%</b></div>
@@ -763,16 +780,19 @@
       return;
     }
     const i = Number(type);
-    const c = channels[i];
-    const color = s.night ? accent : c.color;
+    const temp = type === 'temperature' ? temperatures(run, selected.at) : null;
+    const c = temp || channels[i];
+    const color = s.night || temp ? accent : c.color;
     const index = selected.at;
     let path = false;
     ctx.beginPath();
     for (let dt = -8; dt <= 8; dt++) {
       const row = rows[index + dt];
-      if (!row) { path = false; continue; }
-      const v = run.camera ? row[i] / 100 : (row[i + 1] - c.min) / (c.max - c.min);
+      if (temp ? temp.samples[dt + 8] === null : !row) { path = false; continue; }
+      const value = temp ? temp.samples[dt + 8] : row[i + 1];
+      const v = run.camera ? row[i] / 100 : (value - c.min) / (c.max - c.min);
       const x = (dt + 8) * w / 16, y = (h - 4) * (1 - Math.max(0, Math.min(1, v))) + 2;
+      if (temp && dt) { ctx.fillStyle = color; ctx.fillRect(x - 1, y - 1, 2, 2); }
       if (!dt) { ctx.fillStyle = color; ctx.fillRect(x - 3, y - 3, 6, 6); }
       if (path) ctx.lineTo(x, y); else ctx.moveTo(x, y);
       path = true;

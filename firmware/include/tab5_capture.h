@@ -17,7 +17,8 @@ struct Thresholds {
 };
 constexpr Thresholds MinThresholds{5, 5, 1, 1, 8};
 constexpr Thresholds MaxThresholds{40, 500, 80, 40, 120};
-constexpr int MaxFindings = 8 * 3600 / MinThresholds.interval;
+// Independent temperature drops can add findings between the regular triggers.
+constexpr int MaxFindings = 8 * 3600;
 Thresholds thresholds();
 bool setThresholds(const Thresholds &limits);
 

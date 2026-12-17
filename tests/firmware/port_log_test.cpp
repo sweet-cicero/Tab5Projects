@@ -18,6 +18,8 @@ using namespace capture;
  *  30..32: Valid new doorway range (400 mm for 3 s) arms new 400 mm baseline
  *  33    : Close pass 287 mm (< 288 mm) -> Trigger #3 fires on new 400 mm baseline!
  */
+static bool dropsOnly;
+
 void vTaskDelay(int ms) {
     if (ms == 1) return;
     nowUs += 500000;
@@ -26,6 +28,11 @@ void vTaskDelay(int ms) {
     const int second = elapsedMs() / 1000;
     const bool first = elapsedMs() % 1000 == 0;
 
+    if (dropsOnly) {
+        if (second == 3) port(Emf, 42);
+        port(Ncir, second < 4 || (second > 5 && second % 2) ? 22.f : 19.f);
+        return;
+    }
     if (second == 17 || second == 18) {
         // 2-second ToF dropout (e.g. dark coat absorbing IR): must NOT erase armed 1000 mm baseline!
         port(Distance, 0);
@@ -148,6 +155,19 @@ int main() {
     assert(capture::open(1));
     waitWorker();
     checkReadings();
+    // A drop during the EMF wait time must appear once. Recovery permits another drop.
+    dropsOnly = true;
+    for (bool temporary : {true, false}) {
+        assert(temporary ? testSensors() : start(60, false));
+        waitWorker();
+        Finding drop;
+        assert(findingCount() == 28);
+        assert(finding(0, drop) && drop.at == 3 && drop.sources == Emf);
+        assert(finding(1, drop) && drop.at == 4 && drop.sources == Ncir && drop.spotC == 19);
+        assert(reading(5, drop) && !drop.sources);
+        assert(finding(2, drop) && drop.at == 8 && drop.sources == Ncir);
+        assert(finding(27, drop) && drop.at == 58);
+    }
     checkLegacyLogs();
     puts("Port A capture log (Emf + 2-sec ToF dropout + legacy GT2/GT3) checks passed");
 }

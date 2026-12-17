@@ -42,6 +42,14 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 | **RF & Drain** | `Internal 3D` / `External MMCX`, `Rescan 2.4 GHz`, `Lock baseline` / `Reset baseline` | ESP32-C6 Wi-Fi/BLE count & unified baseline delta (`dB`), live INA226 power (`mW`), BMI270 chip temp (`°C`) |
 | **Port A** *(optional add-ons & Bench sim)* | `Bench sim off` / `Bench sim on` (off by default; built-in practice mode when Port A is empty), Landscape tool tabs / Portrait 3-panel stack, `Zero magnetic field`, `Overlay off` / `Overlay on`, `Arm tripwire` / `Disarm tripwire` | **Optional future add-on sensors — leave Port A empty out of the box!** Connect **one optional Grove sensor at a time** (never use a passive 1-to-3 hub): optional `U134` (`MMC5603NJ` `0x30`) / `BMM150` (`0x13`) EMF, optional `U016` (`MLX90640` `0x33` — **not** incompatible `Thermal2` `U149`), optional `U028` (`MLX90614` `0x5A`), optional `U172`/`U010` (`VL53L1X`/`L0X` `0x29`) doorway tripwire, optional `U174` (`SHT40` `0x44` `ENV-IV`) |
 
+### U028 temperature findings
+
+Connect the U028 to Port A. Turn off **Bench sim**. Aim the sensor at one surface and tap **Arm all sensors**. Keep the sensor still for three stable seconds to set the reference temperature.
+
+A drop of at least 3 °C below the reference creates a finding, even during the wait time after another finding. The temperature must rise to within 1.5 °C of the reference or higher before another drop can trigger. The log combines triggers in the same second.
+
+In **Review → Findings**, select a finding to see the U028 object temperature for eight seconds on each side. The center line marks the finding. Gaps indicate missing readings. Tap the graph on the Tab5 to select **16 seconds**, **1 minute**, or **4 minutes**. Use **Port A** to filter the list by sensor triggers.
+
 ### Motion video
 
 In **Capture Options**, enable **Save motion frames**. Select **15 fps** (default) or **30 fps**. Tap **Apply** to save the choice across restarts.

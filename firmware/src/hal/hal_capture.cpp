@@ -3229,7 +3229,9 @@ void init() {
     // Reserve one slot each for replay, page, media, and session commands.
     requests = xQueueCreate(4, sizeof(Request));
     photoLock = xSemaphoreCreateMutex();
-    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 10240, nullptr, 1, nullptr, 0) != pdPASS) {
+    // The photo path alone uses 10240 bytes through snprintf on the ESP32-P4.
+    // Keep space for the task context, stack guard, and nested library calls.
+    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 16384, nullptr, 1, nullptr, 0) != pdPASS) {
         vQueueDelete(requests);
         requests = nullptr;
     }

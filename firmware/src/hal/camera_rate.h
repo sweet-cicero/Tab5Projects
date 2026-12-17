@@ -14,17 +14,17 @@ struct CameraExposure {
     uint16_t lines = Fast - Margin;
     uint16_t gain = 80;
 
-    void adjust(uint8_t mean) {
+    void adjust(uint8_t mean, bool fastOnly = false) {
         // Each 32 gain steps double the gain. Keep the exposure nearly constant
         // during a rate change. Use different thresholds to prevent oscillation.
-        if (frame == Fast && lines == Fast - Margin && gain >= 96 && mean < 74) {
+        if (!fastOnly && frame == Fast && lines == Fast - Margin && gain >= 96 && mean < 74) {
             frame = Slow;
             lines = Slow - Margin;
             gain -= 32;
-        } else if (frame == Slow && gain <= 48 && mean >= 74) {
+        } else if (frame == Slow && (fastOnly || (gain <= 48 && mean >= 74))) {
             frame = Fast;
             lines = Fast - Margin;
-            gain += 32;
+            gain = gain > MaxGain - 32 ? MaxGain : gain + 32;
         } else if (mean < 74) {
             if (lines < frame - Margin) {
                 lines += mean < 32 ? 380 : 160;

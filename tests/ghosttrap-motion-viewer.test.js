@@ -156,7 +156,7 @@ function part(number, steps, change = () => {}, extra = 0) {
     header, slices, name: '00231.RG' + (number || 'B'), size: 512 + recordSize * steps + extra,
     slice(start, end) {
       slices.push([start, end]);
-      assert.ok(end - start <= 15 * recordSize);
+      assert.ok(end - start <= header.readUInt16LE(20) * recordSize);
       if (!start) return new Blob([header]);
       const first = number * partSteps + (start - 512) / recordSize;
       const batch = Buffer.alloc(end - start);
@@ -177,6 +177,17 @@ function part(number, steps, change = () => {}, extra = 0) {
     },
   };
 }
+
+test('The viewer reads 30 fps clips across a second boundary.', async () => {
+  const file = part(0, 90);
+  file.header.writeUInt16LE(30, 20);
+  file.header.writeUInt16LE(60, 22);
+  seal(file.header);
+  const clip = await Motion.open([file]);
+  assert.equal(clip.fps, 30);
+  assert.equal(clip.trigger, 60);
+  assert.equal((await clip.read(31)).view.getUint16(28798, true), 31);
+});
 
 test('The viewer buffers GTC2 records, checks their absolute times and reads embedded trails.', async () => {
   const file = part(0, 77);

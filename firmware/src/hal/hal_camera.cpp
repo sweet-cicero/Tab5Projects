@@ -585,7 +585,7 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
 
 static void update_auto_exposure(uint8_t mean_lin_g) {
     CameraExposure next = s_exposure;
-    next.adjust(mean_lin_g);
+    next.adjust(mean_lin_g, capture::needsFastExposure());
     if (next.lines != s_exposure.lines || next.gain != s_exposure.gain || next.frame != s_exposure.frame) {
         if (!sc2356_apply_exposure_gain(next)) {
             // Restore the previous settings if the bus interrupted a rate change.

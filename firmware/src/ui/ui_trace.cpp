@@ -118,13 +118,21 @@ void settings(const tab5_touch_state_t* t, bool full) {
                 ui_mark_rect_dirty(r);
             }
         }
-        if (full || save) {
+        const auto slow = rect(x + 350, y + 380, 132, 54);
+        const auto fast = rect(x + 492, y + 380, 140, 54);
+        const bool chooseSlow = !saveFailed && ui_rect_tapped(slow, t, 0);
+        const bool chooseFast = !saveFailed && ui_rect_tapped(fast, t, 0);
+        if (chooseSlow || chooseFast) draftOptions.bright30 = chooseFast;
+        if (full || save || chooseSlow || chooseFast) {
             bm_fill_rect(x + 24, y + 376, 608, 65, g_pal.bg_panel);
-            text(x + 24, y + 390, saveFailed ? "The tablet could not save these choices."
-                                             : "All three switches start ON.",
-                 saveFailed ? g_pal.amber : g_pal.text_primary);
-            text(x + 24, y + 418, saveFailed ? "Tap Apply to try again."
-                                             : "Apply keeps your choices after a restart.", g_pal.text_muted);
+            if (saveFailed) {
+                text(x + 24, y + 406, "The tablet could not save these choices.", g_pal.amber);
+            } else {
+                text(x + 24, y + 393, "Motion video", g_pal.text_primary);
+                text(x + 24, y + 420, "Use 30 fps in bright light.", g_pal.text_muted);
+                ui_draw_pill(slow, "15 fps", g_pal.primary, !draftOptions.bright30);
+                ui_draw_pill(fast, "30 fps", g_pal.primary, draftOptions.bright30);
+            }
             tab5_fb_mark_dirty(x + 24, y + 376, 608, 65);
         }
     }
@@ -415,6 +423,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     bm_fill_rect(r.x, r.y, r.w, 3, accent);
     ui_mark_rect_dirty(r);
     text(x, y + 41, armed ? (state.temporary ? "SENSOR TEST" : "CAPTURING") : "CAPTURE", fg, BM_FONT_24);
+    const char* motionMode = selected.bright30 ? "Motion at 30 fps" : "Motion at 15 fps";
     if (armed) {
         const bool timed = state.duration > 0;
         const auto activeCount = __builtin_popcount(state.available);
@@ -438,7 +447,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         }
         if (state.mediaFull) text(x, y + 317, "Low space. Saving readings only.", g_pal.amber);
         else if (!state.temporary && phase == capture::Phase::Running) {
-            if (savingFrames) text(x, y + 317, "Motion frames ON", accent);
+            if (savingFrames) text(x, y + 317, motionMode, accent);
             else if (selected.motionFrames) text(x, y + 317, "Motion frames unavailable", g_pal.amber);
         }
         const bool saving = phase == capture::Phase::Stopping;
@@ -473,7 +482,7 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         text(mid - 22, y + 100, "No timer", accent, BM_FONT_24);
     }
     const bool anyMedia = selected.motionFrames || selected.photos || selected.soundClips;
-    const char* mode = selected.motionFrames ? "Motion frames ON" : "Motion frames OFF";
+    const char* mode = selected.motionFrames ? motionMode : "Motion frames OFF";
     snprintf(buf, sizeof buf, "%s%s%s", mode, selected.photos ? " + photos" : "", selected.soundClips ? " + sound" : "");
     text(mid, y + 153, buf, anyMedia ? g_pal.amber : g_pal.text_muted,
          BM_FONT_18, BM_ALIGN_MID_CENTER);

@@ -771,7 +771,7 @@
           if (frames.length) {
             const first = frames[0].ms;
             if (s.replay) {
-              const stepMs = (frames[0].image || frames[0].streamed || frames.length === 60) ? 1000 / 15 : 250;
+              const stepMs = (frames[0].image || frames[0].streamed || frames.length === 60) ? 1000 / (event.gtc2?.fps || 15) : 250;
               const duration = frames.at(-1).ms - first + stepMs;
               s.frameIndex = Ghost.replayIndex(frames, first + s.replayMs % duration);
             } else {

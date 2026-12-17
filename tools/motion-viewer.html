@@ -337,7 +337,7 @@ const Motion = (() => {
     };
   }
 
-  // The Tab5 starts a new part after each hour to keep its file offsets below 2 GiB.
+  // The Tab5 starts a new part after 54,000 frames to keep its file offsets below 2 GiB.
   const headerSize = 512, recordSize = 29184, partSteps = 54000, maxParts = 9;
 
   function readHeader(buffer, file, part) {
@@ -345,9 +345,10 @@ const Motion = (() => {
     if (view.byteLength !== headerSize || view.getUint32(0) !== 0x47544332)
       throw Error('The clip header is missing. Choose the original .RGB file and its parts.');
     checksum(view);
+    const fps = view.getUint16(20, true);
     const clipTrigger = view.getUint16(22, true);
     if (view.getUint16(16, true) !== width || view.getUint16(18, true) !== height ||
-        view.getUint16(20, true) !== fps || clipTrigger > 30 || view.getUint32(24, true) !== part * partSteps ||
+        ![15, 30].includes(fps) || clipTrigger > 2 * fps || view.getUint32(24, true) !== part * partSteps ||
         new Uint8Array(buffer, 28, 480).some(byte => byte))
       throw Error('The clip header is invalid. Check the numbered parts and copy the recording again.');
     const size = file.size - headerSize;
@@ -386,7 +387,7 @@ const Motion = (() => {
     return {motion: grid.motion, light: grid.light, data: copy};
   }
 
-  function reader(parts, count) {
+  function reader(parts, count, fps) {
     // Keep one second on either side of the current second for trails and playback.
     const cache = new Map();
     const trailWindow = Math.ceil(fps * .75) + 1;
@@ -548,7 +549,7 @@ const Motion = (() => {
         break;
       }
       const info = readHeader(await item.slice(0, headerSize).arrayBuffer(), item, part);
-      if (['session', 'second', 'trigger', 'gridCRC'].some(key => clip[key] !== info[key]))
+      if (['session', 'second', 'trigger', 'gridCRC', 'fps'].some(key => clip[key] !== info[key]))
         throw Error('The numbered part does not match this clip. Select files from the same session and second.');
       clip.steps += info.steps;
       clip.partial = info.partial;
@@ -556,7 +557,7 @@ const Motion = (() => {
     if (clip.partial) notice = 'The last frame is incomplete. The viewer skips that frame.';
     if (!notice && clip.steps % partSteps === 0 && parts.length < maxParts)
       notice = 'If the clip continues, include .RG' + parts.length + ' with the other parts.';
-    return {...clip, name: file.name, notice, read: reader(parts, clip.steps)};
+    return {...clip, name: file.name, notice, read: reader(parts, clip.steps, clip.fps)};
   }
 
   const sourceBits = [

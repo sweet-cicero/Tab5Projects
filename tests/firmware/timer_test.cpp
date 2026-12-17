@@ -420,7 +420,13 @@ static void checkLimits(bool portrait) {
     tap(portrait ? 198 : 950, optionsY);
     assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("Save motion frames"));
-    assert(labels.count("All three switches start ON."));
+    assert(labels.count("15 fps") && labels.count("30 fps"));
+    assert(!savedChoices.bright30);
+    tapLabel("30 fps");
+    tap(x + 156, y + 247);
+    assert(savedChoices.bright30 && labels.count("Motion at 30 fps + photos + sound"));
+    tap(portrait ? 198 : 950, optionsY);
+    tapLabel("15 fps");
     assert(savedChoices.photos && savedChoices.soundClips && savedChoices.motionFrames);
     tap(x + 156, y + 247);
 
@@ -477,7 +483,7 @@ static void checkLimits(bool portrait) {
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
     tap(x - 156, y + 247);
-    assert(labels.count("Motion frames ON + photos + sound"));
+    assert(labels.count("Motion at 15 fps + photos + sound"));
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
     failSave = true;
@@ -504,7 +510,7 @@ static void checkLimits(bool portrait) {
     tap(x, y + 10);
     tap(x, y + 96);
     tap(x + 156, y + 247);
-    assert(labels.count("Motion frames ON + photos + sound"));
+    assert(labels.count("Motion at 15 fps + photos + sound"));
 }
 
 int main() {

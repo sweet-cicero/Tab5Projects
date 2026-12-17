@@ -7,14 +7,19 @@ namespace fs = std::filesystem;
 
 void vTaskDelay(int ms) {
     if (ms == 1) return;
+    if (GridRate == 30) ms = 10;
     nowUs += ms * 1000;
     if (state.phase != Phase::Running) return;
     const uint32_t tick = elapsedMs() * GridRate / 1000;
     static uint16_t pixels[MotionWidth * MotionHeight];
     uint8_t levels[24 * 14];
     memset(levels, 95, sizeof(levels));
-    if (tick >= 45 && tick < 225) memset(levels, tick % 2 ? 185 : 40, 70);
-    if (tick == 110) return;
+    if (tick >= 3 * GridRate && tick < 15 * GridRate) memset(levels, tick % 2 ? 185 : 40, 70);
+    if (GridRate == 30) {
+        static int16_t stereo[320];
+        microphone(stereo, 160);
+        if ((elapsedMs() - 10) * GridRate / 1000 == tick) return;
+    } else if (tick == 110) return;
     pixels[0] = tick;
     camera(nullptr, levels, 0, pixels);
 }
@@ -124,5 +129,24 @@ int main() {
     run();
     assert(replay(0, clip) == ReplayState::Ready && clip.steps == int(ClipPartSteps));
     assert(fetch(ClipPartSteps) == ReplayState::Missing);
+    assert(setOptions({true, false, true, true}));
+    assert(start(20));
+    run();
+    const auto fastId = status().id;
+    assert(logSeconds() == 4 * 3600);
+    assert(replay(0, clip) == ReplayState::Ready && clip.streamed);
+    assert(clip.fps == 30 && clip.trigger == 60 && clip.steps == 480);
+    for (int step = 0; step < clip.steps; ++step) {
+        assert(fetch(step) == ReplayState::Ready && pixels[0] == step + 30);
+        if (queued) run();
+    }
+    mediaPath(fastId, 3, true, path);
+    assert(fs::file_size(path) == 44 + 16 * Rate * 2);
+    assert(setOptions({}));
+    assert(start(1));
+    run();
+    assert(capture::open(fastId));
+    run();
+    assert(replay(0, clip) == ReplayState::Ready && clip.fps == 30);
     puts("Motion playback, missing images, seeks and continuation checks passed");
 }

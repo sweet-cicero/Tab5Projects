@@ -5,9 +5,9 @@
 
 namespace capture {
 
-// One hour keeps each seek within the signed 32-bit file offset on the Tab5.
+// The frame limit keeps each seek within the signed 32-bit file offset on the Tab5.
 constexpr uint32_t ClipPartSteps = 54000;
-constexpr unsigned ClipParts = 9; // Eight hours and up to two seconds from the previous log.
+constexpr unsigned ClipParts = 9; // Eight full parts and up to two seconds from the previous log.
 
 // Each part and each sample starts at a sector boundary. The checksum covers all preceding bytes.
 struct ClipHeader {

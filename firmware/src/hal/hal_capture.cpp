@@ -26,6 +26,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
+#include <bitset>
 
 namespace capture {
 namespace {
@@ -33,7 +34,11 @@ constexpr uint32_t Part = 8 * 3600;
 constexpr int MaxSessions = 64;
 constexpr int TestFindings = (60 + MinThresholds.interval - 1) / MinThresholds.interval;
 constexpr Replay CurrentReplay{60, 15, 30}, OldReplay{15, 4, 7};
-constexpr uint32_t GridRate = CurrentReplay.fps;
+constexpr uint32_t FastRate = 30;
+uint32_t GridRate = CurrentReplay.fps;
+// Each log has room for eight full video parts and the pre-trigger frames.
+uint32_t logSeconds() { return 8 * ClipPartSteps / GridRate; }
+using PinnedFrames = std::bitset<4 * FastRate>;
 constexpr uint32_t GridTolerance = 200;  // Thousandths of a replay step.
 constexpr uint64_t LogReserve = 8u << 20;
 // Keep space for the next grid, photo, and audio. Check space every second of color recording.
@@ -105,22 +110,23 @@ struct MotionHeader {
 };
 static_assert(sizeof(MotionHeader) == 32);
 static_assert(Width == 4 * MotionWidth && Height == 4 * MotionHeight);
-constexpr unsigned MotionSlots = 2 * CurrentReplay.steps;
+constexpr unsigned MaxMotionSlots = 3 * CurrentReplay.steps;
+unsigned motionCapacity() { return GridRate == FastRate ? MaxMotionSlots : 2 * CurrentReplay.steps; }
 struct MotionSlot {
     uint32_t tick;
     bool pinned;
 };
-// Capture uses the two replay buffers as an eight-second ring.
-MotionImage *motionImages[2];
+// At 30 fps, a third buffer keeps six seconds of images available.
+MotionImage *motionImages[3];
 uint64_t motionValid[2];
-MotionSlot motionSlots[MotionSlots];
+MotionSlot motionSlots[MaxMotionSlots];
 ClipStep *recordingStep;
 
 // Keep one second on each side of the current second for trails and read-ahead.
-constexpr uint32_t PageSteps = GridRate;
+constexpr uint32_t PageSteps = FastRate;
 static_assert(ClipPartSteps % PageSteps == 0);
 struct ClipInfo {
-    uint32_t generation, id, at, steps, trigger;
+    uint32_t generation, id, at, steps, trigger, fps;
 };
 struct ClipPage {
     uint32_t generation, first;
@@ -166,9 +172,10 @@ Thresholds limits;
 Options savedOptions;
 // One key keeps the three switches together if power fails during a write.
 constexpr char OptionsKey[] = "media1";
-constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4;
+constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4, FastBit = 8;
 constexpr uint8_t optionBits(const Options &v) {
-    return (v.motionFrames ? MotionBit : 0) | (v.photos ? PhotoBit : 0) | (v.soundClips ? SoundBit : 0);
+    return (v.motionFrames ? MotionBit : 0) | (v.photos ? PhotoBit : 0) | (v.soundClips ? SoundBit : 0) |
+           (v.bright30 ? FastBit : 0);
 }
 std::atomic<uint32_t> legacyId;
 int loadedIndex = -1, loadingIndex = -1;
@@ -605,6 +612,12 @@ bool needsPhoto() {
     return state.phase == Phase::Running && wantPhotos && !state.mediaFull;
 }
 
+bool needsFastExposure() {
+    Guard lock;
+    return GridRate == FastRate && state.motionFrames &&
+           (state.phase == Phase::Starting || state.phase == Phase::Running);
+}
+
 bool needsMotionFrame() {
     Guard lock;
     return state.phase == Phase::Running && state.motionFrames && !state.mediaFull;
@@ -616,7 +629,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
     static uint8_t lastOrientation;
     static uint32_t lastMs, lastGeneration, exposureMs, darkSinceMs, lastTick = UINT32_MAX;
     const uint32_t now = millis();
-    const uint32_t gap = (now - lastMs) * GridRate;
+    const uint32_t gapMs = now - lastMs;
     if (!rgb565 && !levels) return;
     uint32_t epoch;
     {
@@ -686,7 +699,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         }
     }
     uint32_t second, tick;
-    unsigned pos = MotionSlots;
+    unsigned pos = MaxMotionSlots;
     bool copy;
     {
         Guard lock;
@@ -710,7 +723,8 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         Finding &row = slot->row;
         const uint64_t position = ms * GridRate;
         tick = position / 1000;
-        // A 15 fps callback can arrive just before or after a step boundary.
+        const uint32_t gap = gapMs * GridRate;
+        // A camera callback can arrive just before or after a step boundary.
         // Count missed periods. Never move a sample into a different log second.
         const uint32_t periods = (gap + 500) / 1000;
         if (lastTick != UINT32_MAX && periods && abs(int(gap) - int(periods * 1000)) <= int(GridTolerance)) {
@@ -725,12 +739,12 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         if (grid.tick != tick || (!reset && grid.frame.level < frame.level)) {
             // An exposure reset invalidates the detector, but the camera still has a real image.
             if (!reset) grid = {tick, frame};
-            MotionSlot &image = motionSlots[tick % MotionSlots];
+            MotionSlot &image = motionSlots[tick % motionCapacity()];
             if (state.motionFrames && !image.pinned) {
                 image.tick = UINT32_MAX;
                 if (rgb565 || motionFrame) {
                     image.pinned = true;
-                    pos = tick % MotionSlots;
+                    pos = tick % motionCapacity();
                 }
             }
         }
@@ -745,7 +759,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
             if (frame.level >= limits.motion) row.sources |= Motion;
         }
     }
-    if (pos < MotionSlots) {
+    if (pos < MaxMotionSlots) {
         uint16_t *dest = motionImage(pos).pixels;
         if (motionFrame) {
             memcpy(dest, motionFrame, sizeof(MotionImage));
@@ -806,16 +820,17 @@ const char *clipExtension(unsigned part) {
     return part < ClipParts ? names[part] : nullptr;
 }
 
-ClipHeader clipHeader(uint32_t id, uint32_t at, uint32_t gridCrc, uint16_t trigger, uint32_t first = 0) {
+ClipHeader clipHeader(uint32_t id, uint32_t at, uint32_t gridCrc, uint16_t trigger,
+                      uint32_t first = 0, uint16_t fps = GridRate) {
     ClipHeader h{{'G','T','C','2'}, id, at, gridCrc, MotionWidth, MotionHeight,
-                 CurrentReplay.fps, trigger, first, {}, 0};
+                 fps, trigger, first, {}, 0};
     h.checksum = crc(&h, offsetof(ClipHeader, checksum));
     return h;
 }
 
 bool validClipHeader(const ClipHeader &header, uint32_t id, uint32_t at, uint32_t first) {
-    if (header.trigger > CurrentReplay.trigger) return false;
-    const auto expected = clipHeader(id, at, header.gridCrc, header.trigger, first);
+    if ((header.fps != CurrentReplay.fps && header.fps != FastRate) || header.trigger > 2 * header.fps) return false;
+    const auto expected = clipHeader(id, at, header.gridCrc, header.trigger, first, header.fps);
     return memcmp(&header, &expected, sizeof(header)) == 0;
 }
 
@@ -995,14 +1010,15 @@ ClipInfo inspectClip(uint32_t id, uint32_t at, uint32_t gridCrc) {
         ClipHeader header;
         const bool read = fread(&header, 1, sizeof(header), file) == sizeof(header);
         if (fclose(file) || !read || !validClipHeader(header, id, at, clip.steps) ||
-            header.gridCrc != gridCrc || (part && header.trigger != clip.trigger)) break;
+            header.gridCrc != gridCrc || (part && (header.trigger != clip.trigger || header.fps != clip.fps))) break;
         clip.trigger = header.trigger;
+        clip.fps = header.fps;
         clip.steps += bytes / sizeof(ClipStep);
         if (bytes < ClipPartSteps * sizeof(ClipStep)) break;
     }
-    if (clip.steps <= clip.trigger || clip.steps > Part * GridRate + clip.trigger) return {};
+    if (clip.steps <= clip.trigger || clip.steps > Part * clip.fps + clip.trigger) return {};
     if (++clipGeneration == 0) ++clipGeneration;
-    return {clipGeneration, id, at, clip.steps, clip.trigger};
+    return {clipGeneration, id, at, clip.steps, clip.trigger, clip.fps};
 }
 
 // Only the card worker writes an inactive replay buffer. An earlier display copy can still use it.
@@ -1359,12 +1375,12 @@ struct MotionRecording {
         at = second;
         gridCrc = sum;
         triggerTick = trigger;
-        nextTick = firstTick = trigger - std::min<uint32_t>(trigger, CurrentReplay.trigger);
+        nextTick = firstTick = trigger - std::min<uint32_t>(trigger, 2 * GridRate);
         quietEnd = trigger + 2 * GridRate + 1;
         openPart();
     }
 
-    void drain(uint32_t end, uint64_t *pinned = nullptr) {
+    void drain(uint32_t end, PinnedFrames *pinned = nullptr) {
         while (file && nextTick < end) {
             const uint32_t step = nextTick - firstTick;
             if (step && step % ClipPartSteps == 0) {
@@ -1381,8 +1397,8 @@ struct MotionRecording {
                     return;
                 }
             }
-            const unsigned pos = nextTick % MotionSlots;
-            const bool held = pinned && step < 64 && (*pinned & (uint64_t(1) << step));
+            const unsigned pos = nextTick % motionCapacity();
+            const bool held = pinned && step < pinned->size() && (*pinned)[step];
             ClipStep &sample = *recordingStep;
             memset(&sample, 0, offsetof(ClipStep, pixels));
             sample.step = step;
@@ -1401,7 +1417,7 @@ struct MotionRecording {
             }
             if (sample.flags & 1) {
                 memcpy(sample.pixels, motionImage(pos).pixels, sizeof(sample.pixels));
-                if (held) *pinned &= ~(uint64_t(1) << step);
+                if (held) pinned->reset(step);
                 Guard lock;
                 motionSlots[pos].pinned = false;
             } else {
@@ -1438,9 +1454,9 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
             break;
         }
     }
-    const uint32_t firstTick = trigger - std::min<uint32_t>(trigger, CurrentReplay.trigger);
-    const uint32_t end = trigger + CurrentReplay.steps - CurrentReplay.trigger;
-    uint32_t available = std::min(end, (second - row.at + Part) * GridRate);
+    const uint32_t firstTick = trigger - std::min<uint32_t>(trigger, 2 * GridRate);
+    const uint32_t end = trigger + 2 * GridRate;
+    uint32_t available = std::min(end, (second - row.at + logSeconds()) * GridRate);
     while (true) {
         {
             Guard lock;
@@ -1457,23 +1473,21 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
     }
     if (outFirstTick) *outFirstTick = firstTick;
     if (outEndTick) *outEndTick = available;
-    uint64_t pinned = 0;
-    for (int i = 0; i < CurrentReplay.steps; ++i) {
-        if (end + i < CurrentReplay.steps) continue;
-        const uint32_t tick = end + i - CurrentReplay.steps;
-        if (tick >= available) break;
+    PinnedFrames pinned;
+    // Keep the standalone grid at 15 fps. Save the strongest change in each interval.
+    const uint32_t stride = GridRate / CurrentReplay.fps;
+    for (uint32_t tick = firstTick; tick < available; ++tick) {
         Guard lock;
-        const uint64_t bit = uint64_t(1) << i;
+        const unsigned i = (tick + 2 * GridRate - trigger) / stride;
         const Grid &grid = grids[tick % (Depth * GridRate)];
-        if (grid.tick == tick) {
+        if (grid.tick == tick && grid.frame.level >= trail.steps[i].level) {
             trail.steps[i] = grid.frame;
-            trail.valid |= bit;
+            trail.valid |= uint64_t(1) << i;
         }
-        // Pin the initial images before the grid write. Exposure resets can leave a real image without a grid.
-        MotionSlot &slot = motionSlots[tick % MotionSlots];
+        MotionSlot &slot = motionSlots[tick % motionCapacity()];
         if (color && !slot.pinned && slot.tick == tick) {
             slot.pinned = true;
-            pinned |= bit;
+            pinned.set(tick - firstTick);
         }
     }
     if (temporary) {
@@ -1486,15 +1500,15 @@ bool saveGrid(uint32_t id, uint32_t second, Finding &row, MotionRecording *recor
     const uint32_t sum = crc(&trail, sizeof(trail));
     row.trail = file && finish(file, writeBytes(file, &trail, sizeof(trail)) && writeBytes(file, &sum, sizeof(sum)));
     if (color) {
-        if (row.trail && pinned) {
+        if (row.trail && pinned.any()) {
             recording->begin(id, row.at, sum, trigger);
             recording->drain(available, &pinned);
         } else {
             recording->disable();
         }
         Guard lock;
-        for (int i = 0; i < CurrentReplay.steps; ++i)
-            if (pinned & (uint64_t(1) << i)) motionSlots[(end + i - CurrentReplay.steps) % MotionSlots].pinned = false;
+        for (unsigned i = 0; i < pinned.size(); ++i)
+            if (pinned[i]) motionSlots[(firstTick + i) % motionCapacity()].pinned = false;
     }
     return !trail.valid || row.trail;
 }
@@ -1821,7 +1835,7 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
                         firstSec = second - back;
                     }
                 }
-                const uint32_t partLimitTick = (second - row.at + Part) * GridRate;
+                const uint32_t partLimitTick = (second - row.at + logSeconds()) * GridRate;
                 uint32_t endTick = std::min(partLimitTick, (second + 3) * GridRate);
                 if (s.duration) endTick = std::min(endTick, (second - row.at + s.duration) * GridRate);
                 if (stopping) endTick = std::min(endTick, stopTick);
@@ -1844,7 +1858,7 @@ void endSampling(uint32_t target) {
 
 const char *record(uint32_t highest) {
     reviewCard = hal_storage_card_session();
-    if (!reserve(cache) || !reserve(grids, Depth * GridRate) ||
+    if (!reserve(cache) || !reserve(grids, Depth * FastRate) ||
         (wantPhotos && (!photoLock || !reserve(photos, 4))) ||
         (wantAudio && !reserve(pcm, Depth * AudioSlot))) return "Capture needs more memory.";
     const bool temporary = status().temporary;
@@ -1859,6 +1873,7 @@ const char *record(uint32_t highest) {
     }
     if (status().motionFrames && (freeSpace() < MotionReserve ||
         !reserve(motionImages[0], CurrentReplay.steps) || !reserve(motionImages[1], CurrentReplay.steps) ||
+        (GridRate == FastRate && !reserve(motionImages[2], CurrentReplay.steps)) ||
         !reserve(recordingStep))) {
         Guard lock;
         state.motionFrames = false;
@@ -1879,7 +1894,7 @@ const char *record(uint32_t highest) {
     for (;;) {
         Session part{};
         part.id = ++highest;
-        part.duration = duration ? std::min(Part, duration - second) : 0;
+        part.duration = duration ? std::min(logSeconds(), duration - second) : 0;
         FILE *file = nullptr;
         if (temporary) {
             part.id = UINT32_MAX;
@@ -1908,7 +1923,7 @@ const char *record(uint32_t highest) {
         int lastFolder = -1;
         bool done = false;
         const char *error = nullptr;
-        while (part.elapsed < Part) {
+        while (part.elapsed < logSeconds()) {
             Finding row{};
             float spotHighC = 0;
             uint32_t target, completeTicks;
@@ -1945,7 +1960,7 @@ const char *record(uint32_t highest) {
                 }
                 if (second < target && audioRec.soundExtend && (row.available & Sound) &&
                     (row.db - audioRec.soundBaseDb >= (limits.sound + 1) / 2)) {
-                    const uint32_t partEndTick = (second - part.elapsed + Part) * GridRate;
+                    const uint32_t partEndTick = (second - part.elapsed + logSeconds()) * GridRate;
                     uint32_t extended = std::min(partEndTick, (second + 3) * GridRate);
                     if (duration) extended = std::min(extended, duration * GridRate);
                     if (stoppingNow) extended = std::min(extended, completeTicks);
@@ -2001,7 +2016,7 @@ const char *record(uint32_t highest) {
             }
         }
         if (recording.file) {
-            if (!error && part.elapsed == Part) recording.drain(second * GridRate);
+            if (!error && part.elapsed == logSeconds()) recording.drain(second * GridRate);
             continuing = recording.file != nullptr;
             recording.close();
         }
@@ -2266,7 +2281,7 @@ const char *managedExtension(unsigned slot) {
 
 struct ClipFiles {
     uint32_t gridCrc;
-    uint16_t trigger;
+    uint16_t trigger, fps;
     bool full;
 };
 
@@ -2345,8 +2360,8 @@ bool knownMedia(const char *path, uint32_t id, uint32_t at, unsigned slot, size_
                  !fseek(file, 0, SEEK_SET) &&
                  fread(&h, 1, sizeof(h), file) == sizeof(h) && validClipHeader(h, id, at, part * ClipPartSteps) &&
                  (!hasGrid || h.gridCrc == crc(&grid, sizeof(grid))) &&
-                 (!part || (clip.full && clip.trigger == h.trigger && clip.gridCrc == h.gridCrc));
-            clip = {h.gridCrc, h.trigger, size == sizeof(h) + ClipPartSteps * sizeof(ClipStep)};
+                 (!part || (clip.full && clip.fps == h.fps && clip.trigger == h.trigger && clip.gridCrc == h.gridCrc));
+            clip = {h.gridCrc, h.trigger, h.fps, size == sizeof(h) + ClipPartSteps * sizeof(ClipStep)};
             sum = crc(&h, sizeof(h), sum);
         } else if (slot < 4 && read && header.valid && !(header.valid >> CurrentReplay.steps)) {
             const Trail &grid = cache->trails[2];
@@ -3153,9 +3168,10 @@ void init() {
     Preferences prefs;
     if (prefs.begin("ghosttrap", true)) {
         const uint8_t bits = prefs.getUChar(OptionsKey, optionBits({}));
-        if (!(bits & ~(MotionBit | PhotoBit | SoundBit))) {
+        if (!(bits & ~(MotionBit | PhotoBit | SoundBit | FastBit))) {
             Guard lock;
-            savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit)};
+            savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit),
+                            bool(bits & FastBit)};
         }
         Thresholds saved;
         if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {
@@ -3184,6 +3200,7 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
         state.duration = seconds;
         state.temporary = temporary;
         state.motionFrames = motionFrames;
+        GridRate = motionFrames && savedOptions.bright30 ? FastRate : CurrentReplay.fps;
         wantPhotos = photosEnabled;
         wantAudio = audioEnabled;
         stopAt = stopTick = 0;
@@ -3434,7 +3451,7 @@ ReplayState replay(int index, Replay &out) {
             const auto &clip = clips[loadedSlot];
             const uint64_t mask = motionValid[loadedSlot];
             if (!state.temporary && clip.steps) {
-                out = {int(clip.steps), CurrentReplay.fps, int(clip.trigger), true, true, 0, int(clip.steps - 1)};
+                out = {int(clip.steps), int(clip.fps), int(clip.trigger), true, true, 0, int(clip.steps - 1)};
             } else if (!state.temporary && mask) {
                 out.motionFrames = true;
                 out.first = __builtin_ctzll(mask);

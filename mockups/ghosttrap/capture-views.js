@@ -632,7 +632,7 @@
       }
       const replay = s.captureView === 'frame';
       const first = frames[0].ms;
-      const stepMs = (frames[0].image || frames[0].streamed || frames.length === 60) ? 1000 / 15 : 250;
+      const stepMs = (frames[0].image || frames[0].streamed || frames.length === 60) ? 1000 / (selected.gtc2?.fps || 15) : 250;
       const duration = frames.at(-1).ms - first + stepMs;
       const play = replay ? s.replay : !matchMedia('(prefers-reduced-motion: reduce)').matches;
       const ms = play ? first + (replay ? s.replayMs : time * 1000) % duration : 0;
@@ -654,7 +654,7 @@
           return;
         }
         // Trigger background read-ahead for the next second during smooth playback.
-        const nextIdx = index + 15;
+        const nextIdx = index + selected.gtc2.fps;
         if (play && nextIdx < frames.length && !frames[nextIdx].hydrated && !selected.gtc2Prefetch) {
           selected.gtc2Prefetch = true;
           selected.gtc2.readStep(nextIdx).finally(() => { selected.gtc2Prefetch = false; });
@@ -677,7 +677,7 @@
         const gapEl = page.querySelector('[data-gap-status]');
         if (gapEl && selected.gtc2) {
           gapEl.textContent = curFrame.heldFrom != null
-            ? 'Gap. Showing the frame at ' + phase(Math.round((curFrame.heldFrom - selected.gtc2.trigger) * 1000 / 15)) + '.'
+            ? 'Gap. Showing the frame at ' + phase(Math.round((curFrame.heldFrom - selected.gtc2.trigger) * 1000 / (selected.gtc2?.fps || 15))) + '.'
             : 'Streaming GTC2 color motion clip from microSD.';
         }
         const slider = page.querySelector('[data-replay-seek]');

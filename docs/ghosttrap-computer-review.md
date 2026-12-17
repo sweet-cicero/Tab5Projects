@@ -123,7 +123,7 @@ Use [`tools/motion-viewer.html`](../tools/motion-viewer.html) to inspect color m
 1. Open `tools/motion-viewer.html` in Edge, Firefox, or Chrome (**Ctrl + O**).
 2. Load your recording in any of three ways:
    - **Open a hunt folder (`Open hunt folder`):** Select `GT/00000007` (or `GT`) to get a clickable list of every motion finding in that hunt.
-   - **Open a color clip (`Open clip or GRD`):** Select `00610.RGB` (and hold **Ctrl** to include `.RG1`..`.RG8` if the motion clip lasted over an hour) or `LOG.CSV`. New `GTC2` clips include built-in motion trails; for older `RGB1` clips, click **Add GRD file** if you want trails overlaid.
+   - **Open a color clip (`Open clip or GRD`):** Select `00610.RGB` (and hold **Ctrl** to include `.RG1`..`.RG8` for clips longer than one hour at 15 fps or 30 minutes at 30 fps) or `LOG.CSV`. New `GTC2` clips include built-in motion trails; for older `RGB1` clips, click **Add GRD file** if you want trails overlaid.
    - **Open a grid-only clip (`Open clip or GRD`):** Select any `00610.GRD` file directly to play back its 4-second (60-step, 15 fps) motion trail grid even when color frames were turned off!
 3. Click **Play** / **Pause**, drag the **Clip time** slider (or use the Left/Right arrow keys for single-frame stepping), click **Jump to trigger** (`Time from trigger = 0.0 s`), and toggle **Motion trails** to compare orange/blue movement paths against the camera image.
 
@@ -149,7 +149,7 @@ You can also double-click any `.WAV` clip (inside `GT/.../M00..M47/` or `EVP_*.W
 
 1. With the card back in the Tab5, open **Review** and select the saved session.
 2. Tap a finding row, then tap **Delete** (navigation and camera/audio card writes stay locked until deletion finishes or cancels).
-3. Choose **Delete finding** (removes that one finding and its media files while keeping all sensor readings and other findings) or **Delete hunt** (removes the entire selected 8-hour session folder, including interrupted or 0-row crash hunts).
+3. Choose **Delete finding** (removes that one finding and its media files while keeping all sensor readings and other findings) or **Delete hunt** (removes the entire selected session folder, including interrupted or 0-row crash hunts).
 4. Check the date, time, finding count, and file count. Tap **Cancel** to keep everything, or tap the delete button a second time to confirm.
 
 ---
@@ -193,12 +193,12 @@ You never need these formulas to use `GhostTrap.html` or `tools/motion-viewer.ht
   EVP_*.WAV              (Manual 5 s 16 kHz mono clips from EVP Lab)
   EVID_*.BMP             (Manual/armed 640×360 24-bit photos from Trap Cam, Music Box, or optional Port A Tripwire)
   GT/
-    00000007/            (8-digit session folder; rolls over every 8 hours / 28,800 s)
+    00000007/            (8-digit session folder, 8 hours at 15 fps or 4 hours at 30 fps)
       LOG.CSV            (1-Hz sensor summary with per-line CRC32)
       STARS.TXT          (Saved starred finding seconds for this session)
       M01/               (10-minute media bucket: folder = floor(elapsed_s / 600), M00..M47)
         00610.GRD        (60-step 15 fps 24×14 motion grid around trigger, 20,292 bytes)
-        00610.RGB        (GTC2 160×90 15 fps RGB565 + grid stream; .RG1..RG8 for hours 2..9)
+        00610.RGB        (GTC2 160×90 RGB565 + grid at 15 or 30 fps, .RG1..RG8 for additional parts)
         00610.BMP        (640×360 24-bit color still photo, 691,254 bytes)
         00610.WAV        (Up to 5 s 16 kHz mono audio ending at trigger second, <= 160,044 bytes)
 ```

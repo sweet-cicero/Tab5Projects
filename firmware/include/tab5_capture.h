@@ -25,6 +25,7 @@ struct Options {
     bool motionFrames = true;
     bool photos = true;
     bool soundClips = true;
+    bool bright30 = false;
 };
 Options options();
 bool setOptions(const Options &value);
@@ -37,7 +38,7 @@ enum Source : uint16_t {
 
 struct Status {
     Phase phase;
-    // Timers count seconds across all eight-hour files. Only a successful card flush advances saved.
+    // Timers count seconds across all log files. Only a successful card flush advances saved.
     uint32_t id, elapsed, duration, saved, findings;
     uint16_t available;
     bool loading, mediaFull, temporary, motionFrames;
@@ -152,6 +153,7 @@ void acceleration(float x, float y, float z);
 bool needsPhoto();
 // Supply the grid and the small color frame together, even when photos are enabled.
 bool needsMotionFrame();
+bool needsFastExposure();
 void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0,
             const uint16_t *motionFrame = nullptr, const CameraSource *source = nullptr);
 struct RadioSample {

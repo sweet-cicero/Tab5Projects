@@ -36,5 +36,13 @@ int main() {
     assert(e.frame == 1250 && e.lines == 1244 && e.gain == 80);
     e.adjust(73);
     assert(e.frame == 1250 && e.gain == 85);
+    e = {2500, 2494, 191};
+    for (int i = 0; i < 40; ++i) {
+        e.adjust(0, true);
+        checkExposure(e);
+        assert(e.frame == CameraExposure::Fast && e.gain == 191);
+    }
+    e.adjust(0);
+    assert(e.frame == CameraExposure::Slow);
     puts("Camera frame rate checks passed");
 }

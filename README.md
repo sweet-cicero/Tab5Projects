@@ -42,9 +42,15 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 | **RF & Drain** | `Internal 3D` / `External MMCX`, `Rescan 2.4 GHz`, `Lock baseline` / `Reset baseline` | ESP32-C6 Wi-Fi/BLE count & unified baseline delta (`dB`), live INA226 power (`mW`), BMI270 chip temp (`°C`) |
 | **Port A** *(optional add-ons & Bench sim)* | `Bench sim off` / `Bench sim on` (off by default; built-in practice mode when Port A is empty), Landscape tool tabs / Portrait 3-panel stack, `Zero magnetic field`, `Overlay off` / `Overlay on`, `Arm tripwire` / `Disarm tripwire` | **Optional future add-on sensors — leave Port A empty out of the box!** Connect **one optional Grove sensor at a time** (never use a passive 1-to-3 hub): optional `U134` (`MMC5603NJ` `0x30`) / `BMM150` (`0x13`) EMF, optional `U016` (`MLX90640` `0x33` — **not** incompatible `Thermal2` `U149`), optional `U028` (`MLX90614` `0x5A`), optional `U172`/`U010` (`VL53L1X`/`L0X` `0x29`) doorway tripwire, optional `U174` (`SHT40` `0x44` `ENV-IV`) |
 
+### Motion video
+
+In **Capture Options**, enable **Save motion frames**. Select **15 fps** (default) or **30 fps**. Tap **Apply** to save the choice across restarts.
+
+Use 30 fps in bright light. This setting limits the exposure time and uses about 52.5 MB per minute. At 30 fps, Capture starts a new video part every 30 minutes and a new log every four hours. At 15 fps, these intervals are one hour and eight hours. Standalone motion grids stay at 15 fps.
+
 ### MicroSD Space Limits
 
-Each minute of `160 × 90` 15 fps `GTC2` color motion video uses ~26.3 MB (~12.6 GB for 8 hours of non-stop movement; typical overnight hunts use far less). Below **11 MiB** free, Capture stops color frames while keeping 4-second `.GRD` grids; below **9 MiB** free, new media stops while `LOG.CSV` readings continue; starting a new 8-hour log requires **8 MiB** free. The firmware never formats cards.
+Each minute of `160 × 90` 15 fps `GTC2` color motion video uses ~26.3 MB (~12.6 GB for 8 hours of non-stop movement; typical overnight hunts use far less). Below **11 MiB** free, Capture stops color frames while keeping 4-second `.GRD` grids; below **9 MiB** free, new media stops while `LOG.CSV` readings continue; starting a new log requires **8 MiB** free. The firmware never formats cards.
 
 ---
 

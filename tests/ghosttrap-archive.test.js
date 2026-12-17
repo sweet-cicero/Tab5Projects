@@ -343,6 +343,14 @@ test('Tab5 microSD folder import links M00..M47 BMP, WAV, 60-step GRD, GTC2 RGB,
     sealBin(rec);
   }
   const longClip = await Ghost.openTab5Clip([mockFile('00620.RGB', Buffer.concat([longHeader, longBody]))]);
+  longHeader.writeUInt16LE(30, 20);
+  longHeader.writeUInt16LE(60, 22);
+  sealBin(longHeader);
+  const fast = await Ghost.openTab5Clip([mockFile('00620.RGB', Buffer.concat([longHeader, longBody]))]);
+  assert.equal(fast.fps, 30);
+  assert.equal(fast.frames[0].ms, -2000);
+  assert.equal(fast.frames[60].ms, 0);
+  assert.equal(fast.frames[89].ms, 967);
   assert.equal(longClip.steps, 90);
   assert.equal(longClip.trigger, 30);
   // Steps 0..44 (sec 0, 1, 2) must ALL be hydrated immediately on open so playback from -2.00 s never shows empty 0% grids!

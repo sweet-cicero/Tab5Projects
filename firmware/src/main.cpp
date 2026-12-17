@@ -204,8 +204,9 @@ void setup() {
     capture::init();
     tab5_usb_transfer_start();
     const auto options = capture::options();
-    Serial.printf("[TRACE] Capture options motion=%u photos=%u sound=%u\n",
-                  unsigned(options.motionFrames), unsigned(options.photos), unsigned(options.soundClips));
+    Serial.printf("[TRACE] Capture options motion=%u photos=%u sound=%u fps=%u\n",
+                  unsigned(options.motionFrames), unsigned(options.photos), unsigned(options.soundClips),
+                  options.bright30 ? 30u : 15u);
     ui_boot_run(ui_prepare_home);
     tab5_hal_update();
     capture::update();

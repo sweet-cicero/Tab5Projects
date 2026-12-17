@@ -27,10 +27,12 @@ static void restart() {
 static void check(const Options &expected) {
     const auto value = options();
     assert(value.motionFrames == expected.motionFrames);
+    assert(value.bright30 == expected.bright30);
     assert(value.photos == expected.photos);
     assert(value.soundClips == expected.soundClips);
     assert(start(1));
     assert(status().motionFrames == expected.motionFrames);
+    assert(needsFastExposure() == (expected.motionFrames && expected.bright30));
     assert(wantPhotos == expected.photos && wantAudio == expected.soundClips);
     assert(!setOptions({!expected.motionFrames, expected.photos, expected.soundClips}));
     run();
@@ -45,8 +47,8 @@ int main() {
     check({false, false, false});
     assert(setThresholds(MaxThresholds));
 
-    for (int mask = 0; mask < 8; ++mask) {
-        Options value{bool(mask & 1), bool(mask & 2), bool(mask & 4)};
+    for (int mask = 0; mask < 16; ++mask) {
+        Options value{bool(mask & 1), bool(mask & 2), bool(mask & 4), bool(mask & 8)};
         assert(setOptions(value));
         const auto writes = Preferences::mediaWrites;
         assert(setOptions(value));
@@ -75,5 +77,5 @@ int main() {
     SD_MMC.free = 100 << 20;
     check({});
     assert(status().motionFrames);
-    puts("All eight recording choices persisted across hunts and restarts.");
+    puts("All 16 recording choices persisted across hunts and restarts.");
 }

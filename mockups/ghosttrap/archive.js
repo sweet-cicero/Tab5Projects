@@ -345,7 +345,7 @@
 
   // Open Tab5 RGB1 or multi-part GTC2 motion video clips for streaming playback in Review.
   async function openTab5Clip(files, grdTrail = null) {
-    const clipWidth = 160, clipHeight = 90, clipFps = 15, frameBytes = clipWidth * clipHeight * 2;
+    const clipWidth = 160, clipHeight = 90, frameBytes = clipWidth * clipHeight * 2;
     const headerSize = 512, recordSize = 29184, partSteps = 54000, maxParts = 9;
     const rgb = files.find(f => /\.RGB$/i.test(f.name));
     if (!rgb) return null;
@@ -353,6 +353,7 @@
     if (headBuf.byteLength < 36) return null;
     const magic = new DataView(headBuf).getUint32(0, false);
 
+    const clipFps = magic === 0x52474231 ? 15 : new DataView(headBuf).getUint16(20, true);
     if (magic === 0x52474231) {
       // RGB1 4-second 60-step recording.
       const full = await rgb.arrayBuffer();
@@ -395,7 +396,7 @@
       if (crcView(v) !== v.getUint32(headerSize - 4, true)) throw Error('GTC2 header checksum failed.');
       const trig = v.getUint16(22, true);
       if (v.getUint16(16, true) !== clipWidth || v.getUint16(18, true) !== clipHeight ||
-          v.getUint16(20, true) !== clipFps || trig > 30 || v.getUint32(24, true) !== p * partSteps)
+          v.getUint16(20, true) !== clipFps || ![15, 30].includes(clipFps) || trig > 2 * clipFps || v.getUint32(24, true) !== p * partSteps)
         throw Error('Unsupported GTC2 header metadata.');
       const body = file.size - headerSize;
       if (body < recordSize || body > recordSize * partSteps) throw Error('Invalid GTC2 part size.');
@@ -620,7 +621,7 @@
     await hydrateSecond(0, false);
     const trigSec = Math.floor(Math.min(firstInfo.trigger, totalSteps - 1) / clipFps);
     for (let s = 1; s <= trigSec; s++) await hydrateSecond(s, false);
-    return { kind: 'gtc2', trigger: firstInfo.trigger, steps: totalSteps, frames: streamFrames, readStep, hydratedSecs };
+    return { kind: 'gtc2', fps: clipFps, trigger: firstInfo.trigger, steps: totalSteps, frames: streamFrames, readStep, hydratedSecs };
   }
 
   const baseCsvCols = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,';

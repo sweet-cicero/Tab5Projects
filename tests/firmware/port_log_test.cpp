@@ -28,6 +28,10 @@ void vTaskDelay(int ms) {
     const int second = elapsedMs() / 1000;
     const bool first = elapsedMs() % 1000 == 0;
 
+    if (second == 4) {
+        measure({{Ambient, -123}, {Humidity, 486}, {ImuTemp, NAN}, {Balance, -75}, {Charging, 0}});
+        acceleration(.25f, 0, 1);
+    }
     if (dropsOnly) {
         if (second == 3) port(Emf, 42);
         port(Ncir, second < 4 || (second > 5 && second % 2) ? 22.f : 19.f);
@@ -81,6 +85,9 @@ static void checkReadings() {
     assert(findingCount() == 4);
     assert(reading(3, row) && row.available == all && !row.sources && row.emfMg == 12.0f);
     assert(finding(0, row) && row.at == 4 && row.sources == all);
+    assert(row.readings.data[Ambient] == -123 && row.readings.data[Humidity] == 486);
+    assert(row.readings.data[ImuTemp] == MissingValue && row.readings.data[Balance] == -75);
+    assert(row.readings.data[Charging] == 0 && row.readings.data[AccelX] == 250);
     assert(row.coolC == -4.5f && row.warmC == 27 && row.spotC == .5f && row.distanceMm == 700 && row.emfMg == 68.0f);
     assert(reading(13, row) && !row.sources);
     assert(finding(1, row) && row.at == 15 && row.sources == all);
@@ -126,6 +133,7 @@ static void checkLegacyLogs() {
     waitWorker();
     Finding row;
     assert(findingCount() == 1 && finding(0, row) && row.sources == Motion);
+    assert(!row.readings.any());
     assert(row.available == Motion && !row.coolC && !row.warmC && !row.spotC && !row.distanceMm && !row.emfMg);
 
     assert(capture::open(12345680));

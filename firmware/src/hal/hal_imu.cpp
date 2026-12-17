@@ -98,13 +98,14 @@ void hal_imu_update(uint32_t dt_ms) {
 
     m5::imu_data_t d = {};
     bool have_data = false;
-    bool have_temp = false;
+    bool have_temp = false, have_gyro = false;
     float temp_reading = 28.0f;
 
     if (avail) {
         const auto sensors = M5.Imu.update();
         M5.Imu.getImuData(&d);
         have_data = true;
+        have_gyro = sensors & m5::IMU_Class::sensor_mask_gyro;
 
         if (sensors & m5::IMU_Class::sensor_mask_accel) {
             capture::acceleration(d.accel.x, d.accel.y, d.accel.z);
@@ -174,7 +175,14 @@ void hal_imu_update(uint32_t dt_ms) {
         s_shake_hold_until_ms = now + 260u;
     }
     s_imu.shake_detected = (now < s_shake_hold_until_ms);
+    const auto reading = s_imu;
     portEXIT_CRITICAL(&s_imu_mux);
+    if (have_temp) capture::measure({{capture::ImuTemp, 10 * temp_reading}});
+    if (have_gyro) {
+        capture::measure({{capture::GyroX, 10 * reading.gyro_x}, {capture::GyroY, 10 * reading.gyro_y},
+                          {capture::GyroZ, 10 * reading.gyro_z}, {capture::Pitch, 10 * reading.pitch_deg},
+                          {capture::Roll, 10 * reading.roll_deg}, {capture::Yaw, 10 * reading.yaw_deg}});
+    }
 }
 
 extern "C" const tab5_imu_state_t* tab5_imu_get_state(void) {

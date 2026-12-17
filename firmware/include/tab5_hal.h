@@ -392,6 +392,7 @@ bool tab5_audio_play_clip(const int16_t* samples, uint32_t count);
 bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode);
 void tab5_audio_stop_clip(void);
 // Playback includes the time in the queue and the return to microphone input.
+uint32_t tab5_audio_clip_elapsed_ms(void);
 bool tab5_audio_clip_playing(void);
 bool tab5_audio_clip_failed(void);
 

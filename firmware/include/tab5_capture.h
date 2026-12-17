@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include <cstdlib>
 #include <memory>
+#include <initializer_list>
+#include "tab5_measurements.h"
 
 struct CameraSource;
 
@@ -63,6 +65,7 @@ struct Finding {
     uint8_t peak, light, wifiCount, bleCount;
     bool trail, photo, audio;
     float emfMg = 0.0f;
+    Measurements readings;
 };
 
 struct Frame {
@@ -150,6 +153,8 @@ DeleteOutcome lastDeleteOutcome();
 
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);
+struct Sample { Measurement field; float value; };
+void measure(std::initializer_list<Sample> samples);
 void acceleration(float x, float y, float z);
 bool needsPhoto();
 // Supply the grid and the small color frame together, even when photos are enabled.

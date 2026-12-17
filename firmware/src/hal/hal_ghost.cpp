@@ -269,6 +269,7 @@ static void read_live_grove_thermal(tab5_grove_ghost_state_t& g, uint32_t now) {
             uint16_t rh_raw = ((uint16_t)d[3] << 8) | d[4];
             s_sht40_temp_c   = -45.0f + 175.0f * ((float)t_raw / 65535.0f);
             s_sht40_humidity = fminf(100.0f, fmaxf(0.0f, -6.0f + 125.0f * rh_raw / 65535.0f));
+            capture::measure({{capture::Ambient, s_sht40_temp_c * 10}, {capture::Humidity, s_sht40_humidity * 10}});
         }
     }
     g.humidity_pct   = s_has_sht40_0x44 ? s_sht40_humidity : NAN;
@@ -276,11 +277,15 @@ static void read_live_grove_thermal(tab5_grove_ghost_state_t& g, uint32_t now) {
     float warm = NAN;
     g.thermal_grid_valid = s_has_mlx90640_0x33 && thermal_read_grid(g, now, &warm);
     if (g.thermal_grid_valid) {
-        if (isfinite(warm)) capture::port(capture::Thermal, g.spot_temp_c, warm);
+        if (isfinite(warm)) {
+            capture::port(capture::Thermal, g.spot_temp_c, warm);
+            capture::measure({{capture::Ambient, g.ambient_temp_c * 10}});
+        }
         return;
     }
     g.ambient_temp_c = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_AMBIENT) : s_sht40_temp_c;
     g.spot_temp_c    = s_has_mlx90614_0x5a ? ncir_temperature(NCIR_OBJECT)  : NAN;
+    if (g.ncir_connected) capture::measure({{capture::Ambient, g.ambient_temp_c * 10}});
     if (isfinite(g.spot_temp_c)) capture::port(capture::Ncir, g.spot_temp_c);
 }
 
@@ -638,6 +643,8 @@ static void ghost_worker_task(void* arg) {
             /* Feed real live Port A EMF readings into Capture (never Bench Sim!) */
             if (!work.sim_enabled && (work.detected_i2c_mask & 0x01u) && hasField) {
                 capture::port(capture::Emf, work.emf_delta_mg);
+                capture::measure({{capture::FieldX, 10 * work.emf_bx_ut}, {capture::FieldY, 10 * work.emf_by_ut},
+                                  {capture::FieldZ, 10 * work.emf_bz_ut}});
             }
 
             /* Cold-Spot Drop & Alert */

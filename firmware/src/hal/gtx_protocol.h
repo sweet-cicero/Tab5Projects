@@ -34,6 +34,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include "tab5_measurements.h"
 #include <sys/stat.h>
 
 namespace gtx {
@@ -641,6 +642,10 @@ inline bool valid_column_header(const char* line, unsigned version, int& out_col
         out_cols = 16;
         return true;
     }
+    if (version == 4u && std::strcmp(suffix, capture::MeasurementColumns) == 0) {
+        out_cols = capture::LogFields;
+        return true;
+    }
     if (version == 3u && std::strcmp(suffix, kPortCols) == 0) {
         out_cols = 20;
         return true;
@@ -658,7 +663,7 @@ inline bool decode_row_summary(char* line, int num_cols, uint32_t& out_at, uint3
     int f0 = 0;
     int f15 = 0;
     for (int i = 0; i < num_cols; ++i) {
-        const bool neg = (i >= 16 && i <= 18 && *p == '-');
+        const bool neg = (((i >= 16 && i <= 18) || i >= 21) && *p == '-');
         if (neg) ++p;
         if (!is_ascii_digit(*p)) return false;
         int val = 0;
@@ -667,6 +672,7 @@ inline bool decode_row_summary(char* line, int num_cols, uint32_t& out_at, uint3
             if (val > 99999) return false;
         } while (is_ascii_digit(*p));
         if (neg) val = -val;
+        if (i >= 21 && (val < INT16_MIN || val > INT16_MAX)) return false;
         if (*p++ != (i == num_cols - 1 ? '\0' : ',')) return false;
         if (i == 0) f0 = val;
         else if (i == 15) f15 = val;
@@ -698,7 +704,7 @@ inline ParsedLogResult inspect_log_file(const char* path, uint32_t expected_id) 
         return res;
     }
 
-    char line[256];
+    char line[512];
     if (!std::fgets(line, sizeof(line), fp)) {
         if (std::ferror(fp)) res.io_error = true;
         std::fclose(fp);
@@ -1043,10 +1049,11 @@ inline bool compute_file_crc32(const char* path, uint32_t& out_crc, bool& out_mi
 inline bool decode_row_for_delete(char* line, int num_cols,
                                   uint32_t& out_at, uint32_t& out_sources, uint32_t& out_findings) {
     if (!verify_csv_line_inplace(line)) return false;
-    int v[21]{};
+    int v[capture::LogFields]{};
+    if (num_cols > capture::LogFields) return false;
     const char* p = line;
     for (int i = 0; i < num_cols; ++i) {
-        const bool neg = (i >= 16 && i <= 18 && *p == '-');
+        const bool neg = (((i >= 16 && i <= 18) || i >= 21) && *p == '-');
         if (neg) ++p;
         if (!is_ascii_digit(*p)) return false;
         int val = 0;
@@ -1055,10 +1062,11 @@ inline bool decode_row_for_delete(char* line, int num_cols,
             if (val > 99999) return false;
         } while (is_ascii_digit(*p));
         if (neg) val = -val;
+        if (i >= 21 && (val < INT16_MIN || val > INT16_MAX)) return false;
         if (*p++ != (i == num_cols - 1 ? '\0' : ',')) return false;
         v[i] = val;
     }
-    const int max_avail = (num_cols == 21) ? 511 : (num_cols == 20 ? 255 : 31);
+    const int max_avail = (num_cols >= 21) ? 511 : (num_cols == 20 ? 255 : 31);
     if (v[0] < 0 || static_cast<uint32_t>(v[0]) >= kMaxSessionPartSec ||
         v[1] < 0 || v[1] > max_avail || v[2] < 0 || (v[2] & ~v[1]) != 0 ||
         v[3] > 1000 || v[4] > 10000 || v[5] > 100 || v[6] > 100 ||
@@ -1177,7 +1185,7 @@ inline DeleteLogCheck inspect_log_for_delete(const char* sd_root, uint32_t hunt_
         return res;
     }
 
-    char line[256];
+    char line[512];
     unsigned ver = 0, id = 0, dur = 0;
     char stamp[20]{};
     int num_cols = 0;

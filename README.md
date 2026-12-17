@@ -23,6 +23,16 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 5. Tap **Arm all sensors**. Capture stays silent so its own speaker never triggers a sound finding. After 30 seconds without a touch, the screen dims while logging continues—tap once to wake the display.
 6. Let the timer finish or tap **Stop and save** to open **Review**.
 
+### Inspect sound and sensor readings
+
+**Arm all sensors** saves a summary each second. In **Review → Findings**, select a finding.
+
+- Tap **Spectrogram** to see frequencies up to 8 kHz in a saved WAV clip. Bright colors show stronger signals. Use **1x**, **0.5x**, or **Reverse** to follow playback. A dashed line marks the start of the finding second when the log includes the time offset.
+- Tap **Sensors** for microphone balance, sound rise, peak frequency, acceleration, rotation, orientation, IMU temperature, radio signal strength, and power readings. Supported Port A sensors can also supply ambient temperature, humidity, or magnetic field components.
+- Use **−1 s** and **+1 s** to compare readings. Open **All readings** for the original measurements, including U028 object temperature. A dash indicates a missing measurement.
+
+Capture uses the saved media options. Enable **Save sound clips** for spectrograms. Capture saves mono audio clips for findings and video for motion events. It does not save continuous audio, separate microphone tracks, raw thermal images, or radio device identities in the log. The additional measurements provide context. They do not create new alert types.
+
 ### Review, Star & Clean Up Hunts on the Tab5
 
 - **Review** lists up to 64 saved 8-hour hunt folders (`GT/00000001`, ...). Filter findings by sensor, tap **2+ sensors** for multi-sensor coincidences, or tap **All readings** to step second by second (`-1 s` / `+1 s`).

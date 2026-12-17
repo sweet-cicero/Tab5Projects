@@ -170,6 +170,8 @@ bool reading(uint32_t at, Finding &out) {
         case 3:
             out.sources = Sound | Vibration | Motion | Wifi | Ble | Thermal | Ncir | Distance;
             out.audio = out.photo = true;
+            out.readings.data[Ambient] = 245;
+            out.readings.data[AudioLead] = 250;
             break;
         case 4: break;
     }
@@ -297,6 +299,7 @@ bool tab5_audio_play_clip_mode(const int16_t *samples, uint32_t n, tab5_evp_mode
 bool tab5_audio_play_clip(const int16_t *samples, uint32_t n) {
     return tab5_audio_play_clip_mode(samples, n, TAB5_EVP_PLAY_NORMAL);
 }
+uint32_t tab5_audio_clip_elapsed_ms(void) { return 200; }
 bool tab5_audio_clip_playing() { return speakerActive; }
 bool tab5_audio_clip_failed() { return speakerFailed; }
 void tab5_audio_stop_clip() { if (!holdStop) speakerActive = false; }
@@ -920,6 +923,33 @@ static void checkDelete() {
     card = {};
 }
 
+static void checkSpectrum() {
+    openLatest(false);
+    tap(Action::Select, 3);
+    tap(Action::Sensors);
+    assert(view == View::Sensors && contains("24.5 / -"));
+    tap(Action::Findings);
+    cardResult = ReplayState::Ready;
+    tap(Action::Spectrum);
+    tick();
+    assert(view == View::Spectrum && spectrum && cachedSound.count == SampleCount);
+    for (uint32_t i = 0; i < SampleCount; ++i)
+        cachedSound.samples.get()[i] = 16000 * sinf(i * 2 * M_PI * 1000 / 16000);
+    spectrum->analyze(cachedSound.samples.get(), SampleCount, 0);
+    assert(spectrum->intensity[150][7] > 225 && spectrum->intensity[150][19] < 10);
+    cachedSound.samples.get()[0] = -130;
+    cachedSound.samples.get()[SampleCount - 1] = 72;
+    tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
+    const int normal = spectrum->cursorX;
+    assert(normal > 0 && contains("Finding at 0.25 s"));
+    tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
+    assert(abs(normal - spectrum->cursorX * 2) <= 1);
+    tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
+    assert(spectrum->cursorX > normal);
+    tap(Action::Findings);
+    assert(!speakerActive);
+}
+
 int main() {
     for (bool portrait : {false, true}) {
         g_fb_w = portrait ? 720 : 1280;
@@ -931,6 +961,7 @@ int main() {
         checkStillReplay();
         checkSound();
         checkPhoto();
+        checkSpectrum();
         checkDelete();
     }
     puts("The Review tests passed in both orientations.");

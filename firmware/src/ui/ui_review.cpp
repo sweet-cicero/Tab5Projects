@@ -1,6 +1,7 @@
 #include "ui_review.h"
 #include "ui_trace.h"
 #include "tab5_capture.h"
+#include "tab5_fft.h"
 #include <atomic>
 #include <math.h>
 #include <esp_heap_caps.h>
@@ -13,12 +14,12 @@ using capture::ReplayState;
 using capture::Session;
 
 enum class View {
-    Scan, Open, Library, Findings, Readings, Motion, Photo, Trends, Temperature,
+    Scan, Open, Library, Findings, Readings, Motion, Photo, Trends, Temperature, Spectrum, Sensors,
     Delete, Preview, Confirm, Deleting, Canceling
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Temperature, Mode, Seek,
+    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
     Delete, DeleteFinding, DeleteHunt, Cancel, Confirm
 };
 enum class Mode { Trails, Camera, Grid };
@@ -886,7 +887,9 @@ void drawEvent(UiRect r) {
     label(r.x, r.y + 12, buf, g_pal.text_muted);
     stamp(buf, selected.at, true);
     label(r.x, r.y + 54, buf, g_pal.primary, BM_FONT_40);
-    button(box(r.x + r.w - 142, r.y, 142, 74), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
+    if (selected.readings.any())
+        button(box(r.x + r.w - 142, r.y + 42, 142, 40), "Sensors", Action::Sensors, selected.at);
+    button(box(r.x + r.w - 142, r.y, 142, selected.readings.any() ? 38 : 74), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
     bm_hline(r.x, r.y + 88, r.w, g_pal.line);
     const TemperatureTrace trace(8);
     drawLevels(box(r.x, r.y + 92, r.w, trace.available() ? 84 : 90));
@@ -900,7 +903,8 @@ void drawEvent(UiRect r) {
     const UiRect first = box(r.x, top, r.w, h);
     const UiRect last = box(r.x, top + h + 12, r.w, h);
     if (selected.audio) {
-        drawSoundControls(first, selected.at, true);
+        drawSoundControls(box(first.x, first.y, first.w - 204, h), selected.at, true);
+        button(box(first.x + first.w - 192, first.y, 192, h), "Spectrogram", Action::Spectrum);
     } else if (selected.available & capture::Sound) {
         label(r.x, first.y + h / 2 - 16, "Sound level only. No clip for this finding.", g_pal.text_primary, BM_FONT_24);
         label(r.x, first.y + h / 2 + 17, "Next time, tap Home > Options > Save sound clips > Apply.", g_pal.text_muted);
@@ -1032,6 +1036,193 @@ void detailTitle(const char* title, uint32_t at, bool back = false) {
     center(port ? 220 : 120, time, g_pal.text_primary, BM_FONT_40);
 }
 
+// The display shows up to eight seconds at 16 kHz. Each column keeps the peak of each FFT bin.
+struct Spectrogram {
+    static constexpr int Columns = 384, Bands = 64;
+    static constexpr uint32_t Page = 8 * 16000;
+    uint8_t intensity[Columns][Bands];
+    uint16_t palette[256];
+    uint32_t offset, length;
+    UiRect plot;
+    int cursorX, findingX;
+
+    void analyze(const int16_t *samples, uint32_t count, uint32_t start) {
+        offset = start;
+        length = count - start < Page ? count - start : Page;
+        float window[128], re[128], im[128];
+        for (int i = 0; i < 128; ++i) window[i] = (1 - cosf(2 * M_PI * i / 127)) / (2 * 32768.f);
+        for (int x = 0; x < Columns; ++x) {
+            const int first = x * length / Columns;
+            const int end = (x + 1) * length / Columns;
+            float peak[Bands]{};
+            const int windows = 1 + (end - first) / 96;
+            for (int w = 0; w < windows; ++w) {
+                const int middle = first + (2 * w + 1) * (end - first) / (2 * windows);
+                const int limit = length > 128 ? length - 128 : 0;
+                const int begin = ui_clampi(middle - 64, 0, limit);
+                for (int i = 0; i < 128; ++i) {
+                    re[i] = begin + i < int(length) ? samples[start + begin + i] * window[i] : 0;
+                    im[i] = 0;
+                }
+                fft128_radix2(re, im);
+                for (int k = 1; k <= Bands; ++k)
+                    peak[k - 1] = fmaxf(peak[k - 1], re[k] * re[k] + im[k] * im[k]);
+            }
+            for (int k = 0; k < Bands; ++k) {
+                // A full-scale sine at a bin center has an FFT magnitude near 32.
+                float db = 10 * log10f(peak[k] / 1024.f + 1.e-10f);
+                intensity[x][k] = ui_clampi(int((db + 84) * 255 / 84), 0, 255);
+            }
+        }
+    }
+
+    void paint(int left, int right) const {
+        for (int k = 0; k < Bands; ++k) {
+            int y = plot.y + plot.h * k / Bands;
+            int h = plot.h * (k + 1) / Bands - plot.h * k / Bands;
+            auto *line = bm_gfx_fb() + y * g_fb_w + plot.x;
+            for (int x = left; x < right; ++x)
+                line[x] = palette[intensity[x * Columns / plot.w][Bands - 1 - k]];
+            if (findingX >= left && findingX < right && k % 2 == 0)
+                line[findingX] = g_pal.primary;
+            for (int i = 1; i < h; ++i)
+                memcpy(line + i * g_fb_w + left, line + left, (right - left) * sizeof(uint16_t));
+        }
+    }
+};
+static Spectrogram *spectrum;
+static uint32_t spectrumPage;
+
+void drawSpectrum() {
+    const UiRect bar = footer();
+    const bool portrait = ui_is_portrait();
+    detailTitle("SPECTROGRAM", selected.at);
+    if (!cachedSound.samples || !cachedSound.count) {
+        center(g_fb_h / 2, mediaError ? mediaError : "Loading the sound clip...",
+               mediaError ? g_pal.alert : g_pal.primary);
+        return;
+    }
+    if (!spectrum) {
+        spectrum = static_cast<Spectrogram*>(heap_caps_malloc(sizeof(Spectrogram), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (spectrum) spectrum->length = 0;
+    }
+    if (!spectrum) {
+        center(g_fb_h / 2, "Not enough memory for the graph.", g_pal.alert);
+        return;
+    }
+    auto &s = *spectrum;
+    if (!s.length || s.offset != spectrumPage)
+        s.analyze(cachedSound.samples.get(), cachedSound.count, spectrumPage);
+    const int top = portrait ? 346 : 221;
+    s.plot = box(bar.x + 88, top, bar.w - 100, bar.y - top - 111);
+    s.cursorX = -1;
+    const uint16_t colors[] = {g_pal.bg_panel, BM_RGB565(39, 62, 146), BM_RGB565(18, 188, 192),
+                               BM_RGB565(255, 189, 64), BM_RGB565(255, 252, 232)};
+    for (int i = 0; i < 256; ++i) {
+        const int j = i / 64;
+        s.palette[i] = ui_is_night_red() ? bm_blend565(g_pal.primary, g_pal.bg_panel, i) :
+            bm_blend565(colors[j + 1], colors[j], (i % 64) * 4);
+    }
+    const int legend = top - 37;
+    label(bar.x, legend, "Quiet", g_pal.text_muted);
+    for (int i = 0; i < 128; ++i) bm_vline(bar.x + 66 + i, legend - 5, 11, s.palette[2 * i]);
+    label(bar.x + 207, legend, "Loud", g_pal.text_primary);
+    char text[64];
+    const int lead = selected.readings.data[capture::AudioLead];
+    if (lead != capture::MissingValue) snprintf(text, sizeof text, "Finding at %.2f s", lead * .001);
+    else strcpy(text, "Time from clip start");
+    label(bar.x + bar.w, legend, text, g_pal.primary, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    const uint32_t findingSample = lead >= 0 ? uint32_t(lead) * 16 : UINT32_MAX;
+    s.findingX = findingSample >= s.offset && findingSample < s.offset + s.length
+        ? int((findingSample - s.offset) * s.plot.w / s.length) : -1;
+    s.paint(0, s.plot.w);
+    for (int i = 0; i <= 4; ++i) {
+        snprintf(text, sizeof text, "%d kHz", 8 - 2 * i);
+        label(bar.x, top + s.plot.h * i / 4, text, g_pal.text_muted);
+        snprintf(text, sizeof text, "%.2f s", (s.offset + i * s.length / 4) / 16000.);
+        label(s.plot.x + s.plot.w * i / 4, top + s.plot.h + 22, text, g_pal.text_primary,
+              BM_FONT_18, i == 0 ? BM_ALIGN_MID_LEFT : i == 4 ? BM_ALIGN_MID_RIGHT : BM_ALIGN_MID_CENTER);
+    }
+    const int y = bar.y - 43;
+    const bool idle = playback == Playback::Idle;
+    if (cachedSound.count > Spectrogram::Page) {
+        button(box(bar.x, y - 26, 146, 52), "Earlier", Action::SoundPage, -1,
+               idle && s.offset ? Plain : Disabled);
+        button(box(bar.x + bar.w - 146, y - 26, 146, 52), "Later", Action::SoundPage, 1,
+               idle && s.offset + s.length < cachedSound.count ? Plain : Disabled);
+    }
+    if (mediaError) center(y, mediaError, g_pal.alert, BM_FONT_18);
+    else {
+        snprintf(text, sizeof text, "Clip length    %.2f s", cachedSound.count / 16000.);
+        center(y, text, g_pal.text_muted, BM_FONT_18);
+    }
+    drawSoundControls(bar, selected.at, true);
+}
+
+void updateSpectrumCursor() {
+    if (!spectrum || !cachedSound.count || playback != Playback::Playing) return;
+    auto &s = *spectrum;
+    const uint32_t elapsed = tab5_audio_clip_elapsed_ms();
+    const uint32_t position = elapsed * (activeClipMode == TAB5_EVP_PLAY_HALF_SPEED ? 8 : 16);
+    if (position >= cachedSound.count) return;
+    const uint32_t sample = activeClipMode == TAB5_EVP_PLAY_REVERSE ? cachedSound.count - 1 - position : position;
+    if (sample < s.offset || sample >= s.offset + s.length) {
+        spectrumPage = sample / Spectrogram::Page * Spectrogram::Page;
+        redraw = true;
+        return;
+    }
+    const int x = (sample - s.offset) * (s.plot.w - 2) / s.length;
+    if (x == s.cursorX) return;
+    if (s.cursorX >= 0) {
+        s.paint(s.cursorX, s.cursorX + 2);
+        tab5_fb_mark_dirty(s.plot.x + s.cursorX, s.plot.y, 2, s.plot.h);
+    }
+    s.cursorX = x;
+    bm_fill_rect(s.plot.x + x, s.plot.y, 2, s.plot.h, g_pal.text_primary);
+    tab5_fb_mark_dirty(s.plot.x + x, s.plot.y, 2, s.plot.h);
+}
+
+void drawSensors() {
+    using namespace capture;
+    detailTitle("SENSORS", second);
+    Finding row{};
+    capture::reading(second, row);
+    const UiRect bar = footer();
+    const bool portrait = ui_is_portrait();
+    const int top = portrait ? 270 : 160;
+    const int rows = 7, height = (bar.y - top - 10) / rows;
+    struct Group { const char *name; Measurement first; int count, scale; };
+    static constexpr Group groups[] = {
+        {"Ambient / humidity   C / %", Ambient, 2, 10}, {"IMU temperature   C", ImuTemp, 1, 10},
+        {"Voltage / current   mV / mA", Millivolts, 2, 1}, {"Power / battery   mW / %", Milliwatts, 2, 1},
+        {"Acceleration XYZ   mg", AccelX, 3, 1}, {"Rotation XYZ   deg/s", GyroX, 3, 10},
+        {"Pitch / roll / yaw   deg", Pitch, 3, 10}, {"Field XYZ   uT", FieldX, 3, 10},
+        {"Wi-Fi / BLE   dBm", WifiRssi, 2, 1}, {"Charging", Charging, 1, 1},
+        {"Mic balance   -L / +R %", Balance, 1, 1}, {"Sound rise   dB", SoundRise, 1, 10},
+        {"Peak frequency   Hz", ToneHz, 1, 1}, {"Audio before finding   ms", AudioLead, 1, 1}
+    };
+    for (int i = 0; i < 2 * rows; ++i) {
+        const auto &g = groups[i];
+        const auto cell = column(box(bar.x, top + i / 2 * height, bar.w, height - 4), i % 2, 2);
+        char text[64] = {};
+        for (int j = 0; j < g.count; ++j) {
+            const int v = row.readings.data[g.first + j];
+            if (j) strcat(text, " / ");
+            if (v == MissingValue) strcat(text, "-");
+            else if (g.first == Charging) strcat(text, v ? "Yes" : "No");
+            else snprintf(text + strlen(text), sizeof(text) - strlen(text), "%.*f", g.scale == 1 ? 0 : 1,
+                          double(v) / g.scale);
+        }
+        bm_hline(cell.x, cell.y, cell.w, g_pal.line);
+        label(cell.x + 8, cell.y + cell.h / 4, g.name, g_pal.text_muted);
+        label(cell.x + 8, cell.y + cell.h * 3 / 4, text, g_pal.primary,
+              bm_text_width(text, BM_FONT_24) < cell.w - 12 ? BM_FONT_24 : BM_FONT_18);
+    }
+    button(column(bar, 0, 3), "-1 s", Action::Shift, -1, second ? Plain : Disabled);
+    button(column(bar, 1, 3), "All readings", Action::Readings, second, Primary);
+    button(column(bar, 2, 3), "+1 s", Action::Shift, 1, second + 1 < run.elapsed ? Plain : Disabled);
+}
+
 void drawTemperature() {
     const UiRect bar = footer();
     const bool portrait = ui_is_portrait();
@@ -1091,6 +1282,8 @@ void drawReadings() {
     detailTitle("ALL READINGS", second);
     Finding f = {};
     const bool valid = capture::reading(second, f);
+    if (valid && f.readings.any())
+        button(box(bar.x + (port ? 206 : 210), 94, 150, port ? 74 : 54), "Sensors", Action::Sensors, second);
     const char* names[] = {"Peak score", "Sound", "Vibration", "Motion", "Brightness",
                            "Wi-Fi change", "Networks", "BLE change", "BLE devices", "Elapsed"};
     char values[10][24] = {};
@@ -1525,7 +1718,8 @@ bool activate(const Target& item, int x) {
     int value = item.value;
     const bool replayControl = item.action == Action::Mode || item.action == Action::Seek ||
                                item.action == Action::Position || item.action == Action::Pause;
-    const bool soundControl = item.action == Action::Play || item.action == Action::PlayMode;
+    const bool soundControl = item.action == Action::Play || item.action == Action::PlayMode ||
+                              item.action == Action::SoundPage;
     if (!replayControl && !soundControl && (item.action != Action::Star || filter == Starred)) stopMedia();
     switch (item.action) {
         case Action::Delete:
@@ -1601,6 +1795,22 @@ bool activate(const Target& item, int x) {
             requestMedia(value, false);
             break;
         case Action::Back: view = photoSource; break;
+        case Action::Sensors:
+            second = value;
+            view = View::Sensors;
+            break;
+        case Action::Spectrum:
+            view = View::Spectrum;
+            spectrumPage = 0;
+            if (spectrum) spectrum->length = 0;
+            soundExpanded = true;
+            soundTargetAt = selected.at;
+            requestMedia(selected.at, true);
+            break;
+        case Action::SoundPage:
+            if (value < 0) spectrumPage -= Spectrogram::Page;
+            else spectrumPage += Spectrogram::Page;
+            break;
         case Action::Temperature:
             temperatureRadius = value;
             view = View::Temperature;
@@ -1822,12 +2032,15 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             case View::Findings: drawFindings(); break;
             case View::Readings: drawReadings(); break;
             case View::Photo: drawPhoto(); break;
+            case View::Sensors: drawSensors(); break;
+            case View::Spectrum: drawSpectrum(); break;
             case View::Temperature: drawTemperature(); break;
             case View::Trends: drawTrends(); break;
             case View::Motion: drawMotion(); break;
         }
         tab5_fb_mark_all_dirty();
     }
+    if (view == View::Spectrum) updateSpectrumCursor();
     if (!grid.w) return false;
     const uint32_t now = tab5_hal_millis();
     if (bodyChanged) {
@@ -1916,6 +2129,19 @@ const char* ui_review_help(int page) {
                    "Check the edges for shadows, pets, or hands.\n"
                    "The card file path is shown underneath.\n"
                    "Tap Back to return to your clue.";
+        case View::Spectrum:
+            if (page) return nullptr;
+            return "Time runs from left to right.\n"
+                   "Higher sounds appear near the top.\n"
+                   "Brighter colors show stronger sounds.\n"
+                   "Tap a speed to play the saved clip.\n"
+                   "The line follows playback.";
+        case View::Sensors:
+            if (page) return nullptr;
+            return "A dash means no reading that second.\n"
+                   "Use the arrows to check nearby seconds.\n"
+                   "The IMU measures tablet movement.\n"
+                   "Ambient is the Port A temperature.";
         case View::Temperature:
             if (page) return nullptr;
             return "The U028 measures object temperature.\n"

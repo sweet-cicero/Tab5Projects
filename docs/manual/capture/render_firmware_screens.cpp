@@ -630,6 +630,7 @@ void tab5_audio_play_tone(uint16_t, uint16_t) {}
 void tab5_audio_play_sfx(tab5_sfx_t) {}
 bool tab5_audio_play_clip(const int16_t*, uint32_t) { return true; }
 void tab5_audio_stop_clip(void) {}
+uint32_t tab5_audio_clip_elapsed_ms(void) { return 0; }
 bool tab5_audio_clip_playing(void) { return false; }
 bool tab5_audio_clip_failed(void) { return false; }
 

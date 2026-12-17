@@ -321,7 +321,7 @@
       const baseSec = e.pcm ? e.pcm.duration : 5;
       const activeSec = (s.listen && s.listenMode === '0.5x') ? baseSec * 2 : baseSec;
       const totalSec = activeSec.toFixed(1).replace(/\.0$/, '');
-      const label = e.pcm || e.wavFile ? 'Tab5 WAV clip' : 'Simulated sound';
+      const label = e.pcm || e.wavFile ? 'WAV spectrogram' : 'Simulated sound';
       const modeTag = s.listen
         ? (s.listenMode === 'reverse' ? ' · Reverse' : ' · ' + s.listenMode)
         : (s.soundMenu ? ' · Speed' : '');
@@ -337,7 +337,7 @@
         : action('listen', 'Play sound', 'play', 'primary', false);
       return `<div class="event-media">
         <div class="sound-summary">${label}${modeTag}<span data-play-time>0.0 / ${totalSec} s</span></div>
-        <div class="sound-graph">${plot('log-audio', 600, 110, 'Recorded sound clip')}</div>
+        <div class="sound-graph">${plot('log-audio', 600, 160, 'Sound spectrum and waveform over time')}</div>
         ${controls}
       </div>`;
     }
@@ -449,12 +449,30 @@
       if (avail & 64) cells.push(['Optional spot IR', f.spotC.toFixed(1), '°C']);
       if (avail & 128) cells.push(['Optional tripwire', f.distanceMm, 'mm']);
       if (avail & 256) cells.push(['Optional EMF', f.emfMg, 'mG']);
+      const extra = f?.measurements;
+      if (extra) {
+        const fields = [
+          ['Ambient', '°C', 10], ['Humidity', '%', 10], ['IMU temperature', '°C', 10],
+          ['Voltage', 'mV'], ['Current', 'mA'], ['Power', 'mW'], ['Battery', '%'], ['Charging'],
+          ...['X', 'Y', 'Z'].map(axis => ['Acceleration ' + axis, 'mg']),
+          ...['X', 'Y', 'Z'].map(axis => ['Gyroscope ' + axis, '°/s', 10]),
+          ...['Pitch', 'Roll', 'Yaw'].map(angle => [angle, '°', 10]),
+          ...['X', 'Y', 'Z'].map(axis => ['Magnetic field ' + axis, 'µT', 10]),
+          ['Strongest Wi-Fi', 'dBm'], ['Strongest BLE', 'dBm'], ['Mic balance', '%'],
+          ['Sound rise', 'dB', 10], ['Peak frequency', 'Hz'], ['Audio before finding', 'ms'],
+        ];
+        fields.forEach(([label, unit, scale], i) => {
+          const value = extra[i];
+          if (value == null) return;
+          cells.push([label, i === 7 ? (value ? 'Yes' : 'No') : scale ? (value / scale).toFixed(1) : value, unit]);
+        });
+      }
       return `${header('All readings', 'trend', test(s, r), back())}
         <div class="time-review">
           <div class="reading-date">${stamp(r, t, 'date')} · ${stamp(r, t)}</div>
           <div class="reading-grid">${cells.map(([label, val, unit]) =>
             `<div><span>${label}</span><b>${val}${unit ? ` <small>${unit}</small>` : ''}</b></div>`).join('')}</div>
-          <p>${avail ? 'A dash means that sensor had no reading during this second.' : 'The log has no readings for this second.'}</p>
+          <p>${avail || extra?.some(v => v != null) ? 'A dash means that sensor had no reading during this second.' : 'The log has no readings for this second.'}</p>
         </div>
         <footer class="capture-buttons">
           ${[-60, -1, 1, 60].map(n => action('time:' + (t + n), (n > 0 ? '+' : '−') + Math.abs(n) + ' s', n < 0 ? 'left' : 'right', '', null, n < 0 ? t === 0 : t >= r.elapsed - 1)).join('')}
@@ -586,6 +604,43 @@
     ctx.putImageData(frameData, 0, 0);
   }
 
+  // Use one 128-sample Hann window at the center of each display column.
+  function drawSpectrum(ctx, w, h, pcm, lead) {
+    const { samples, rate = 16000 } = pcm;
+    const phase = i => 2 * Math.PI * i / 128;
+    const cos = Float32Array.from({ length: 128 }, (_, i) => Math.cos(phase(i)));
+    const sin = Float32Array.from(cos, (_, i) => Math.sin(phase(i)));
+    const window = Float32Array.from(cos, (_, i) => 0.5 - 0.5 * Math.cos(phase(i) * 128 / 127));
+    const frame = new Float32Array(128);
+    const colors = Array.from({ length: 81 }, (_, i) =>
+      'hsl(' + (235 - i * 2.7) + ',92%,' + (6 + i * 0.8) + '%)');
+    const dy = h / 64;
+    for (let x = 0; x < w; x++) {
+      const start = Math.floor((x + 0.5) * samples.length / w) - 64;
+      for (let i = 0; i < 128; i++) frame[i] = (samples[start + i] || 0) * window[i];
+      for (let k = 1; k <= 64; k++) {
+        let re = 0, im = 0;
+        for (let i = 0; i < 128; i++) {
+          const j = (i * k) & 127;
+          re += frame[i] * cos[j];
+          im -= frame[i] * sin[j];
+        }
+        const db = 10 * Math.log10((re * re + im * im) / 1024);
+        ctx.fillStyle = colors[Math.max(0, Math.min(80, Math.round(db + 80)))];
+        ctx.fillRect(x, Math.floor((64 - k) * dy), 1, Math.ceil(dy));
+      }
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '12px monospace';
+    ctx.fillText(rate / 2000 + ' kHz', 4, 13);
+    ctx.fillText('0 Hz', 4, h - 3);
+    if (lead != null && lead >= 0) {
+      const x = Math.min(w - 1, Math.round(w * lead * rate / (1000 * samples.length)));
+      ctx.fillRect(x, 0, 1, h);
+      ctx.fillText('Finding', Math.min(w - 56, x + 4), h - 3);
+    }
+  }
+
   function drawCapture(canvas, s, { accent, ink, time }) {
     const type = canvas.dataset.plot.slice(4);
     if (type === 'live') {
@@ -706,22 +761,29 @@
       return;
     }
     if (type === 'audio') {
-      const audioKey = selected?.pcm ? 'pcm' : 'sim';
+      const audioKey = selected?.pcm ? 'pcm' + selected.at : selected?.wavFile ? 'wav' : 'sim';
       if (canvas.dataset.drawn === audioKey) return;
       canvas.dataset.drawn = audioKey;
       ctx.clearRect(0, 0, w, h);
       ctx.fillStyle = accent;
       if (selected?.pcm?.samples?.length) {
         const samples = selected.pcm.samples;
+        const graphHeight = Math.floor(h * 0.8);
+        drawSpectrum(ctx, w, graphHeight, selected.pcm, run.tab5Rows?.[selected.at]?.measurements?.[25]);
+        ctx.fillStyle = accent;
         for (let x = 0; x < w; x += 5) {
           const i0 = Math.floor(x / w * samples.length);
           const i1 = Math.max(i0 + 1, Math.floor((x + 5) / w * samples.length));
           let peak = 0;
           const stride = Math.max(1, Math.floor((i1 - i0) / 32));
           for (let i = i0; i < i1; i += stride) peak = Math.max(peak, Math.abs(samples[i]));
-          const size = Math.max(3, Math.min(1, peak * 2.8) * h);
-          ctx.fillRect(x, (h - size) / 2, 3, size);
+          const size = Math.max(3, Math.min(1, peak * 2.8) * (h - graphHeight));
+          ctx.fillRect(x, (graphHeight + h - size) / 2, 3, size);
         }
+        return;
+      }
+      if (selected?.wavFile) {
+        ctx.fillText('Waiting for WAV audio', 8, h / 2);
         return;
       }
       // Use the same sample function as the speaker and WAV export.

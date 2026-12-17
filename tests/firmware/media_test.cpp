@@ -165,7 +165,7 @@ static void checkGrids() {
     logPath(id, path);
     std::ifstream log(path);
     std::string header;
-    assert(std::getline(log, header) && header.find("GT3,") == 0);
+    assert(std::getline(log, header) && header.find("GT4,") == 0);
     assert(header.find(",5,5,1,1,8,") != std::string::npos);
     const auto folder = fs::path(path).parent_path();
     std::set<fs::path> paths;

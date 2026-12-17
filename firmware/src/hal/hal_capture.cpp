@@ -57,7 +57,7 @@ constexpr char Columns[] = "elapsed_s,available,sources,sound_dB10,vibration_mg,
     "light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,";
 constexpr char PortColumns[] = "cool_C10,warm_C10,spot_C10,distance_mm,crc32\n";
 constexpr char PortEmfColumns[] = "cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n";
-enum class LogColumns : uint8_t { Base16, Port20, PortEmf21 };
+enum class LogColumns : uint8_t { Base16, Port20, PortEmf21, Extended };
 
 struct Trail {
     Frame steps[CurrentReplay.steps];
@@ -415,6 +415,17 @@ void update() {
     }
 }
 
+void measure(std::initializer_list<Sample> samples) {
+    if (!active()) return;
+    Guard lock;
+    Interval *slot = interval(elapsedMs() / 1000);
+    if (!slot) return;
+    for (const auto &sample : samples) {
+        if (!std::isfinite(sample.value) || fabsf(sample.value) > INT16_MAX) continue;
+        slot->row.readings.data[sample.field] = lroundf(sample.value);
+    }
+}
+
 void acceleration(float x, float y, float z) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
     const float axis[] = {x, y, z};
@@ -433,7 +444,11 @@ void acceleration(float x, float y, float z) {
     publish(Vibration, 1);
     if (Interval *slot = interval(elapsedMs() / 1000)) {
         slot->row.available |= Vibration;
-        slot->row.mg = std::max(slot->row.mg, latest.mg);
+        if (latest.mg >= slot->row.mg) {
+            slot->row.mg = latest.mg;
+            for (int i = 0; i < 3; ++i)
+                slot->row.readings.data[AccelX + i] = lroundf(std::clamp(axis[i], -32.f, 32.f) * 1000);
+        }
         if (latest.mg >= limits.vibration) slot->row.sources |= Vibration;
     }
 }
@@ -473,7 +488,7 @@ void microphone(const int16_t *stereo, uint32_t frames) {
     }
 }
 
-static void recordRadioDelta(bool ble, uint8_t count, float delta) {
+static void recordRadioDelta(bool ble, uint8_t count, float delta, int8_t strongest) {
     const uint16_t mask = ble ? Ble : Wifi;
     const float clamped = std::min(128.f, std::max(0.f, roundf(delta)));
     (ble ? latest.bleDelta : latest.wifiDelta) = clamped;
@@ -482,6 +497,7 @@ static void recordRadioDelta(bool ble, uint8_t count, float delta) {
     if (Interval *slot = interval(elapsedMs() / 1000)) {
         Finding &r = slot->row;
         r.available |= mask;
+        r.readings.data[ble ? BleRssi : WifiRssi] = strongest;
         (ble ? r.bleDelta : r.wifiDelta) = std::max(ble ? r.bleDelta : r.wifiDelta, clamped);
         if (ble) r.bleCount = count;
         else r.wifiCount = count;
@@ -508,7 +524,7 @@ void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
     } else {
         radioAnonBase[ble] = radioAnonBase[ble] * 0.96f + float(strongest) * 0.04f;
     }
-    recordRadioDelta(ble, count, delta);
+    recordRadioDelta(ble, count, delta, strongest);
 }
 
 void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount) {
@@ -531,10 +547,12 @@ void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *sample
 
     float maxDelta = 0.0f;
     int validSamples = 0;
+    int8_t strongest = INT8_MIN;
     for (uint8_t i = 0; i < sampleCount; ++i) {
         const uint64_t id = samples[i].id;
         const int8_t rssi = samples[i].rssi;
         if (!id || rssi >= 0) continue;
+        strongest = std::max(strongest, rssi);
         ++validSamples;
 
         RadioPeer *found = nullptr;
@@ -570,7 +588,7 @@ void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *sample
         latest.available &= ~mask;
         return;
     }
-    recordRadioDelta(ble, count, maxDelta);
+    recordRadioDelta(ble, count, maxDelta, strongest);
 }
 
 void port(Source source, float value, float high) {
@@ -894,9 +912,9 @@ bool verified(char *line) {
     return true;
 }
 
-bool writeRow(FILE *file, const Finding &row, uint32_t count, LogColumns cols = LogColumns::PortEmf21,
+bool writeRow(FILE *file, const Finding &row, uint32_t count, LogColumns cols = LogColumns::Extended,
               uint32_t *sum = nullptr) {
-    char line[192];
+    char line[512];
     int n = snprintf(line, sizeof(line),
         "%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
         unsigned(row.at), row.available, row.sources, unsigned(row.db * 10 + .5f),
@@ -910,10 +928,18 @@ bool writeRow(FILE *file, const Finding &row, uint32_t count, LogColumns cols = 
         if (extra <= 0) return false;
         n += extra;
     }
-    if (cols == LogColumns::PortEmf21 && n > 0 && size_t(n) < sizeof(line)) {
+    if (cols >= LogColumns::PortEmf21 && n > 0 && size_t(n) < sizeof(line)) {
         const int extra = snprintf(line + n, sizeof(line) - n, ",%ld", lroundf(row.emfMg));
         if (extra <= 0) return false;
         n += extra;
+    }
+    if (cols == LogColumns::Extended) {
+        for (int value : row.readings.data) {
+            if (n <= 0 || size_t(n) >= sizeof(line)) return false;
+            const int added = snprintf(line + n, sizeof(line) - n, ",%d", value);
+            if (added <= 0) return false;
+            n += added;
+        }
     }
     if (!appendChecksum(line, sizeof(line), n) || !writeBytes(file, line, n + 10)) return false;
     if (sum) *sum = crc(line, n + 10, *sum);
@@ -922,10 +948,10 @@ bool writeRow(FILE *file, const Finding &row, uint32_t count, LogColumns cols = 
 
 bool decode(char *line, Finding &r, uint32_t &count, LogColumns cols) {
     if (!verified(line)) return false;
-    int fields[21]{};
-    const int size = (cols == LogColumns::PortEmf21) ? 21 : (cols == LogColumns::Port20 ? 20 : 16);
+    int fields[LogFields]{};
+    const int size = cols == LogColumns::Extended ? LogFields : (cols == LogColumns::PortEmf21) ? 21 : (cols == LogColumns::Port20 ? 20 : 16);
     for (int i = 0; i < size; ++i) {
-        const bool negative = i >= 16 && i <= 18 && *line == '-';
+        const bool negative = ((i >= 16 && i <= 18) || i >= 21) && *line == '-';
         if (negative) ++line;
         if (*line < '0' || *line > '9') return false;
         do {
@@ -936,7 +962,7 @@ bool decode(char *line, Finding &r, uint32_t &count, LogColumns cols) {
         if (*line++ != (i == size - 1 ? 0 : ',')) return false;
     }
     const auto &v = fields;
-    const int maxAvail = (cols == LogColumns::PortEmf21) ? 511 : (cols == LogColumns::Port20 ? 255 : 31);
+    const int maxAvail = (cols >= LogColumns::PortEmf21) ? 511 : (cols == LogColumns::Port20 ? 255 : 31);
     if (uint32_t(v[0]) >= Part || v[1] > maxAvail || (v[2] & ~v[1]) ||
         v[3] > 1000 || v[4] > 10000 ||
         v[5] > 100 || v[6] > 100 || v[7] > 128 || v[8] > 128 || v[9] > 16 || v[10] > 16 ||
@@ -966,6 +992,10 @@ bool decode(char *line, Finding &r, uint32_t &count, LogColumns cols) {
     r.spotC = v[18] * .1f;
     r.distanceMm = v[19];
     r.emfMg = v[20];
+    for (int i = 21; i < size; ++i) {
+        if (v[i] < INT16_MIN || v[i] > INT16_MAX) return false;
+        r.readings.data[i - 21] = v[i];
+    }
     return true;
 }
 
@@ -1086,6 +1116,10 @@ bool parseColumnHeader(const char *line, unsigned version, LogColumns &cols) {
         cols = LogColumns::Base16;
         return true;
     }
+    if (version == 4 && strcmp(suffix, MeasurementColumns) == 0) {
+        cols = LogColumns::Extended;
+        return true;
+    }
     if (version == 3 && strcmp(suffix, PortColumns) == 0) {
         cols = LogColumns::Port20;
         return true;
@@ -1098,7 +1132,7 @@ bool parseColumnHeader(const char *line, unsigned version, LogColumns &cols) {
 }
 
 bool readHeader(FILE *file, Session &s, bool full, LogColumns &cols) {
-    char line[256];
+    char line[512];
     unsigned id, duration;
     char stamp[20]{};
     unsigned version;
@@ -1133,7 +1167,7 @@ void buildTimeline(uint32_t elapsed) {
 void loadStars(uint32_t id);
 
 bool readLog(Session &s, bool full) {
-    char path[48], line[192];
+    char path[48], line[512];
     logPath(s.id, path);
     FILE *file = fopen(path, "rb");
     // A power failure can interrupt the two renames. Keep the saved log readable in that case.
@@ -1294,7 +1328,7 @@ void setStart(Session &s) {
 }
 
 FILE *newFile(Session &s) {
-    char dir[48], path[48], header[320], check[320];
+    char dir[48], path[48], header[512], check[512];
     // Claim a new directory before opening any file. Never reuse a directory.
     if (!s.id || s.id > 99999999) return nullptr;
     snprintf(dir, sizeof(dir), "%s/%08u", Root, unsigned(s.id));
@@ -1304,7 +1338,7 @@ FILE *newFile(Session &s) {
     }
 
     setStart(s);
-    int n = snprintf(header, sizeof(header), "GT3,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
+    int n = snprintf(header, sizeof(header), "GT4,%u,%u,%s,%d,%d,%d,%d,%d", unsigned(s.id),
                      unsigned(s.duration), s.start[0] ? s.start : "-", limits.sound, limits.vibration,
                      limits.motion, limits.radio, limits.interval);
     if (!appendChecksum(header, sizeof(header), n)) {
@@ -1312,13 +1346,13 @@ FILE *newFile(Session &s) {
         return nullptr;
     }
     size_t size = n + 10 + sizeof(Columns) - 1;
-    if (size + sizeof(PortEmfColumns) - 1 > sizeof(header)) {
+    if (size + sizeof(MeasurementColumns) - 1 > sizeof(header)) {
         rmdir(dir);
         return nullptr;
     }
     memcpy(header + n + 10, Columns, sizeof(Columns) - 1);
-    memcpy(header + size, PortEmfColumns, sizeof(PortEmfColumns) - 1);
-    size += sizeof(PortEmfColumns) - 1;
+    memcpy(header + size, MeasurementColumns, sizeof(MeasurementColumns) - 1);
+    size += sizeof(MeasurementColumns) - 1;
     logPath(s.id, path);
     FILE *file = fopen(path, "wb+");
     if (!file) {
@@ -1832,6 +1866,8 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
                 const uint32_t startTick = motionActive ? recording.firstTick : gridFirstTick;
                 const uint32_t endTick = motionActive ? 0 :
                     ((recording.at == row.at && recording.nextTick > startTick) ? recording.nextTick : gridEndTick);
+                row.readings.data[AudioLead] = (startTick <= second * GridRate)
+                    ? int((second * GridRate - startTick) * 1000 / GridRate) : 0;
                 if (!audioRec.begin(s.id, row.at, startTick, endTick, motionActive, false, 0)) return false;
                 if (!audioRec.drain(completedSec, stopping, motionActive ? recording.nextTick : 0, true)) return false;
             } else {
@@ -1849,6 +1885,7 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
                 if (s.duration) endTick = std::min(endTick, (second - row.at + s.duration) * GridRate);
                 if (stopping) endTick = std::min(endTick, stopTick);
                 const float baseDb = std::min(curAmbient, std::max(28.f, row.db - limits.sound));
+                row.readings.data[AudioLead] = (second - firstSec) * 1000;
                 if (!audioRec.begin(s.id, row.at, firstSec * GridRate, endTick, false, true, baseDb)) return false;
                 if (!audioRec.drain(completedSec, stopping, 0, true)) return false;
             }
@@ -2318,7 +2355,7 @@ bool absent(const char *path) {
 bool sameLog(const char *path, uint32_t expected) {
     struct stat info;
     if (!mounted() || fileInfo(path, info) || !S_ISREG(info.st_mode) ||
-        info.st_size <= 0 || info.st_size > 256 + Part * 192) return false;
+        info.st_size <= 0 || info.st_size > 512 + Part * 320) return false;
     FILE *file = fopen(path, "rb");
     if (!file) return false;
     uint8_t block[1024];
@@ -2695,7 +2732,7 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, DeleteOutcome &wh
         if (!checkAuxFile("STARS.TMP", plan.hasTempStars, 65536)) return deny(DeleteOutcome::BadReq);
 
         if (!cache->complete) {
-            if (!checkAuxFile("LOG.TMP", plan.hasTempLog, 256 + Part * 192)) return deny(DeleteOutcome::BadReq);
+            if (!checkAuxFile("LOG.TMP", plan.hasTempLog, 512 + Part * 320)) return deny(DeleteOutcome::BadReq);
         }
     } else {
         sessionPath(id, "LOG.TMP", path);
@@ -2827,7 +2864,7 @@ bool inspectDelete(uint32_t id, uint32_t at, DeletePlan &plan, DeleteOutcome &wh
 }
 
 bool copyLog(FILE *from, FILE *to, uint32_t at, uint32_t &sum) {
-    char line[256];
+    char line[512];
     LogColumns cols = LogColumns::Base16;
     unsigned version = 1;
     for (int i = 0; i < 2; ++i) {
@@ -3299,7 +3336,7 @@ bool reading(uint32_t at, Finding &out) {
     Guard lock;
     if (!reviewReady() || at >= cache->length) return false;
     out = cache->rows[at];
-    return out.available != 0;
+    return out.available != 0 || out.readings.any();
 }
 
 bool isStarred(uint32_t at) {

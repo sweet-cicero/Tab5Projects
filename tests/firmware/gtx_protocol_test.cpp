@@ -1687,12 +1687,18 @@ struct V2Harness {
         char cmd[128];
         if (read_mode != 0) {
             const uint64_t size = fs::file_size(hunt_dir(root, hunt) / "LOG.CSV");
-            assert(size > 64u && size <= gtx::kMaxPayload);
-            std::snprintf(cmd, sizeof(cmd), "!GTX 2 READ S/%08u/LOG.CSV 0 %u", unsigned(hunt),
-                          read_mode == 2 ? unsigned(size) : 64u);
-            const auto r = run_cmd(eng, cmd, d);
-            assert(r.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
-            assert(((r.hdr.flags & gtx::kFlagEof) != 0) == (read_mode == 2));
+            assert(size > 64u);
+            const uint64_t limit = read_mode == 2 ? size : 64u;
+            for (uint64_t offset = 0; offset < limit; ) {
+                const unsigned chunk = unsigned(std::min<uint64_t>(limit - offset, gtx::kMaxPayload));
+                std::snprintf(cmd, sizeof(cmd), "!GTX 2 READ S/%08u/LOG.CSV %u %u", unsigned(hunt),
+                              unsigned(offset), chunk);
+                const auto r = run_cmd(eng, cmd, d);
+                assert(r.hdr.status == static_cast<uint8_t>(gtx::Status::Ok));
+                assert(r.hdr.payload_len == chunk);
+                offset += chunk;
+                assert(((r.hdr.flags & gtx::kFlagEof) != 0) == (offset == size));
+            }
             assert(eng.ui_snapshot().state == gtx::BannerState::Copying);
             assert(eng.transfer_state() == gtx::TransferState::Busy);
         }

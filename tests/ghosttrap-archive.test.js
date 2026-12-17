@@ -182,6 +182,18 @@ test('Tab5 LOG.CSV parser decodes 21-col GT3, 22-col GT3 with emf_mG, interrupte
   const cols21 = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,cool_C10,warm_C10,spot_C10,distance_mm,crc32\n';
   const cols22 = 'elapsed_s,available,sources,sound_dB10,vibration_mg,motion_pct,light_pct,wifi_dB,ble_dB,wifi_count,ble_count,peak,grid,bmp,wav,findings,cool_C10,warm_C10,spot_C10,distance_mm,emf_mG,crc32\n';
 
+  const extended = Array(26).fill(-32768);
+  extended[0] = -52;
+  extended[25] = 2000;
+  const gt4 = sealCsv('GT4,7,60,-,15,45,10,6,8') +
+    cols22.replace('crc32', 'ambient_C10,rh10,imu_C10,mV,mA,mW,battery_pct,charging,ax_mg,ay_mg,az_mg,gx_dps10,gy_dps10,gz_dps10,pitch10,roll10,yaw10,mx_uT10,my_uT10,mz_uT10,wifi_rssi,ble_rssi,balance_pct,rise_dB10,tone_Hz,audio_lead_ms,crc32') +
+    sealCsv('0,1,1,410,0,0,0,0,0,0,0,5,0,0,1,1,0,0,0,0,0,' + extended.join(',')) + 'END\n';
+  const latest = Ghost.parseTab5Log(gt4);
+  assert.equal(latest.status, 'complete');
+  assert.equal(latest.tab5Rows[0].measurements[0], -52);
+  assert.equal(latest.tab5Rows[0].measurements[1], null);
+  assert.equal(latest.tab5Rows[0].measurements[25], 2000);
+
   const gt3Legacy =
     sealCsv('GT3,7,60,2026-10-31 22:00:00,15,45,10,6,8') +
     cols21 +

@@ -111,7 +111,8 @@ Use the main GhostTrap review app when you want the full Tab5 **Review** experie
 2. Open **Review** and click **Open Tab5 SD folder** (or **Open log** for a single `LOG.CSV`).
 3. Select your copied session folder (such as `Ghost Trap 2026-12-12/GT/00000007`), the `GT` folder, or the whole `Ghost Trap 2026-12-12` backup folder.
 4. Click any finding row to:
-   - Play its `.WAV` sound clip,
+   - Open the sound clip to see its spectrogram and waveform. The playback line follows the sound.
+   - Select **All readings** and scroll to see the additional sensor measurements.
    - View its 24-bit `.BMP` photo,
    - Watch its `.GRD` motion-grid trails or `.RGB` (`.RG1..RG8`) color motion replay,
    - Filter by sensor (including **2+ sensors** and—if an optional Port A add-on sensor was plugged in during that hunt—**optional Port A** `ToF` / `Thermal` / `NCIR` / `EMF`), or step second-by-second in **All readings**.
@@ -138,7 +139,7 @@ You can also double-click any `.WAV` clip (inside `GT/.../M00..M47/` or `EVP_*.W
 | **KDE Plasma** | [Elisa](https://apps.kde.org/elisa/) | [Gwenview](https://apps.kde.org/gwenview/) |
 | **Xfce** | Installed audio player | Installed image viewer |
 
-- **Sound clips (`.WAV`):** Turn volume down first. Capture clips store up to 5 seconds of 16 kHz mono audio ending at the finding second. Have each listener write what they heard *before* comparing notes!
+- **Sound clips (`.WAV`):** Turn volume down first. Capture saves 16 kHz mono audio. Motion clips can extend beyond five seconds. Have each listener write what they heard *before* comparing notes!
 - **Photos (`.BMP`):** Full `640 × 360` 24-bit color camera images. Check the edges of the frame for a hand, pet, curtain, or shadow!
 
 ---
@@ -249,3 +250,22 @@ Columns **`available`** (fresh reading present this second—always check before
 | 20 (`T`) | `distance_mm` | Optional Port A `U172`/`U010` shortest valid distance in millimeters (`0` when unplugged) |
 | 21 (`U`) | `emf_mG` | Optional Port A `U134`/`BMM150` peak magnetic delta in integer `mG` (`0..50000`, `0` when unplugged; legacy 21-column `GT3` and 17-column `GT1`/`GT2` logs omit this column and remain 100% supported) |
 | 22 (`V`) | `crc32` | 8-hex-digit CRC32 checksum of all preceding characters on the line |
+
+
+### A.4 Extended GT4 logs
+
+The extended GT4 format keeps columns 1 through 21 of the GT3 table. The last column (48) contains the CRC32 checksum. A value of `-32768` in columns 22 through 47 indicates a missing measurement. The current readers also accept earlier logs.
+
+| Columns | Measurements | Units |
+| --- | --- | --- |
+| 22–24 | Ambient temperature, relative humidity, IMU temperature | 0.1 °C, 0.1%, 0.1 °C |
+| 25–29 | Voltage, current, power, battery level, charging | mV, mA, mW, %, 1 for charging or 0 for no charge |
+| 30–32 | Acceleration X, Y, Z at peak vibration | mg |
+| 33–35 | Gyroscope X, Y, Z | 0.1 °/s |
+| 36–38 | Pitch, roll, yaw | 0.1° |
+| 39–41 | Magnetic field X, Y, Z | 0.1 µT |
+| 42–43 | Strongest Wi-Fi and BLE signals | dBm |
+| 44–46 | Microphone balance, sound rise, dominant frequency | % (negative for left), 0.1 dB, Hz |
+| 47 | Time from the start of the clip to the finding second | ms |
+
+Each row summarizes one second. The dominant frequency comes from the latest microphone analysis in that second. The computer review app calculates the spectrogram from the WAV file. It samples one 128-sample window per display column. Short sounds can fall between windows in long clips. Earlier clips can show a spectrum without a finding marker.

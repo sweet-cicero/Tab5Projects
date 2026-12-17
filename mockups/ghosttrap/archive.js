@@ -668,7 +668,7 @@
     const head = verifyCsvLine(lines[0]);
     if (!head) throw Error('The Tab5 LOG.CSV header checksum failed.');
     const match = head.match(/^GT([1-4]),(\d+),(\d+),([0-9: -]{19}|-)(?:,(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+))?$/);
-    if (!match) throw Error('Not a valid GhostTrap GT1/GT2/GT3 LOG.CSV file.');
+    if (!match) throw Error('Not a valid GhostTrap GT1 through GT4 LOG.CSV file.');
     const version = Number(match[1]);
     const tab5Id = Number(match[2]);
     const rawDuration = Number(match[3]);
@@ -680,6 +680,7 @@
     if (version < 3 && colLine === baseCsvCols + 'crc32') colCount = 16;
     else if (version >= 3 && colLine === baseCsvCols + portCsv21) colCount = 20;
     else if (version >= 3 && colLine === baseCsvCols + portCsv22) colCount = 21;
+    else if (version === 4 && colLine === baseCsvCols + portCsv22.replace('crc32', 'ambient_C10,rh10,imu_C10,mV,mA,mW,battery_pct,charging,ax_mg,ay_mg,az_mg,gx_dps10,gy_dps10,gz_dps10,pitch10,roll10,yaw10,mx_uT10,my_uT10,mz_uT10,wifi_rssi,ble_rssi,balance_pct,rise_dB10,tone_Hz,audio_lead_ms,crc32')) colCount = 47;
     else throw Error('Unsupported Tab5 LOG.CSV columns.');
 
     const hasPort = colCount >= 20;
@@ -713,6 +714,7 @@
             (!(v[1] & 32) && (v[16] || v[17])) || (!(v[1] & 64) && v[18]) ||
             ((v[1] & 128) ? (v[19] < 30 || v[19] > 4000) : v[19] !== 0)) break;
       }
+      if (colCount === 47 && v.slice(21).some(n => n < -32768 || n > 32767)) break;
       if (hasEmf && ((v[1] & 256) ? (v[20] < 0 || v[20] > 50000) : v[20] !== 0)) break;
 
       const avail = v[1];
@@ -744,6 +746,7 @@
         wifiDelta, bleDelta, wifiCount, bleCount, peak,
         grid: v[12] === 1, bmp: v[13] === 1, wav: v[14] === 1,
         coolC, warmC, spotC, distanceMm, emfMg,
+        measurements: colCount === 47 ? v.slice(21).map(n => n === -32768 ? null : n) : null,
       });
 
       rows.push(avail ? [

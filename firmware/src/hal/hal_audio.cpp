@@ -12,6 +12,7 @@
 
 #include "hal_internal.h"
 #include "tab5_capture.h"
+#include "tab5_fft.h"
 #include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include <Arduino.h>
@@ -78,6 +79,7 @@ static tab5_evp_state_t   s_evp;
 static QueueHandle_t      s_audio_queue = nullptr;
 
 enum class ClipState { Idle, Playing, Stopping, Failed };
+static std::atomic<uint32_t> s_clip_started_ms{0};
 static std::atomic<ClipState> s_clip_state{ClipState::Idle};
 
 static int16_t*           s_evp_pcm         = nullptr; /* PSRAM active 16 kHz mono playback/record buffer */
@@ -156,48 +158,6 @@ static void apply_speaker_amp_gate_locked(bool spk_running) {
     s_audio.speaker_amp_enabled = amp_on;
 }
 
-/* In-place 128-point Radix-2 Cooley-Tukey FFT */
-static void fft128_radix2(float re[128], float im[128]) {
-    const int N = 128;
-    int j = 0;
-    for (int i = 1; i < N; ++i) {
-        int bit = N >> 1;
-        while (j & bit) {
-            j ^= bit;
-            bit >>= 1;
-        }
-        j ^= bit;
-        if (i < j) {
-            float tr = re[i]; re[i] = re[j]; re[j] = tr;
-            float ti = im[i]; im[i] = im[j]; im[j] = ti;
-        }
-    }
-
-    for (int len = 2; len <= N; len <<= 1) {
-        float ang = -2.0f * (float)M_PI / (float)len;
-        float wlen_r = cosf(ang);
-        float wlen_i = sinf(ang);
-        for (int i = 0; i < N; i += len) {
-            float wr = 1.0f;
-            float wi = 0.0f;
-            int half = len >> 1;
-            for (int k = 0; k < half; ++k) {
-                float ur = re[i + k];
-                float ui = im[i + k];
-                float vr = re[i + k + half] * wr - im[i + k + half] * wi;
-                float vi = re[i + k + half] * wi + im[i + k + half] * wr;
-                re[i + k]        = ur + vr;
-                im[i + k]        = ui + vi;
-                re[i + k + half] = ur - vr;
-                im[i + k + half] = ui - vi;
-                float next_wr = wr * wlen_r - wi * wlen_i;
-                wi = wr * wlen_i + wi * wlen_r;
-                wr = next_wr;
-            }
-        }
-    }
-}
-
 static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_SAMPLES], bool is_mic_input) {
     float re[TAB5_AUDIO_WAVEFORM_SAMPLES];
     float im[TAB5_AUDIO_WAVEFORM_SAMPLES];
@@ -246,6 +206,15 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
     s_audio.clap_detected = (now < s_clap_hold_until);
 
     fft128_radix2(re, im);
+    if (is_mic_input && capture::active()) {
+        int peak = 1;
+        for (int i = 2; i < 64; ++i) {
+            if (re[i] * re[i] + im[i] * im[i] > re[peak] * re[peak] + im[peak] * im[peak]) peak = i;
+        }
+        capture::measure({{capture::Balance, 100 * s_evp.lr_balance},
+                          {capture::SoundRise, 10 * s_evp.anomaly_db_delta},
+                          {capture::ToneHz, rms > 0.0001f ? float(125 * peak) : 0.f}});
+    }
 
     for (int b = 0; b < TAB5_AUDIO_FFT_BANDS; ++b) {
         int b0 = 1 + b * 2;
@@ -1147,6 +1116,7 @@ static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk
                 failed = true;
                 break;
             }
+            if (!slot) s_clip_started_ms.store(millis());
             feed_mono_visualizer(out, out_samples);
             last_out_samples = out_samples;
             ++slot;
@@ -1396,6 +1366,7 @@ extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count
         !s_clip_state.compare_exchange_strong(state, ClipState::Playing)) return false;
 
     audio_cmd_t cmd = {};
+    s_clip_started_ms.store(0);
     cmd.type = ACMD_REVIEW_CLIP;
     cmd.evp_mode = mode;
     cmd.count = count;
@@ -1417,6 +1388,11 @@ extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
 extern "C" void tab5_audio_stop_clip(void) {
     ClipState state = ClipState::Playing;
     s_clip_state.compare_exchange_strong(state, ClipState::Stopping);
+}
+
+extern "C" uint32_t tab5_audio_clip_elapsed_ms(void) {
+    const uint32_t start = s_clip_started_ms.load();
+    return start ? millis() - start : 0;
 }
 
 extern "C" bool tab5_audio_clip_playing(void) {

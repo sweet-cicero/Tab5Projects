@@ -146,6 +146,7 @@ Tab5ScreenId ui_get_active_screen() { return TAB5_SCREEN_TRACE; }
 namespace capture {
 bool active() { return capturing; }
 void microphone(const int16_t*, uint32_t) {}
+void measure(std::initializer_list<Sample>) {}
 }
 
 static int xQueueSend(QueueHandle_t, void* p, unsigned) {

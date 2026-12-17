@@ -5,6 +5,7 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_capture.h"
 #include "tab5_usb_transfer.h"
 #include <Arduino.h>
 #include <SD_MMC.h>
@@ -215,6 +216,11 @@ static void refresh_power_telemetry(void) {
     portENTER_CRITICAL(&s_pwr_mux);
     s_power = next;
     portEXIT_CRITICAL(&s_pwr_mux);
+    if (next.ina226_available) {
+        capture::measure({{capture::Millivolts, float(mv)}, {capture::Milliamps, float(ma)},
+                          {capture::Milliwatts, next.power_mw}, {capture::Charging, float(next.is_charging)}});
+        if (next.battery_percent >= 0) capture::measure({{capture::Battery, float(next.battery_percent)}});
+    }
 }
 
 static void refresh_rtc_time(void) {

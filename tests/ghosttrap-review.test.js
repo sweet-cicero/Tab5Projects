@@ -636,3 +636,30 @@ test('The U028 graph shows a drop at the finding and leaves a gap for a disconne
   assert.deepEqual(path.map(point => point[0]), ['move', 'line', 'line', 'move', 'line']);
   assert.deepEqual(path[2], ['line', 160, 38]);
 });
+
+test('The WAV spectrum places a 1 kHz tone in bin 8 and marks the finding second', () => {
+  const { state, api } = review();
+  state.channel = 'all';
+  state.cursor = 0;
+  const samples = Float32Array.from({ length: 16000 }, (_, i) => Math.sin(i * Math.PI / 8));
+  state.run = {
+    events: [{ at: 0, pcm: { samples, rate: 16000 } }],
+    rows: [[0]],
+    tab5Rows: [{ measurements: [...Array(25).fill(null), 500] }],
+  };
+  const bins = [];
+  const ctx = {
+    clearRect() {}, fillText() {},
+    fillRect(x, y, w, h) {
+      if (x === 50 && w === 1) bins.push([y, h, this.fillStyle]);
+    },
+  };
+  const canvas = {
+    dataset: { plot: 'log-audio' }, getContext: () => ctx, width: 100, height: 160,
+    parentElement: { style: { setProperty() {} } },
+  };
+  api.drawCapture(canvas, state, { accent: '#ffffff' });
+  assert.deepEqual(bins[7], [112, 2, 'hsl(19,92%,70%)']);
+  assert.notEqual(bins[3][2], bins[7][2]);
+  assert.deepEqual(bins.at(-1), [0, 128, '#ffffff']);
+});

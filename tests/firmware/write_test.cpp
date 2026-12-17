@@ -68,7 +68,7 @@ int main() {
     char path[48];
     logPath(id, path);
     FILE *file = fopen(path, "rb+");
-    char line[192];
+    char line[512];
     for (int i = 0; i < 13; ++i)
         fgets(line, sizeof(line), file);
     fputc('X', file);

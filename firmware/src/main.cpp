@@ -300,6 +300,10 @@ void loop() {
                     (unsigned)tab5_hal_free_psram_kb(),
                     (unsigned)tab5_hal_free_sram_kb());
         (void)imu;
+        if (grv && grv->ncir_connected && !grv->sim_enabled) {
+            diag_printf("[PORT-A] U028 ambient=%.2f C object=%.2f C\n",
+                        grv->ambient_temp_c, grv->spot_temp_c);
+        }
         const auto log = capture::status();
         diag_printf("[TRACE] phase=%u run=%u saved=%u findings=%u sources=%x sd=%u sessions=%d error=%s\n",
                     (unsigned)log.phase, (unsigned)log.elapsed, (unsigned)log.saved,

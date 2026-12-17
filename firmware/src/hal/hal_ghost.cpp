@@ -6,7 +6,7 @@
  *  1. 66 Hz High-Pass ±2g Micro-Vibration Seismograph (mg / 0.001g footsteps & knocks from Bosch BMI270),
  *     BMI270 die temperature delta tracker, ESP32-C6 2.4 GHz Wi-Fi per-BSSID multipath RF shadow/disturbance meter,
  *     INA226 "Paranormal Battery Drain" mW surge tracker, 0..100 PKE Score & 5-Segment K-II LED level.
- *  2. Dedicated Core-0 Grove Port A (`M5.Ex_I2C` I2C_NUM_1: SDA=GPIO53, SCL=GPIO54, +5V via PI4IOE1 P2)
+ *  2. Dedicated Core-0 Grove Port A (`M5.Ex_I2C`: SDA=GPIO53, SCL=GPIO54, +5V via PI4IOE1 P2)
  *     1 Hz hot-plug I2C auto-detector with WHO_AM_I register verification & live drivers for:
  *       - EMF Milligauss Magnetometers: BMM150 (0x13) & MMC5603NJ (0x30) + Earth-field Tare + Capture Emf log
  *       - Cold-Spot Thermal & ENV-IV:   MLX90640 32x24 IR (0x33), MLX90614 NCIR (0x5A @ 100 kHz), SHT40 (0x44)
@@ -552,6 +552,8 @@ static void ghost_worker_task(void* arg) {
     static tab5_wireless_state_t    wls;
     uint32_t last_i2c_scan_ms = 0;
     hal_power_set_grove_i2c_active(true);
+    // M5Unified assigns the Port A pins but skips bus startup with the internal RTC and IMU.
+    bool busReady = M5.Ex_I2C.begin();
 
     while (true) {
         const uint32_t now = millis();
@@ -564,7 +566,8 @@ static void ghost_worker_task(void* arg) {
         /* 1. 1 Hz Grove Port A Hot-Plug I2C Auto-Detect via M5.Ex_I2C (0 error log spam!) */
         if ((now - last_i2c_scan_ms) >= 1000u) {
             last_i2c_scan_ms = now;
-            uint8_t mask = probe_verified_grove_port_a(work);
+            if (!busReady) busReady = M5.Ex_I2C.begin();
+            const uint8_t mask = busReady ? probe_verified_grove_port_a(work) : 0;
 
             bool prev_conn = work.live_hw_connected;
             work.detected_i2c_mask = mask;

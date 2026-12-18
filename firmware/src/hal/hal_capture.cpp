@@ -1470,6 +1470,7 @@ struct MotionRecording {
                 disable();
                 return;
             }
+            if ((step & 7u) == 7u) vTaskDelay(1);
             if (sample.grid.level >= (limits.motion + 1) / 2)
                 quietEnd = nextTick + 2 * GridRate + 1;
             if (++nextTick >= quietEnd) close();
@@ -1613,6 +1614,7 @@ bool savePhoto(uint32_t id, uint32_t second, Finding &row) {
             line[x * 3 + 2] = (pixel >> 11) * 255 / 31;
         }
         ok = writeBytes(file, line, sizeof(line));
+        if ((y & 31) == 0) vTaskDelay(1);
     }
     row.photo = finish(file, ok);
     return row.photo;
@@ -3247,9 +3249,10 @@ void init() {
     // Reserve one slot each for replay, page, media, and session commands.
     requests = xQueueCreate(4, sizeof(Request));
     photoLock = xSemaphoreCreateMutex();
-    // The photo path alone uses 10240 bytes through snprintf on the ESP32-P4.
+    // The ESP32-P4 photo path uses more than 10 KiB through snprintf.
     // Keep space for the task context, stack guard, and nested library calls.
-    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 16384, nullptr, 1, nullptr, 0) != pdPASS) {
+    // SD writes can poll between sectors. Keep this work off the camera and audio core.
+    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 16384, nullptr, 1, nullptr, 1) != pdPASS) {
         vQueueDelete(requests);
         requests = nullptr;
     }

@@ -13,7 +13,7 @@
   const span = time => [Math.floor(time / 3600), Math.floor(time / 60) % 60, time % 60].map(two).join(':');
 
   const defaultLimits = { sound: 15, vibration: 45, motion: 10, radio: 6, interval: 8 };
-  const minLimits = { sound: 5, vibration: 5, motion: 1, radio: 1, interval: 8 };
+  const minLimits = { sound: 5, vibration: 5, motion: 1, radio: 1, interval: 1 };
   const maxLimits = { sound: 40, vibration: 500, motion: 80, radio: 40, interval: 120 };
 
   function validLimits(v) {
@@ -54,7 +54,7 @@
         (run.camera && (run.demo || run.audio || run.frames || run.port !== 'none' || ![5, 10, 20].includes(run.threshold))) ||
         ![run.demo, run.audio, run.frames].every(flag) || !Object.hasOwn(ports, run.port) || typeof run.port !== 'string' ||
         !Array.isArray(run.rows) || run.rows.length !== run.elapsed || !Array.isArray(run.events) ||
-        run.events.length > 3600) return false;
+        run.events.length > run.elapsed) return false;
     const [min, max] = [[0, 0, 0, 0, 0, -50, 0, 0, 0, -5000], [100, 160, 10000, 100, 200, 380, 100000, 999, 999, 50000]];
     if (run.camera) {
       if (run.rows.some(row => row !== null && (!Array.isArray(row) || row.length !== 2 ||
@@ -93,20 +93,14 @@
     run.rows.push(row);
     if (!row) return;
     const custom = hasCustomLimits(run.limits) ? run.limits : null;
-    const hits = sources(row, run.port, custom);
-    if (!hits.length) return;
-    const last = run.events[run.events.length - 1];
     const wait = run.limits?.interval ?? 8;
-    if (last && at - last.at < wait) {
-      const hadMotion = last.sources.includes('motion');
-      for (const id of hits) if (!last.sources.includes(id)) last.sources.push(id);
-      if (hits.includes('motion') && !hadMotion && run.events.indexOf(last) < 100) {
-        last.trail = trailFor('motion');
+    const hits = sources(row, run.port, custom).filter(id => {
+      for (let i = run.events.length - 1; i >= 0 && at - run.events[i].at < wait; i--) {
+        if (run.events[i].sources.includes(id)) return false;
       }
-      if (last.peak < row[0]) last.peak = row[0];
-      last.test ||= test;
-      return;
-    }
+      return true;
+    });
+    if (!hits.length) return;
     const media = run.events.length < 100;
     const event = { at, sources: hits, peak: row[0], saved: false, test, clip: run.audio && media, frame: run.frames && media };
     if (media && (hits.includes('motion') || run.frames)) event.trail = trailFor(hits.includes('motion') ? 'motion' : 'still');

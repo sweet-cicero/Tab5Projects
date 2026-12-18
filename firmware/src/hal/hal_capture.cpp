@@ -1902,6 +1902,24 @@ void endSampling(uint32_t target) {
     state.elapsed = stopAt = target;
 }
 
+struct SensorWaits {
+    static constexpr Source sensors[] = {Sound, Vibration, Motion, Wifi, Ble, Thermal, Ncir, Distance, Emf};
+    uint32_t next[sizeof(sensors) / sizeof(sensors[0])]{};
+
+    uint16_t filter(uint16_t hits, uint32_t second, uint32_t wait, bool drop, bool color) {
+        if (second < 3) return 0;
+        for (unsigned i = 0; i < sizeof(next) / sizeof(next[0]); ++i) {
+            const Source sensor = sensors[i];
+            if (!(hits & sensor)) continue;
+            // A new color clip or a recovered temperature drop can start during a wait.
+            if ((sensor == Motion && color) || (sensor == Ncir && drop)) continue;
+            if (second < next[i]) hits &= ~sensor;
+            else next[i] = second + wait;
+        }
+        return hits;
+    }
+};
+
 const char *record(uint32_t highest) {
     reviewCard = hal_storage_card_session();
     if (!reserve(cache) || !reserve(grids, Depth * FastRate) ||
@@ -1931,7 +1949,7 @@ const char *record(uint32_t highest) {
         xSemaphoreGive(photoLock);
     }
     uint32_t second = 0;
-    uint32_t nextEvent = 0, nextGrid = 0;
+    SensorWaits waits;
     bool continuing = false;
     MotionRecording recording{};
     AudioRecording audioRec{};
@@ -2025,18 +2043,12 @@ const char *record(uint32_t highest) {
             row.at = part.elapsed;
             const bool drop = levels.check(row, spotHighC);
             row.peak = score(row);
-            // An open clip already includes this movement. Space standalone grids
-            // independently so the memory test stays within its fixed trail capacity.
-            if (recording.file || (second < nextGrid && !status().motionFrames)) row.sources &= ~Motion;
-            const bool waiting = second < nextEvent;
-            if (second < 3) row.sources = drop ? Ncir : 0;
-            else if (waiting) row.sources = (row.sources & Motion) | (drop ? Ncir : 0);
+            if (recording.file) row.sources &= ~Motion;
+            row.sources = waits.filter(row.sources, second, limits.interval, drop,
+                                       (row.sources & Motion) && status().motionFrames);
             if (continuing && row.motion >= (limits.motion + 1) / 2) row.sources |= Motion;
             if (row.sources || part.elapsed >= 1) continuing = false;
             if (row.sources) {
-                // Independent findings during the wait must not extend it.
-                if (row.sources & Motion) nextGrid = second + limits.interval;
-                if (!waiting && (!drop || row.sources != Ncir)) nextEvent = second + limits.interval;
                 if (temporary) {
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;

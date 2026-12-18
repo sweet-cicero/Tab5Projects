@@ -446,8 +446,7 @@ static void checkLimits(bool portrait) {
     tap(minus, y - 49);
     tap(plus, y + 29);
     tap(minus, y + 107);
-    tap(minus, y + 185); // The wait time starts at the minimum.
-    tap(plus, y + 185);
+    for (int i = 0; i < 9; ++i) tap(minus, y + 185);
     tap(portrait ? 403 : 866, 38);
     assert(labels.count("Alert limits"));
     tapLabel("Next");
@@ -464,7 +463,7 @@ static void checkLimits(bool portrait) {
     tap(x + 216, y + 280);
     assert(ui_trace_panel() == TracePanel::Main);
     assert(savedLimits.sound == 18 && savedLimits.vibration == 40 && savedLimits.motion == 11);
-    assert(savedLimits.radio == 5 && savedLimits.interval == 12);
+    assert(savedLimits.radio == 5 && savedLimits.interval == 1);
 
     tap(limitsX, optionsY);
     tap(x, y + 280);

@@ -133,7 +133,7 @@
       ['vibration', 'Vibration', 'Tablet movement', 'mg', 'vibration', 5],
       ['motion', 'Motion', 'Change in the picture', '%', 'camera', 1],
       ['radio', 'Radio', 'Wi-Fi or Bluetooth change', 'dB', 'rf', 1],
-      ['interval', 'Wait time', 'Between findings', 's', 'clock', 4],
+      ['interval', 'Wait time', 'Per sensor', 's', 'clock', 1],
     ];
     return `${header('Alert limits', 'pke', 'For fewer alerts, tap +', action('cancelLimits', 'Cancel', 'close'))}
       <div class="limits-list">

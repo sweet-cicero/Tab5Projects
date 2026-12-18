@@ -41,7 +41,7 @@ constexpr const char* home[] = {
     "Getting too many fan alerts? Tap +!\n"
     "Want to catch softer tiptoes? Tap -!\n"
     "Hold + or - to change a number faster.\n"
-    "Wait time spaces out findings in seconds.\n"
+    "Each sensor has its own wait of 1 to 120 s.\n"
     "Tap Defaults to restore starting limits.\n"
     "Tap Apply to save, or Cancel to go back.",
 

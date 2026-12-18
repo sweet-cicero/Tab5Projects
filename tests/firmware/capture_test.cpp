@@ -5,6 +5,7 @@ using namespace capture;
 using namespace std::filesystem;
 bool fast = false, low = false, rotate = false;
 int cutoff = -1;
+bool dense = false;
 uint16_t pixels[640 * 360];
 int16_t noise[512];
 void vTaskDelay(int ms) {
@@ -14,6 +15,11 @@ void vTaskDelay(int ms) {
     if (state.phase != Phase::Running)
         return;
     int s = elapsedMs() / 1000;
+    if (dense) {
+        acceleration(0, 0, (s % 2) ? 2 : 1);
+        if (s == 4 || s == 5) radio(true, true, 2, s == 4 ? -60 : -30);
+        return;
+    }
     if (fast) {
         acceleration(1, 0, 0);
         if (s == 28805)
@@ -80,7 +86,25 @@ void checkReplay() {
     for (int step = 1; step < clip.steps; ++step)
         assert(frame(0, step, g));
 }
+static void checkSensorWaits() {
+    SensorWaits waits;
+    assert(!waits.filter(Sound, 2, 8, false, false));
+    assert(waits.filter(Ble, 3, 8, false, false) == Ble);
+    assert(waits.filter(Ble | Sound | Wifi, 4, 8, false, false) == (Sound | Wifi));
+    assert(waits.filter(Sound | Vibration, 5, 8, false, false) == Vibration);
+    assert(waits.filter(Motion | Emf | Thermal, 6, 8, false, false) == (Motion | Emf | Thermal));
+    assert(waits.filter(Distance | Ncir | Motion, 7, 8, false, false) == (Distance | Ncir));
+    assert(waits.filter(Ncir, 8, 8, true, false) == Ncir);
+    assert(!waits.filter(511, 10, 8, false, false));
+    assert(waits.filter(511, 11, 8, false, false) == Ble);
+    assert(waits.filter(511, 12, 8, false, false) == (Sound | Wifi));
+    SensorWaits fastest;
+    for (unsigned second = 3; second < 60; ++second)
+        assert(fastest.filter(511, second, 1, false, false) == 511);
+}
+
 int main() {
+    checkSensorWaits();
     init();
     waitWorker();
     assert(!sessionCount());
@@ -184,6 +208,20 @@ int main() {
         assert(capture::open(s.id));
         waitWorker();
         assert(reading(5, f) && !reading(6, f));
+    }
+    cutoff = -1;
+    dense = true;
+    Thresholds everySecond{};
+    everySecond.interval = 1;
+    assert(setThresholds(everySecond));
+    assert(start(12, false, false, false));
+    waitWorker();
+    assert(state.saved == 12 && state.findings == 9);
+    assert(capture::open(state.id));
+    waitWorker();
+    for (int i = 0; i < 9; ++i) {
+        assert(finding(i, f) && f.at == unsigned(i + 3));
+        assert(f.sources == (i == 2 ? Vibration | Ble : Vibration));
     }
     puts("Passed");
 }

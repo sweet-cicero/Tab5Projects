@@ -155,7 +155,9 @@ static void checkThresholds() {
 
 static void checkGrids() {
     constexpr int count = 101;
-    assert(setThresholds(MinThresholds));
+    auto gridLimits = MinThresholds;
+    gridLimits.interval = 8;
+    assert(setThresholds(gridLimits));
     assert(start(count * 8));
     waitWorker();
     const uint32_t id = status().id;

@@ -360,22 +360,22 @@ test('Options Apply/Cancel, Alert limits, 1 min test, and Delete finding align T
   assert.match(limitsHtml, /data-act="adjustLimit" data-value="sound:1"/);
   assert.match(limitsHtml, /data-act="adjustLimit" data-value="sound:-1"/);
   assert.match(limitsHtml, /data-act="adjustLimit" data-value="vibration:-5"/);
-  assert.match(limitsHtml, /data-act="adjustLimit" data-value="interval:4"/);
+  assert.match(limitsHtml, /data-act="adjustLimit" data-value="interval:1"/);
   for (const [, act, val] of limitsHtml.matchAll(/data-act="(adjustLimit)" data-value="([^"]+)"/g)) {
     press(act, val);
     assert.ok(Object.values(state.draftLimits).every(Number.isFinite), 'NaN after ' + val);
   }
   press('defaultLimits');
   press('adjustLimit', 'sound:5');
-  press('adjustLimit', 'interval:4');
+  press('adjustLimit', 'interval:1');
   assert.equal(state.draftLimits.sound, 20);
-  assert.equal(state.draftLimits.interval, 12);
+  assert.equal(state.draftLimits.interval, 9);
   press('cancelLimits');
   assert.equal(state.limits.sound, 15);
   press('limits');
-  press('adjustLimit', 'interval:4');
+  press('adjustLimit', 'interval:1');
   press('applyLimits');
-  assert.equal(state.limits.interval, 12);
+  assert.equal(state.limits.interval, 9);
   press('limits');
   press('defaultLimits');
   press('applyLimits');

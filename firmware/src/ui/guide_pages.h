@@ -382,9 +382,9 @@ constexpr const char* guidePages[] = {
     "Sound jumps use decibels (dB).\n"
     "Getting too many fan alerts? Tap +.\n"
     "Want to catch softer tiptoes? Tap -.\n"
-    "Wait time spaces out clues in seconds (s).\n"
+    "Each sensor has its own wait timer.\n"
     "Tap Defaults to reset, or Apply to save.\n"
-    "8 s wait time groups fast double knocks!",
+    "Select 1 s to log each second.",
 
     "Psychokinetic energy\n"
     "In ghost tales, psychokinetic energy (PKE)\n"

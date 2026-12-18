@@ -157,7 +157,7 @@ void alertLimits(const tab5_touch_state_t* t, bool full) {
         {TraceIcon::Pke, "Vibration", "Tablet movement", "mg", &Thresholds::vibration, 5},
         {TraceIcon::Camera, "Motion", "Change in the picture", "%", &Thresholds::motion, 1},
         {TraceIcon::Radio, "Radio", "Wi-Fi or Bluetooth change", "dB", &Thresholds::radio, 1},
-        {TraceIcon::Timer, "Wait time", "Between findings", "s", &Thresholds::interval, 4},
+        {TraceIcon::Timer, "Wait time", "Per sensor", "s", &Thresholds::interval, 1},
     };
     const int x = (g_fb_w - 680) / 2, y = (g_fb_h + UI_TOPBAR_H - 606) / 2;
     const UiRect cancel = rect(x + 24, y + 506, 200, 76);

@@ -29,6 +29,12 @@ If the battery supplies power and its estimated level reaches 2% or less, the Ta
 
 On the Tab5, open **Home → Options**. Under **Temperature**, select **Celsius** (default) or **Fahrenheit**. Tap **Apply**. The Tab5 keeps the setting after a restart. It applies to live readings and previous findings. The card stores Celsius values in either mode. The U028 drop threshold stays at 3 °C (5.4 °F).
 
+### Set the wait between findings
+
+Open **Home → Alert limits → Wait time**. Select 1 to 120 seconds and tap **Apply**. The default is 8 seconds. Each sensor uses the selected time independently. For example, a Bluetooth finding does not delay a sound or Wi-Fi finding. Triggers in the same second share one finding.
+
+Select **1 s** to record each qualifying second after the initial three seconds. Sustained signals can create many findings and use more card space. Motion video and U028 temperature drops keep their separate rules below.
+
 ### Inspect sound and sensor readings
 
 **Arm all sensors** saves a summary each second. In **Review → Findings**, select a finding.

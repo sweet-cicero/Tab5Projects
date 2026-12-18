@@ -15,11 +15,11 @@ struct Thresholds {
     int vibration = 45;  // Acceleration in mg.
     int motion = 10;     // Percent of the image that changed.
     int radio = 6;       // Absolute change in dB.
-    int interval = 8;    // Wait between regular findings.
+    int interval = 8;    // Wait between triggers from the same sensor.
 };
-constexpr Thresholds MinThresholds{5, 5, 1, 1, 8};
+constexpr Thresholds MinThresholds{5, 5, 1, 1, 1};
 constexpr Thresholds MaxThresholds{40, 500, 80, 40, 120};
-// Motion and temperature drops can add findings between the regular triggers.
+// One finding can contain all the triggers for one second.
 constexpr int MaxFindings = 8 * 3600;
 Thresholds thresholds();
 bool setThresholds(const Thresholds &limits);

@@ -24,7 +24,7 @@
       ['@start','Arm all sensors','All 4 main sensors are built right in! Rest your Tab5 steady in a lit room, ask everyone first, and tap Arm all sensors to start watching.'],
       ...timer,
       ['@setup','Options','Always ask everyone before recording! All three media switches start ON. Tap Apply to save your choices, or Cancel to go back.'],
-      ['@limits','Alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Wait time spaces out clues in seconds.'],
+      ['@limits','Alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Each sensor has its own wait timer.'],
       ['@testSensors','1 min test','Practice a 1-minute wave-and-knock hunt right in memory without saving any files!'],
       ['@demo','Night demo','Explore an 8-hour overnight sample hunt from 10 p.m. to 6 a.m. to practice solving clues!'],
       ['.last-run','Last capture','Jump straight into your newest hunt! If you have no hunts yet, try 1 min test or Night demo.'],
@@ -107,7 +107,7 @@
       ['@demo','Night demo','Loads a fun 8-hour overnight sample hunt from 10 p.m. to 6 a.m. so you can practice solving clues!'],
     ],
     limits: [
-      ['.limits-list','Tune alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Wait time spaces out findings in seconds.'],
+      ['.limits-list','Tune alert limits','Getting too many fan alerts? Tap +! Want to catch softer tiptoes? Tap −! Each sensor has its own wait of 1 to 120 seconds.'],
       ['@defaultLimits','Defaults','Resets back to Ghost Detective starting limits (15 dB Sound, 45 mg Vibration, 10% Motion, 6 dB Radio, 8 s Wait time).'],
       ['@applyLimits','Apply limits','Saves your alert limits and returns to Home!'],
       ['@cancelLimits','Cancel','Returns to Home without changing your alert limits.'],
@@ -122,7 +122,7 @@
     live: [
       ['.dim-screen span:last-child','Tap to wake','Shh — sensors are still watching in the dark! Tap once anywhere to peek at the timer and clue count.'],
       ['.elapsed,.camera-active .live-summary','Stakeout clock','Watch Time left count down (or Time running count up on Until I stop).'],
-      ['.live-summary','Clues caught so far','Counts your findings! Fast double-knocks within 8 seconds group neatly into one multi-sensor clue.'],
+      ['.live-summary','Clues caught so far','Counts your findings! Triggers in the same second share one finding.'],
       ['.live-readings,.camera-active .frame-grid','Live sensor watch','Every second is logged to your hunt file — even calm seconds that stay below the alert limit!'],
       ['@sleep','Dim screen now','Tap Dim screen to test night stealth mode right away, then tap the dark screen once to wake it.'],
       ['@spike','Test spike','Fires a practice multi-sensor burst so you can see how Capture marks a clue!'],

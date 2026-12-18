@@ -497,7 +497,10 @@ test('The night demo crosses midnight. A recorded grid and its matching timestam
   assert.equal(api.stamp(r,0),'22:00:00');
   assert.equal(api.stamp(r,r.elapsed),'06:00:00');
   assert.notEqual(api.stamp(r,0,'date'),api.stamp(r,r.elapsed,'date'));
-  assert.equal(r.events.length,10);
+  assert.equal(r.events.length,11);
+  assert.deepEqual(Array.from(r.events[4].sources), ['vibration']);
+  assert.equal(r.events[5].at, r.events[4].at + 1);
+  assert.deepEqual(Array.from(r.events[5].sources), ['sound', 'motion']);
   assert(r.events.every(e=>e.clip && e.frame));
   assert(r.events[0].trail[7][0]>=20);
   assert.equal(r.events[0].trail[7][0], r.rows[r.events[0].at][3]);
@@ -615,7 +618,7 @@ test('A compact checkpoint can store missing camera readings without a false zer
   assert.equal(copy.s.run.rows[51].join(','),'15,50');
 });
 
-test('addRow anchors last.at at initial trigger and attaches a motion trail when motion joins a grouped finding.', () => {
+test('Each sensor has an independent wait and keeps its own trigger time.', () => {
   const { api } = simulation(store());
   const run = {
     id: 1, start: 1000, offset: 0, duration: 60, elapsed: 0, status: 'complete',
@@ -627,21 +630,20 @@ test('addRow anchors last.at at initial trigger and attaches a motion trail when
   assert.equal(run.events[0].at, 0);
   assert.equal(run.events[0].trail, undefined);
 
-  // t=5: Higher peak WITH Motion joins the 8 s window -> last.at stays 0, and last.trail is attached!
-  api.addRow(run, [88, 75, 10, 32, 1, 28, 2400, 5, 2, 0]);
-  assert.equal(run.events.length, 1);
-  assert.equal(run.events[0].at, 0);
-  assert.equal(run.events[0].peak, 88);
-  assert.deepEqual(Array.from(run.events[0].sources), ['sound', 'motion']);
-  assert.equal(run.events[0].trail.length, 15);
-  assert.ok(run.events[0].trail[7][0] >= 20);
-
-  // t=9 would only be 9th row if we padded t=1..7! Let's advance elapsed to t=8 before adding 2nd hit.
-  while (run.elapsed < 8) api.addRow(run, null);
-  // At t=8 (>= 8 s from initial trigger t=0, even though only 3 s after the t=5 peak at row 1!), MUST create 2nd finding!
-  api.addRow(run, [92, 78, 10, 30, 1, 28, 2400, 5, 2, 0]);
+  const both = [88, 75, 10, 32, 1, 28, 2400, 5, 2, 0];
+  api.addRow(run, both);
   assert.equal(run.events.length, 2);
-  assert.equal(run.events[1].at, 8);
+  assert.equal(run.events[0].peak, 65);
+  assert.equal(run.events[1].at, 1);
+  assert.deepEqual(Array.from(run.events[1].sources), ['motion']);
+  assert.equal(run.events[1].trail.length, 15);
+  while (run.elapsed < 10) api.addRow(run, both);
+  assert.deepEqual(run.events.map(e => e.at), [0, 1, 8, 9]);
+  assert.deepEqual(Array.from(run.events[2].sources), ['sound']);
+  assert.deepEqual(Array.from(run.events[3].sources), ['motion']);
+  run.limits = { ...api.defaultLimits, interval: 1 };
+  api.addRow(run, both);
+  assert.deepEqual(Array.from(run.events[4].sources), ['sound', 'motion']);
 });
 
 test('Quota-full toggle back to ON removes stale false key, and deleting a session restores s.storage.', () => {

@@ -4,10 +4,12 @@
 #include "usb_formats.h"
 #include "usb_export.h"
 #include <Arduino.h>
+#include <freertos/idf_additions.h>
 #include <algorithm>
 #include <atomic>
 #include <memory>
 #include <usb/usb_host.h>
+#include <soc/usb_utmi_struct.h>
 #include <usb/uvc_host.h>
 #include <usb/uac_host.h>
 #include <usb/msc_host.h>
@@ -19,8 +21,8 @@ namespace {
 Status displayed, state;
 portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t worker;
-std::atomic<bool> pending{}, exporting{}, cameraFailed{}, micFailed{};
-std::atomic<uint32_t> videoDevice{}, audioDevice{}, disk{}, lastVideo{}, lastAudio{};
+std::atomic<bool> pending{}, exporting{}, testing{}, cameraFailed{}, micFailed{};
+std::atomic<uint32_t> deviceId{}, videoDevice{}, audioDevice{}, disk{}, lastVideo{}, lastAudio{};
 SemaphoreHandle_t videoLock, audioLock;
 uvc_host_stream_hdl_t camera;
 uvc_host_stream_format_t videoFormat{};
@@ -62,12 +64,22 @@ bool install() {
     if (!videoLock || !audioLock) return false;
     usb_host_config_t cfg{};
     cfg.intr_flags = ESP_INTR_FLAG_LEVEL1;
+#if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
+    // This SDK cancels enumeration if the filter is absent. Keep the default configuration.
+    cfg.enum_filter_cb = [](const usb_device_desc_t *desc, uint8_t *) {
+        deviceId = (uint32_t(desc->idVendor) << 16) | desc->idProduct;
+        return true;
+    };
+#endif
     if (!host) host = usb_host_install(&cfg) == ESP_OK;
     if (!host) return false;
-    if (!daemon) daemon = xTaskCreatePinnedToCore([](void *) {
+    // The Tab5 has 33-ohm series resistors on USB-A. The N5 failed its first
+    // descriptor read at the default swing. Select the P4's 460 mV HS setting.
+    USB_UTMI.fc_02.adj_vsw_hs = 7;
+    if (!daemon) daemon = xTaskCreatePinnedToCoreWithCaps([](void *) {
         uint32_t flags;
         for (;;) usb_host_lib_handle_events(portMAX_DELAY, &flags);
-    }, "usb-host", 4096, nullptr, 4, nullptr, 0) == pdPASS;
+    }, "usb-host", 4096, nullptr, 4, nullptr, 0, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
     if (!daemon) return false;
     uvc_host_driver_config_t v{4608, 3, 0, true, videoEvent, nullptr};
     uac_host_driver_config_t a{true, 3, 4608, 0, audioEvent, nullptr};
@@ -80,6 +92,7 @@ bool install() {
 
 void selectVideo(uint32_t id) {
     videoFormat = {};
+    state.hasCamera = false;
     strcpy(state.video, Status{}.video);
     if (!id) return;
     strcpy(state.video, "No compatible camera format.");
@@ -95,6 +108,7 @@ void selectVideo(uint32_t id) {
         int score = videoScore(f.h_res, f.v_res, f.format == UVC_VS_FORMAT_MJPEG);
         if (score <= best) continue;
         best = score;
+        state.hasCamera = true;
         videoFormat = {f.h_res, f.v_res, 0.f, f.format};
         snprintf(state.video, sizeof(state.video), "UVC   %u x %u   %s", f.h_res, f.v_res,
                  f.format == UVC_VS_FORMAT_MJPEG ? "MJPEG" : "YUY2");
@@ -129,20 +143,22 @@ void stopVideo() {
     xSemaphoreGive(videoLock);
 }
 
-bool startVideo(uint32_t id) {
+esp_err_t startVideo(uint32_t id) {
     auto &f = videoFormat;
     bool jpeg = f.format == UVC_VS_FORMAT_MJPEG;
     const size_t bytes = f.h_res * f.v_res * 2;
     capacity = jpeg ? std::min<size_t>(bytes + 4096, 512 * 1024) : bytes;
     decodedSize = jpeg ? ((f.h_res + 15) & ~15) * ((f.v_res + 15) & ~15) * 2 : 0;
-    if (ESP.getFreePsram() < 2 * 1024 * 1024 + decodedSize + capacity * 3) return false;
+    if (ESP.getFreePsram() < 2 * 1024 * 1024 + decodedSize + capacity * 3) return ESP_ERR_NO_MEM;
     packet = (uint8_t *)heap_caps_aligned_alloc(128, capacity, MALLOC_CAP_SPIRAM);
-    if (!packet) return false;
+    if (!packet) return ESP_ERR_NO_MEM;
     if (jpeg) {
         jpeg_decode_engine_cfg_t engine{};
         engine.timeout_ms = 80;
         decoded = (uint8_t *)heap_caps_aligned_alloc(128, decodedSize, MALLOC_CAP_SPIRAM);
-        if (!decoded || jpeg_new_decoder_engine(&engine, &decoder) != ESP_OK) return false;
+        if (!decoded) return ESP_ERR_NO_MEM;
+        esp_err_t err = jpeg_new_decoder_engine(&engine, &decoder);
+        if (err != ESP_OK) return err;
     }
     uvc_host_stream_config_t cfg{};
     cfg.usb.dev_addr = id & 255;
@@ -151,9 +167,9 @@ bool startVideo(uint32_t id) {
     cfg.advanced.number_of_frame_buffers = 2;
     cfg.advanced.frame_size = capacity;
     cfg.advanced.frame_heap_caps = MALLOC_CAP_SPIRAM;
-    cfg.advanced.number_of_urbs = 3;
     // Keep the three DMA transfers within the internal RAM budget.
     // The driver rounds each request up to a whole number of packets.
+    cfg.advanced.number_of_urbs = 3;
     cfg.advanced.urb_size = 3072;
     cfg.user_ctx = reinterpret_cast<void *>(uintptr_t(id));
     cfg.event_cb = [](const uvc_host_stream_event_data_t *e, void *context) {
@@ -163,7 +179,8 @@ bool startVideo(uint32_t id) {
         } else if (e->type == UVC_HOST_TRANSFER_ERROR) cameraFailed = true;
     };
     cfg.frame_cb = receive;
-    return uvc_host_stream_open(&cfg, 1000, &camera) == ESP_OK && uvc_host_stream_start(camera) == ESP_OK;
+    esp_err_t err = uvc_host_stream_open(&cfg, 1000, &camera);
+    return err == ESP_OK ? uvc_host_stream_start(camera) : err;
 }
 
 bool convert(uint16_t *dst) {
@@ -172,16 +189,22 @@ bool convert(uint16_t *dst) {
         if (length != w * h * 2) return false;
         renderFrame(dst, packet, w, h, w, true);
     } else {
+        const size_t bytes = jpegLength(packet, length);
+        if (!bytes) return false;
         jpeg_decode_picture_info_t info{};
-        if (jpeg_decoder_get_info(packet, length, &info) != ESP_OK || info.width != w || info.height != h) return false;
+        if (jpeg_decoder_get_info(packet, bytes, &info) != ESP_OK || info.width != w || info.height != h) return false;
         jpeg_decode_cfg_t cfg{};
         cfg.output_format = JPEG_DECODE_OUT_FORMAT_RGB565;
         cfg.rgb_order = JPEG_DEC_RGB_ELEMENT_ORDER_BGR;
         cfg.conv_std = JPEG_YUV_RGB_CONV_STD_BT601;
         uint32_t size = 0;
-        if (jpeg_decoder_process(decoder, &cfg, packet, length, decoded, decodedSize, &size) != ESP_OK ||
+        if (jpeg_decoder_process(decoder, &cfg, packet, bytes, decoded, decodedSize, &size) != ESP_OK ||
             size < w * h * 2) return false;
-        renderFrame(dst, decoded, w, h, (w + 15) & ~15u, false);
+        if (w == TAB5_CAM_PREVIEW_W && h == TAB5_CAM_PREVIEW_H) {
+            memcpy(dst, decoded, w * h * 2);
+        } else {
+            renderFrame(dst, decoded, w, h, (w + 15) & ~15u, false);
+        }
     }
     return true;
 }
@@ -288,6 +311,7 @@ void streams() {
     const uint32_t v = videoDevice, a = audioDevice;
     const bool active = state.powered && capture::active();
     if (video != v || (!active && triedVideo)) {
+        if (video != v && !strncmp(state.result, "Camera test ", 12)) state.result[0] = 0;
         stopVideo();
         selectVideo(video = v);
         triedVideo = cameraFailed = false;
@@ -313,7 +337,7 @@ void streams() {
     }
     if (state.camera && videoFormat.h_res && !triedVideo) {
         triedVideo = true;
-        if (!startVideo(v)) cameraFailed = true;
+        if (startVideo(v) != ESP_OK) cameraFailed = true;
     }
     if (cameraFailed.exchange(false)) {
         stopVideo();
@@ -323,6 +347,30 @@ void streams() {
         stopAudio();
         strcpy(state.result, "USB microphone failed. Check the connection.");
     }
+}
+
+// Exercise the capture decoder without starting a session or accessing the card.
+void testCamera() {
+    const uint32_t id = videoDevice;
+    if (!state.powered || !id || !state.hasCamera || capture::active()) {
+        strcpy(state.result, "Connect a compatible USB camera first.");
+        return;
+    }
+    auto pixels = (uint16_t *)heap_caps_malloc(TAB5_CAM_PREVIEW_W * TAB5_CAM_PREVIEW_H * 2, MALLOC_CAP_SPIRAM);
+    cameraFailed = false;
+    const esp_err_t err = pixels ? startVideo(id) : ESP_ERR_NO_MEM;
+    unsigned frames = 0;
+    const auto start = millis();
+    while (err == ESP_OK && !cameraFailed && id == videoDevice && millis() - start < 4000) {
+        if (videoInput(pixels)) ++frames;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    stopVideo();
+    free(pixels);
+    if (err != ESP_OK) snprintf(state.result, sizeof(state.result), "Camera error. %s", esp_err_to_name(err));
+    else if (cameraFailed.exchange(false) || id != videoDevice) strcpy(state.result, "Camera stream stopped.");
+    else snprintf(state.result, sizeof(state.result), "Camera test %s. %u frames in 4 seconds.",
+                  frames >= 10 ? "passed" : "failed", frames);
 }
 
 void manage(void *) {
@@ -335,6 +383,7 @@ void manage(void *) {
             switch (Action(command)) {
             case Action::Power:
                 if (!state.powered) {
+                    deviceId = 0;
                     if (install() && tab5_usb_host_set_5v(true)) {
                         state.powered = true;
                     } else strcpy(state.host, "Cannot start USB. Restart the Tab5.");
@@ -354,12 +403,13 @@ void manage(void *) {
                 break;
             case Action::Camera: state.camera = !state.camera; break;
             case Action::Microphone: state.microphone = !state.microphone; break;
+            case Action::TestCamera: testCamera(); break;
             case Action::Export: exportLatest(); break;
             }
         }
         if (state.powered) { scan(); streams(); }
         publish();
-        if (handle) { exporting = false; pending = false; }
+        if (handle) { exporting = false; testing = false; pending = false; }
     }
 }
 }
@@ -368,22 +418,26 @@ Status status() {
     portENTER_CRITICAL(&mux);
     Status snapshot = displayed;
     portEXIT_CRITICAL(&mux);
+    snapshot.deviceId = deviceId;
+    snapshot.testing = testing;
     snapshot.copying = exporting;
     snapshot.starting = pending;
     return snapshot;
 }
 
-bool copying() { return exporting; }
+bool busy() { return pending; }
 
 void request(Action action) {
     if (capture::active() || pending.exchange(true)) return;
-    if (!worker && xTaskCreatePinnedToCore(manage, "usb-accessories", 12288, nullptr, 2, &worker, 1) != pdPASS) {
+    if (!worker && xTaskCreatePinnedToCoreWithCaps(manage, "usb-accessories", 12288, nullptr, 2, &worker, 1,
+                                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         portENTER_CRITICAL(&mux);
         strcpy(displayed.host, "Insufficient memory for USB.");
         portEXIT_CRITICAL(&mux);
         pending = false;
         return;
     }
+    testing = action == Action::TestCamera;
     exporting = action == Action::Export;
     xTaskNotify(worker, uint32_t(action), eSetValueWithOverwrite);
 }

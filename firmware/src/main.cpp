@@ -103,10 +103,13 @@ static void poll_serial_diag_commands(void) {
             diag_printf("[TAB5-DIAG] Navigated to screen=%d\n", (int)ui_get_active_screen());
         } else if (ch == 'U') {
             accessories::request(accessories::Action::Power);
+        } else if (ch == 'W') {
+            accessories::request(accessories::Action::TestCamera);
         } else if (ch == 'I') {
             const auto usb = accessories::status();
-            diag_printf("[USB-A] power=%d busy=%d devices=%d %s | %s | %s | %s\n",
-                        usb.powered, usb.starting, usb.devices, usb.host, usb.video, usb.audio, usb.storage);
+            diag_printf("[USB-A] power=%d busy=%d devices=%d id=%04x:%04x %s | %s | %s | %s | %s\n",
+                        usb.powered, usb.starting, usb.devices, unsigned(usb.deviceId >> 16),
+                        unsigned(usb.deviceId & 0xffff), usb.host, usb.video, usb.audio, usb.storage, usb.result);
         } else if (ch == 'R' || ch == 'r') {
             tab5_orientation_t next_o = (tab5_orientation_t)(((int)tab5_display_get_orientation() + 1) & 3);
             tab5_display_set_orientation(next_o);

@@ -3261,7 +3261,7 @@ void init() {
 }
 
 static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames, bool temporary) {
-    if (accessories::copying()) return false;
+    if (accessories::busy()) return false;
     {
         Guard lock;
         if (state.loading || busy.load()) return false;

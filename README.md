@@ -30,9 +30,10 @@ If the battery supplies power and its estimated level reaches 2% or less, the Ta
 1. Open **Home → Options → USB accessories**.
 2. Turn on **USB-A power** and connect an accessory.
 3. Check the camera or microphone row for a compatible format.
-4. Select **Use USB** or **Built-in** for each input.
-5. Tap **Back**. Check your capture options and tap **Apply**.
-6. Tap **Arm all sensors**. Check the capture screen for the active USB input.
+4. If the Tab5 shows a video mode, tap **Test camera**. Wait for the frame count.
+5. Select **Use USB** or **Built-in** for each input.
+6. Tap **Back**. Check your capture options and tap **Apply**.
+7. Tap **Arm all sensors**. Check the capture screen for the active USB input.
 
 USB settings take effect immediately. A restart turns USB-A power off and resets both input selections to **Use USB**.
 Each USB input replaces the corresponding built-in input during capture. The live tools use the built-in inputs.
@@ -47,7 +48,15 @@ If the USB stream stops, capture can use the built-in input again. Check **Revie
 The USB camera runs at its default frame rate for the selected mode. The capture rate and available USB bandwidth can limit the recorded rate.
 Thermal video supplies pictures only. For measured temperatures, use a supported Port A sensor.
 The firmware converts USB audio to 16 kHz. A mono microphone supplies the same signal to both channels.
-A device count confirms detection only. Test the accessory before a hunt. We have not verified physical USB accessories with this build.
+A device count confirms detection only. Test the accessory before a hunt.
+**Test camera** checks the USB video stream for four seconds. It saves no images and does not start a session.
+The test passes if the Tab5 decodes at least ten frames without a stream error.
+
+The N5 webcam supplied 640 × 360 MJPEG video and 16 kHz mono audio in our test.
+After you turn on USB-A power, allow about 15 seconds for the N5 to start.
+Wait for the camera row to show **UVC 640 x 360 MJPEG**.
+During USB video capture, the Tab5 pauses the built-in camera and updates two graphs at a time.
+The sensor tasks continue to collect data between screen updates.
 
 To copy the latest saved session, connect a flash drive and tap **Copy** in **USB accessories**.
 Keep the drive and microSD card connected until the screen confirms completion.
@@ -200,7 +209,8 @@ While Capture is idle, send `!GT` followed by a command on its own line (single 
 | Serial Command | Action |
 | :--- | :--- |
 | `!GTU` | Toggle USB-A host power while capture is idle. |
-| `!GTI` | Show USB-A power, device count, and input formats. |
+| `!GTI` | Show USB-A power, device count, last device ID, input formats, and test result. |
+| `!GTW` | Run the USB webcam test. Use `!GTI` to read the result. |
 | `!GT6` | Open **Home** (`Trace View`) |
 | `!GT0` .. `!GT5` | Open **PKE Meter** (`0`), **EVP Lab** (`1`), **Music Box** (`2`), **Trap Cam** (`3`), **RF & Drain** (`4`), or **Port A** (`5`, optional add-ons & `Bench sim`) |
 | `!GTR` | Cycle display orientation (`0` Portrait `720×1280` → `1` Landscape `1280×720` → `2` Inv. Portrait → `3` Inv. Landscape) |

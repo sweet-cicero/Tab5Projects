@@ -29,6 +29,13 @@ struct AudioConverter {
     }
 };
 
+// Reject incomplete MJPEG transfers. Some cameras pad the last packet.
+inline size_t jpegLength(const uint8_t *data, size_t size) {
+    if (size < 4 || data[0] != 0xff || data[1] != 0xd8) return 0;
+    while (size > 4 && (data[size - 1] == 0 || data[size - 1] == 0xff)) --size;
+    return data[size - 2] == 0xff && data[size - 1] == 0xd9 ? size : 0;
+}
+
 inline int videoScore(unsigned w, unsigned h, bool jpeg) {
     if (!w || !h || (w & 1) || w > 1280 || h > 720) return -1;
     const int dx = int(w) - 640, dy = int(h) - 360;

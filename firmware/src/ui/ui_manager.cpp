@@ -67,7 +67,7 @@ void ui_request_full_redraw(void) {
 }
 
 static bool nav_locked(void) {
-    return accessories::copying() || capture::active() || capture::status().loading ||
+    return accessories::busy() || capture::active() || capture::status().loading ||
            (ui_trace_panel() == TracePanel::Review && ui_review_busy());
 }
 

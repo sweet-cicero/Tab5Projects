@@ -1,4 +1,5 @@
 #include "ui_plots.h"
+#include "tab5_accessories.h"
 #include "ui_common.h"
 #include "ui_temperature.h"
 
@@ -325,7 +326,13 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
         strcpy(lastPortText, portText);
         lastPortTrig = portTrig;
     }
+    // Sample all channels on each update. Alternate pairs of graphs during USB
+    // video to limit the number of display tiles that need a transfer at once.
+    static bool pair;
+    const bool alternate = !full && armed && !ui_is_dimmed() && accessories::usingCamera();
+    if (alternate) pair = !pair;
     for (int id = 0; id < Count; ++id) {
+        if (alternate && pair != (id == Sound || id == Radio)) continue;
         const int top = area.y + Header + (area.h - Header) * id / Count;
         const int center = top + (area.h - Header) / (2 * Count);
         const auto &signal = signals[id];

@@ -25,6 +25,7 @@
 #include <esp_cam_ctlr.h>
 #include <esp_cam_ctlr_csi.h>
 #include <esp_heap_caps.h>
+#include <esp_timer.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include <math.h>
@@ -169,7 +170,9 @@ static uint32_t          s_awb_r_q8       = 330; /* ~1.29x initial R white-balan
 static uint32_t          s_awb_b_q8       = 355; /* ~1.39x initial B white-balance gain */
 static CameraExposure    s_exposure;
 static hal_camera_diag_t s_diag           = {};
-static uint8_t           s_color_seen[8192]; /* 65536-bit bitmap in BSS to count distinct RGB565 colors */
+// Keep the diagnostic bitmap outside the internal DMA heap.
+static constexpr size_t colorBytes = 65536 / 8;
+static uint8_t* s_color_seen;
 
 /* Start exact 24 MHz external XCLK on GPIO 36 matching M5Stack Tab5 bsp_cam_osc_init() */
 static void init_camera_xclk_24mhz(void) {
@@ -517,8 +520,9 @@ static uint8_t demosaic_bggr_1280x720_to_640x360(const uint8_t* raw, bool direct
     if (glow) s_grid = {};
     build_color_tables();
     uint32_t distinct = s_diag.distinct_colors;
+    count_colors = count_colors && s_color_seen;
     if (count_colors) {
-        memset(s_color_seen, 0, sizeof(s_color_seen));
+        memset(s_color_seen, 0, colorBytes);
         distinct = 0;
     }
     if (view.portrait) {
@@ -828,19 +832,6 @@ static bool process_latest_csi_frame(bool run_ae) {
 
     const auto angle = tab5_display_get_orientation();
     if (capture::active()) {
-        bool usbFrame = accessories::videoInput(s_raw_buf);
-        if (usbFrame || accessories::usingCamera()) {
-            s_cam.raw_rgb565 = nullptr;
-            if (usbFrame) {
-                capture::camera(s_raw_buf, nullptr, 0x80);
-                s_motion_score = capture::live().motion;
-                s_diag.motion_pct = s_motion_score;
-            }
-            portENTER_CRITICAL(&s_csi_mux);
-            s_proc_idx = -1;
-            portEXIT_CRITICAL(&s_csi_mux);
-            return usbFrame;
-        }
         const bool photo = capture::needsPhoto();
         const bool motion = capture::needsMotionFrame();
         if (photo || motion) build_color_tables();
@@ -1231,6 +1222,16 @@ void hal_camera_on_sd_mounted(void) {
     }
 }
 
+static void pause_csi_stream() {
+    if (!s_csi_hw_active) return;
+    if (!sccb_write_reg16(SC2356_I2C_ADDR, 0x0100, 0x00)) return;
+    vTaskDelay(pdMS_TO_TICKS(75)); // Wait for the final frame boundary.
+    s_csi_hw_active = false;
+    s_cam.streaming_live = false;
+    s_cam.fps = 0.0f;
+    s_motion_score = 0.0f;
+}
+
 static void csi_worker_task(void* arg) {
     (void)arg;
     uint32_t last_frame_ms     = millis();
@@ -1238,6 +1239,7 @@ static void csi_worker_task(void* arg) {
     uint32_t last_isr_adv_ms   = millis();
     uint32_t last_ae_ms        = 0;
     bool recording             = false;
+    int64_t nextUsbUs = 0;
 
     while (true) {
         // Give the camera priority over the card worker during Capture.
@@ -1247,22 +1249,32 @@ static void csi_worker_task(void* arg) {
             recording = active;
             vTaskPrioritySet(nullptr, recording ? 2 : 1);
         }
+        // A USB frame does not need a CSI interrupt. Stop the onboard sensor
+        // after the first decoded frame. Resume it if the USB stream stalls.
+        if (recording) {
+            const int64_t now = esp_timer_get_time();
+            if (now >= nextUsbUs && accessories::videoInput(s_raw_buf)) {
+                const int period = capture::needsFastExposure() ? 33333 : 66667;
+                nextUsbUs = now - nextUsbUs >= period ? now + period : nextUsbUs + period;
+                s_cam.raw_rgb565 = nullptr;
+                capture::camera(s_raw_buf, nullptr, 0x80);
+                pause_csi_stream();
+                s_motion_score = capture::live().motion;
+                s_diag.motion_pct = s_motion_score;
+            }
+            if (accessories::usingCamera()) {
+                vTaskDelay(pdMS_TO_TICKS(4));
+                continue;
+            }
+        }
+        nextUsbUs = 0;
         /* Keep index 3 == TAB5_SCREEN_CAMERA so CSI gating stays rock-solid */
         bool on_cam_screen = ((int)ui_get_active_screen() == 3);
         bool oneshot_req   = (s_oneshot_warmup_frames > 0);
         bool want_active   = on_cam_screen || oneshot_req || recording;
 
         if (!want_active) {
-            /* Put SC2356 into frame-synchronized LP-11 standby (0x0100=0x00) outside Camera screen:
-             * 0 bytes/sec MIPI-CSI traffic, 0 DW_GDMA interrupts, 0.0 MB/s PSRAM CSI bandwidth! */
-            if (s_csi_hw_active) {
-                sccb_write_reg16(SC2356_I2C_ADDR, 0x0100, 0x00);
-                vTaskDelay(pdMS_TO_TICKS(75)); /* Allow final VSYNC frame boundary to complete cleanly */
-                s_csi_hw_active      = false;
-                s_cam.streaming_live = false;
-                s_cam.fps            = 0.0f;
-                s_motion_score       = 0.0f;
-            }
+            pause_csi_stream();
             if (s_filter_dirty && s_cam.raw_rgb565 == s_raw_buf && s_cam.available) {
                 s_filter_dirty = false;
                 apply_camera_filter(s_cam.active_filter);
@@ -1413,6 +1425,7 @@ void hal_camera_init(void) {
     build_luts();
 
     size_t buf_bytes = (size_t)TAB5_CAM_PREVIEW_W * (size_t)TAB5_CAM_PREVIEW_H * sizeof(uint16_t);
+    s_color_seen = (uint8_t*)heap_caps_malloc(colorBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_raw_buf      = (uint16_t*)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_filtered_buf = (uint16_t*)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_preview_next = (uint16_t*)heap_caps_malloc(buf_bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

@@ -46,12 +46,14 @@ void usbAccessories(const tab5_touch_state_t* t, bool full) {
     const auto usb = accessories::status();
     const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H) / 2 - 295;
     const UiRect back = rect(x + 488, y + 13, 144, 64);
+    const UiRect test = rect(x + 302, y + 13, 174, 64);
     const UiRect power = rect(x + 24, y + 92, 608, 80);
     const UiRect camera = rect(x + 24, y + 182, 608, 80);
     const UiRect mic = rect(x + 24, y + 272, 608, 80);
     const UiRect drive = rect(x + 24, y + 362, 608, 80);
     if (!usb.starting) {
         if (ui_rect_tapped(back, t)) { open_panel(TracePanel::Options); return; }
+        if (usb.hasCamera && ui_rect_tapped(test, t)) accessories::request(Action::TestCamera);
         if (ui_rect_tapped(power, t)) accessories::request(Action::Power);
         if (ui_rect_tapped(camera, t)) accessories::request(Action::Camera);
         if (ui_rect_tapped(mic, t)) accessories::request(Action::Microphone);
@@ -64,6 +66,7 @@ void usbAccessories(const tab5_touch_state_t* t, bool full) {
     bm_fill_rect(x, y, 656, 590, g_pal.bg_panel);
     bm_fill_rect(x, y, 656, 3, g_pal.primary);
     text(x + 24, y + 45, "USB ACCESSORIES", g_pal.text_primary, BM_FONT_24);
+    if (usb.hasCamera && !usb.starting) ui_draw_pill(test, "Test camera", g_pal.primary, true, BM_FONT_18);
     if (!usb.starting) ui_draw_pill(back, "Back", g_pal.primary, false, BM_FONT_18);
     auto row = [&](UiRect r, TraceIcon icon, const char* title, const char* hint, const char* value, bool on) {
         bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
@@ -77,7 +80,9 @@ void usbAccessories(const tab5_touch_state_t* t, bool full) {
     row(mic, TraceIcon::Mic, "Microphone", usb.audio, usb.microphone ? "Use USB" : "Built-in", usb.microphone);
     row(drive, TraceIcon::Card, "Copy latest session", usb.storage,
         usb.copying ? "Copying" : usb.drive ? "Copy" : "No drive", usb.drive && !usb.copying);
-    if (usb.copying) {
+    if (usb.testing) {
+        text(x + 24, y + 482, "Testing USB video. The Tab5 saves no images.", g_pal.primary);
+    } else if (usb.copying) {
         text(x + 24, y + 482, "Keep the drive connected until the copy ends.", g_pal.amber);
     } else if (usb.result[0]) {
         text(x + 24, y + 482, usb.result, g_pal.primary);
@@ -420,8 +425,12 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
     static uint16_t sources;
     static bool loading, mediaFull, savingFrames, lastCard, lastDim;
     static char lastError[sizeof(state.error)];
+    static bool hadUsbCamera, hadUsbMic;
+    const bool usbCamera = armed && accessories::usingCamera();
+    const bool usbMic = armed && accessories::usingMic();
     const int sessions = capture::sessionCount();
-    const bool changed = full || phase != state.phase || loading != state.loading || count != sessions ||
+    const bool changed = full || usbCamera != hadUsbCamera || usbMic != hadUsbMic ||
+                         phase != state.phase || loading != state.loading || count != sessions ||
                          mediaFull != state.mediaFull || savingFrames != state.motionFrames ||
                          card != lastCard || dimmed != lastDim ||
                          strncmp(lastError, state.error, sizeof(lastError)) != 0;
@@ -467,6 +476,8 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         return;
     }
     if (!changed) return;
+    hadUsbCamera = usbCamera;
+    hadUsbMic = usbMic;
     phase = state.phase;
     count = sessions;
     loading = state.loading;
@@ -506,11 +517,11 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             text(x + w, y + 280, buf, fg, BM_FONT_18, BM_ALIGN_MID_RIGHT);
         }
         if (state.mediaFull) text(x, y + 317, "Low space. Saving readings only.", g_pal.amber);
-        else if (!state.temporary && phase == capture::Phase::Running) {
-            const bool camera = accessories::usingCamera(), mic = accessories::usingMic();
-            if (camera || mic) text(x, y + 317, camera && mic ? "USB camera and mic" :
-                                    camera ? "USB camera" : "USB microphone", accent);
-            else if (savingFrames) text(x, y + 317, motionMode, accent);
+        else if (phase == capture::Phase::Running && (usbCamera || usbMic)) {
+            text(x, y + 317, usbCamera && usbMic ? "USB camera and mic" :
+                 usbCamera ? "USB camera" : "USB microphone", accent);
+        } else if (!state.temporary && phase == capture::Phase::Running) {
+            if (savingFrames) text(x, y + 317, motionMode, accent);
             else if (selected.motionFrames) text(x, y + 317, "Motion frames unavailable", g_pal.amber);
         }
         const bool saving = phase == capture::Phase::Stopping;

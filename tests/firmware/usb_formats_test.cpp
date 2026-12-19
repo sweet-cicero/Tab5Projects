@@ -21,6 +21,10 @@ int main() {
             assert(frames == 16000 && !converter.phase);
         }
     }
+    const uint8_t jpeg[] = {0xff, 0xd8, 7, 8, 0xff, 0xd9, 0, 0xff};
+    assert(jpegLength(jpeg, sizeof jpeg) == 6 && jpegLength(jpeg, 6) == 6);
+    assert(!jpegLength(jpeg, 5) && !jpegLength(jpeg, 0));
+    assert(!jpegLength(jpeg + 1, 5));
     assert(videoScore(641, 480, false) < 0 && videoScore(1920, 1080, true) < 0);
     assert(videoScore(640, 360, true) > videoScore(640, 480, true));
     assert(videoScore(320, 240, false) > 0);

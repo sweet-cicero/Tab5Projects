@@ -12,6 +12,7 @@
 
 #include "hal_internal.h"
 #include "tab5_capture.h"
+#include "tab5_accessories.h"
 #include "tab5_fft.h"
 #include "tab5_usb_transfer.h"
 #include "ui_common.h"
@@ -886,7 +887,8 @@ static uint32_t stream_microphone(bool* io_mic_running, uint32_t target_samples)
             vTaskDelay(pdMS_TO_TICKS(2));
         }
 
-        const int16_t* src = s_rec_pp[slot];
+        int16_t* src = s_rec_pp[slot];
+        if (!manual && capture::active()) accessories::audioInput(src, frames);
         ingest_stereo_mic_frames(src, frames);
         if (manual && !capture::active()) {
             uint32_t count = target_samples - written;

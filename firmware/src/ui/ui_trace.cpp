@@ -1,3 +1,4 @@
+#include "tab5_accessories.h"
 #include "ui_trace.h"
 #include "ui_plots.h"
 #include "ui_review.h"
@@ -40,10 +41,60 @@ void open_panel(TracePanel next) {
     if (!capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
 }
 
+void usbAccessories(const tab5_touch_state_t* t, bool full) {
+    using accessories::Action;
+    const auto usb = accessories::status();
+    const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H) / 2 - 295;
+    const UiRect back = rect(x + 488, y + 13, 144, 64);
+    const UiRect power = rect(x + 24, y + 92, 608, 80);
+    const UiRect camera = rect(x + 24, y + 182, 608, 80);
+    const UiRect mic = rect(x + 24, y + 272, 608, 80);
+    const UiRect drive = rect(x + 24, y + 362, 608, 80);
+    if (!usb.starting) {
+        if (ui_rect_tapped(back, t)) { open_panel(TracePanel::Options); return; }
+        if (ui_rect_tapped(power, t)) accessories::request(Action::Power);
+        if (ui_rect_tapped(camera, t)) accessories::request(Action::Camera);
+        if (ui_rect_tapped(mic, t)) accessories::request(Action::Microphone);
+        if (usb.drive && ui_rect_tapped(drive, t)) accessories::request(Action::Export);
+    }
+    static uint32_t updated;
+    const auto now = tab5_hal_millis();
+    if (!full && now - updated < 250) return;
+    updated = now;
+    bm_fill_rect(x, y, 656, 590, g_pal.bg_panel);
+    bm_fill_rect(x, y, 656, 3, g_pal.primary);
+    text(x + 24, y + 45, "USB ACCESSORIES", g_pal.text_primary, BM_FONT_24);
+    if (!usb.starting) ui_draw_pill(back, "Back", g_pal.primary, false, BM_FONT_18);
+    auto row = [&](UiRect r, TraceIcon icon, const char* title, const char* hint, const char* value, bool on) {
+        bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
+        ui_trace_icon(icon, r.x + 34, r.y + 40, g_pal.primary, g_pal.bg_inset);
+        text(r.x + 66, r.y + 24, title, g_pal.text_primary, BM_FONT_24);
+        text(r.x + 66, r.y + 57, hint, g_pal.text_muted);
+        ui_draw_pill(rect(r.x + 463, r.y + 12, 133, 56), value, g_pal.primary, on, BM_FONT_18);
+    };
+    row(power, TraceIcon::Power, "USB-A power", usb.host, usb.powered ? "On" : "Off", usb.powered);
+    row(camera, TraceIcon::Camera, "Camera", usb.video, usb.camera ? "Use USB" : "Built-in", usb.camera);
+    row(mic, TraceIcon::Mic, "Microphone", usb.audio, usb.microphone ? "Use USB" : "Built-in", usb.microphone);
+    row(drive, TraceIcon::Card, "Copy latest session", usb.storage,
+        usb.copying ? "Copying" : usb.drive ? "Copy" : "No drive", usb.drive && !usb.copying);
+    if (usb.copying) {
+        text(x + 24, y + 482, "Keep the drive connected until the copy ends.", g_pal.amber);
+    } else if (usb.result[0]) {
+        text(x + 24, y + 482, usb.result, g_pal.primary);
+    } else {
+        text(x + 24, y + 482, "Arm all sensors uses each available USB input.", g_pal.text_primary);
+    }
+    text(x + 24, y + 520, "If USB fails, capture uses the built-in input.", g_pal.text_muted);
+    text(x + 24, y + 555, "USB settings apply now and reset at restart.", g_pal.text_muted);
+    tab5_fb_mark_dirty(x, y, 656, 590);
+}
+
 void settings(const tab5_touch_state_t* t, bool full) {
     const bool timer = panel == TracePanel::Timer;
     const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H) / 2 - 272;
     const UiRect cancel = rect(x + 24, y + 442, 296, 76), apply = rect(x + 336, y + 442, 296, 76);
+    const UiRect usb = rect(x + 353, y + 16, 279, 64);
+    if (!timer && ui_rect_tapped(usb, t)) { open_panel(TracePanel::Accessories); return; }
     const bool save = ui_rect_tapped(apply, t);
     if (ui_rect_tapped(cancel, t) || (save && (timer || capture::setOptions(draftOptions)))) {
         if (save && timer) minutes = draft;
@@ -55,6 +106,7 @@ void settings(const tab5_touch_state_t* t, bool full) {
         bm_fill_rect(x, y, 656, 544, g_pal.bg_panel);
         bm_fill_rect(x, y, 656, 3, g_pal.primary);
         text(x + 24, y + 50, timer ? "SET TIMER" : "CAPTURE OPTIONS", g_pal.text_primary, BM_FONT_24);
+        if (!timer) button(usb, "USB accessories", false, TraceIcon::Port);
         text(x + 24, y + 95,
              timer ? "Choose a time from 1 minute to 24 hours." : "Ask everyone before you save photos or sound.",
              g_pal.text_muted);
@@ -455,7 +507,10 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         }
         if (state.mediaFull) text(x, y + 317, "Low space. Saving readings only.", g_pal.amber);
         else if (!state.temporary && phase == capture::Phase::Running) {
-            if (savingFrames) text(x, y + 317, motionMode, accent);
+            const bool camera = accessories::usingCamera(), mic = accessories::usingMic();
+            if (camera || mic) text(x, y + 317, camera && mic ? "USB camera and mic" :
+                                    camera ? "USB camera" : "USB microphone", accent);
+            else if (savingFrames) text(x, y + 317, motionMode, accent);
             else if (selected.motionFrames) text(x, y + 317, "Motion frames unavailable", g_pal.amber);
         }
         const bool saving = phase == capture::Phase::Stopping;
@@ -551,6 +606,9 @@ void ui_trace_frame(const tab5_touch_state_t* touch, bool full) {
     case TracePanel::Timer:
     case TracePanel::Options:
         settings(touch, full);
+        break;
+    case TracePanel::Accessories:
+        usbAccessories(touch, full);
         break;
     case TracePanel::Limits:
         alertLimits(touch, full);

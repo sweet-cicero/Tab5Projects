@@ -50,3 +50,15 @@ env.BuildSources(
     str(fatfs),
     src_filter=["+<diskio/*.c>", "+<port/freertos/ffsystem.c>", "+<vfs/*.c>"],
 )
+
+# Compile the USB disk driver against the same exFAT headers as the SD card.
+usb = Path(env.subst("$PROJECT_DIR")) / "vendor/esp-usb"
+env.Append(CPPPATH=[str(usb / d) for d in (
+    "msc/include", "msc/private_include", "msc/include/esp_private", "uac/include")])
+env.Append(CPPDEFINES=[
+    ("USB_HOST_UAC_VER_MAJOR", 1), ("USB_HOST_UAC_VER_MINOR", 5), ("USB_HOST_UAC_VER_PATCH", 1),
+    ("CONFIG_UAC_DEV_ADDR_LIST_MAX", 6), ("CONFIG_UAC_FREQ_NUM_MAX", 8),
+    ("CONFIG_UAC_NUM_ISOC_URBS", 3), ("CONFIG_UAC_NUM_PACKETS_PER_URB", 3),
+    ("CONFIG_UAC_RINGBUF_SAFE_DELETE_WAITING_MS", 50),
+])
+env.BuildSources("$BUILD_DIR/usb-classes", str(usb))

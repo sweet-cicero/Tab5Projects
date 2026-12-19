@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
     (build / "M5Unified.h").touch()
     (build / "M5GFX.h").write_text("class M5GFX; class M5Canvas;\n")
     ui = firmware / "src/ui"
-    for test in ("serial_test", "camera_test", "camera_rate_test", "camera_photo_test", "capture_test", "media_test",
+    for test in ("usb_formats_test", "serial_test", "camera_test", "camera_rate_test", "camera_photo_test", "capture_test", "media_test",
                  "write_test", "delete_test", "timer_test", "tof_test", "thermal_test", "port_log_test", "review_test",
                  "audio_clip_test", "motion_clip_test", "stream_test", "options_test", "audit_fixes_test",
                  "audio_sync_test", "rf_baseline_test", "rf_scheduler_test", "rf_ui_test", "orientation_test",

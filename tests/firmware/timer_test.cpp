@@ -419,6 +419,12 @@ static void checkLimits(bool portrait) {
     const int limitsX = portrait ? 522 : 1140;
     tap(portrait ? 198 : 950, optionsY);
     assert(ui_trace_panel() == TracePanel::Options);
+    tapLabel("USB accessories");
+    assert(ui_trace_panel() == TracePanel::Accessories);
+    assert(labels.count("USB-A power") && labels.count("Copy latest session"));
+    assert(labels.count("Camera") && labels.count("Microphone"));
+    tapLabel("Back");
+    assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("Save motion frames"));
     assert(labels.count("15 fps") && labels.count("30 fps"));
     assert(!savedChoices.bright30 && !savedChoices.fahrenheit);

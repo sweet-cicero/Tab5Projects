@@ -12,6 +12,7 @@
 #include "camera_rate.h"
 #include "camera_trail.h"
 #include "tab5_capture.h"
+#include "tab5_accessories.h"
 #include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include <Arduino.h>
@@ -827,6 +828,19 @@ static bool process_latest_csi_frame(bool run_ae) {
 
     const auto angle = tab5_display_get_orientation();
     if (capture::active()) {
+        bool usbFrame = accessories::videoInput(s_raw_buf);
+        if (usbFrame || accessories::usingCamera()) {
+            s_cam.raw_rgb565 = nullptr;
+            if (usbFrame) {
+                capture::camera(s_raw_buf, nullptr, 0x80);
+                s_motion_score = capture::live().motion;
+                s_diag.motion_pct = s_motion_score;
+            }
+            portENTER_CRITICAL(&s_csi_mux);
+            s_proc_idx = -1;
+            portEXIT_CRITICAL(&s_csi_mux);
+            return usbFrame;
+        }
         const bool photo = capture::needsPhoto();
         const bool motion = capture::needsMotionFrame();
         if (photo || motion) build_color_tables();

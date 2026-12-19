@@ -404,7 +404,7 @@ bool                          tab5_rtc_set_time(const tab5_rtc_time_t* new_time)
 const tab5_storage_state_t*   tab5_storage_get_state(void);
 bool                          tab5_storage_remount_sd(void);
 const tab5_expansion_state_t* tab5_expansion_get_state(void);
-void                          tab5_usb_host_set_5v(bool enable);
+bool                          tab5_usb_host_set_5v(bool enable);
 void                          tab5_ext_set_5v(bool enable);
 void                          tab5_grove_set_pin_mode(uint8_t gpio_53_or_54, bool is_output);
 void                          tab5_grove_write_pin(uint8_t gpio_53_or_54, bool high);

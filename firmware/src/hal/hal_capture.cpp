@@ -1,4 +1,5 @@
 #include "tab5_capture.h"
+#include "tab5_accessories.h"
 #include "camera_source.h"
 #include "motion_clip.h"
 #include "grove_tof.h"
@@ -3260,6 +3261,7 @@ void init() {
 }
 
 static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames, bool temporary) {
+    if (accessories::copying()) return false;
     {
         Guard lock;
         if (state.loading || busy.load()) return false;

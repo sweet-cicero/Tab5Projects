@@ -25,6 +25,35 @@ The [Tab5 firmware](firmware) boots with the three-second **Ice Cut** title and 
 
 If the battery supplies power and its estimated level reaches 2% or less, the Tab5 stops capture and saves the session automatically. The Tab5 checks battery current every half second. A weak external supply can still let the battery discharge. The memory-only test does not save files.
 
+### Connect a USB-A accessory
+
+1. Open **Home → Options → USB accessories**.
+2. Turn on **USB-A power** and connect an accessory.
+3. Check the camera or microphone row for a compatible format.
+4. Select **Use USB** or **Built-in** for each input.
+5. Tap **Back**. Check your capture options and tap **Apply**.
+6. Tap **Arm all sensors**. Check the capture screen for the active USB input.
+
+USB settings take effect immediately. A restart turns USB-A power off and resets both input selections to **Use USB**.
+Each USB input replaces the corresponding built-in input during capture. The live tools use the built-in inputs.
+If the USB stream stops, capture can use the built-in input again. Check **Review → Findings** for the usual photos, motion clips, sound clips, and spectrum.
+
+| Accessory | Formats to look for |
+| --- | --- |
+| Webcam, infrared camera, or thermal camera | USB Video Class (UVC) with MJPEG or YUY2. The firmware selects a mode near 640 × 360, up to 1280 × 720. |
+| Microphone or webcam microphone | USB Audio Class 1.0 (UAC1) with 16-bit PCM. Use mono or stereo at 16, 32, 44.1, or 48 kHz. |
+| Flash drive | USB Mass Storage Class (MSC) with FAT32 or exFAT. |
+
+The USB camera runs at its default frame rate for the selected mode. The capture rate and available USB bandwidth can limit the recorded rate.
+Thermal video supplies pictures only. For measured temperatures, use a supported Port A sensor.
+The firmware converts USB audio to 16 kHz. A mono microphone supplies the same signal to both channels.
+A device count confirms detection only. Test the accessory before a hunt. We have not verified physical USB accessories with this build.
+
+To copy the latest saved session, connect a flash drive and tap **Copy** in **USB accessories**.
+Keep the drive and microSD card connected until the screen confirms completion.
+The Tab5 copies one session folder to `GT` on the drive. It keeps the original on the card.
+It does not format the drive or replace an existing session. If a copy fails, check the drive for a partial `.TMP` folder.
+
 ### Select a temperature unit
 
 On the Tab5, open **Home → Options**. Under **Temperature**, select **Celsius** (default) or **Fahrenheit**. Tap **Apply**. The Tab5 keeps the setting after a restart. It applies to live readings and previous findings. The card stores Celsius values in either mode. The U028 drop threshold stays at 3 °C (5.4 °F).
@@ -170,6 +199,8 @@ While Capture is idle, send `!GT` followed by a command on its own line (single 
 
 | Serial Command | Action |
 | :--- | :--- |
+| `!GTU` | Toggle USB-A host power while capture is idle. |
+| `!GTI` | Show USB-A power, device count, and input formats. |
 | `!GT6` | Open **Home** (`Trace View`) |
 | `!GT0` .. `!GT5` | Open **PKE Meter** (`0`), **EVP Lab** (`1`), **Music Box** (`2`), **Trap Cam** (`3`), **RF & Drain** (`4`), or **Port A** (`5`, optional add-ons & `Bench sim`) |
 | `!GTR` | Cycle display orientation (`0` Portrait `720×1280` → `1` Landscape `1280×720` → `2` Inv. Portrait → `3` Inv. Landscape) |

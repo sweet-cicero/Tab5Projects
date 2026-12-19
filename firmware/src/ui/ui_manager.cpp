@@ -1,3 +1,4 @@
+#include "tab5_accessories.h"
 #include "ui_common.h"
 #include "ui_trace.h"
 #include "ui_help.h"
@@ -66,7 +67,7 @@ void ui_request_full_redraw(void) {
 }
 
 static bool nav_locked(void) {
-    return capture::active() || capture::status().loading ||
+    return accessories::copying() || capture::active() || capture::status().loading ||
            (ui_trace_panel() == TracePanel::Review && ui_review_busy());
 }
 
@@ -334,6 +335,7 @@ static void header(bool full) {
             const char* title = s_active_screen != TAB5_SCREEN_TRACE ? short_names[s_active_screen + 1]
                                 : panel == TracePanel::Review        ? "REVIEW"
                                 : panel == TracePanel::Timer         ? "TIMER"
+                                : panel == TracePanel::Accessories   ? "USB-A"
                                 : panel == TracePanel::Limits        ? "ALERT LIMITS"
                                                                      : "OPTIONS";
             bm_draw_string(165, 38, title, fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);

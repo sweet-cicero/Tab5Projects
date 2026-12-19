@@ -7,7 +7,9 @@ import subprocess
 
 firmware = Path(__file__).resolve().parents[2] / "firmware"
 elf = firmware / ".pio/build/m5stack-tab5/firmware.elf"
-tools = Path.home() / ".platformio/packages/toolchain-riscv32-esp/bin"
+tools = firmware / ".pio/packages/toolchain-riscv32-esp/bin"
+if not tools.is_dir():
+    tools = Path.home() / ".platformio/packages/toolchain-riscv32-esp/bin"
 objdump = "riscv32-esp-elf-objdump"
 source = (firmware / "src/hal/hal_capture.cpp").read_text()
 budget = int(re.search(r'xTaskCreatePinnedToCore\(worker, "tab5_card", (\d+),', source)[1])

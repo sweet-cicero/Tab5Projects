@@ -561,13 +561,15 @@ extern "C" const tab5_expansion_state_t* tab5_expansion_get_state(void) {
     return &s_exp;
 }
 
-extern "C" void tab5_usb_host_set_5v(bool enable) {
+extern "C" bool tab5_usb_host_set_5v(bool enable) {
+    hal_i2c_lock();
+    const bool ok = M5.Power.setExtOutput(enable, m5::ext_USB);
+    hal_i2c_unlock();
+    if (!ok) return false;
     s_exp.usb_host_5v_enabled = enable;
     snprintf(s_exp.usb_status_str, sizeof(s_exp.usb_status_str),
              enable ? "USB-A 5V VBUS ON (Ready)" : "USB-A 5V VBUS Standby");
-    hal_i2c_lock();
-    M5.Power.setExtOutput(enable, m5::ext_USB);
-    hal_i2c_unlock();
+    return true;
 }
 
 extern "C" void tab5_ext_set_5v(bool enable) {

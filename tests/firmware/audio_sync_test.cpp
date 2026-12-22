@@ -175,7 +175,7 @@ int main() {
     Finding f0{}, f1{};
     assert(findingCount() == 2 && finding(0, f0) && finding(1, f1));
     assert(f0.at == 3 && f0.trail && f0.audio);
-    assert(f1.at == 11 && f1.sources == Wifi && !f1.trail && !f1.audio);
+    assert(f1.at == 11 && (f1.sources & Wifi) && !f1.trail && !f1.audio);
     assert(replay(0, clip) == ReplayState::Ready && clip.steps == 240); // 16.000s
     Media audio3{};
     assert(requestMedia(3, true));

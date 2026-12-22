@@ -1,6 +1,9 @@
 #pragma once
 #include <chrono>
 #include <cassert>
+#include <map>
+#include <string>
+#include <vector>
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -10,11 +13,22 @@
 struct Preferences {
     static inline uint8_t stored[32];
     static inline size_t length;
+    static inline std::map<std::string, std::vector<uint8_t>> blobs;
     static inline bool writable = true;
     static inline uint8_t media;
     static inline bool hasMedia, failMediaWrite;
     static inline unsigned mediaWrites;
-    bool begin(const char *, bool readOnly) { return readOnly ? length != 0 || hasMedia : writable; }
+    static void clearAll() {
+        blobs.clear();
+        length = 0;
+        memset(stored, 0, sizeof(stored));
+        media = 0;
+        hasMedia = false;
+        mediaWrites = 0;
+        writable = true;
+        failMediaWrite = false;
+    }
+    bool begin(const char *, bool readOnly) { return readOnly ? (length != 0 || hasMedia || !blobs.empty()) : writable; }
     uint8_t getUChar(const char *key, uint8_t fallback) {
         assert(!strcmp(key, "media1"));
         return hasMedia ? media : fallback;
@@ -27,15 +41,23 @@ struct Preferences {
         hasMedia = true;
         return sizeof(media);
     }
-    size_t getBytes(const char *, void *dest, size_t n) {
-        if (n < length) return 0;
-        memcpy(dest, stored, length);
-        return length;
+    size_t getBytes(const char *key, void *dest, size_t n) {
+        if (!key) return 0;
+        auto it = blobs.find(key);
+        if (it == blobs.end()) return 0;
+        if (n < it->second.size()) return 0;
+        memcpy(dest, it->second.data(), it->second.size());
+        return it->second.size();
     }
-    size_t putBytes(const char *, const void *data, size_t n) {
-        if (!writable || n > sizeof(stored)) return 0;
-        memcpy(stored, data, n);
-        return length = n;
+    size_t putBytes(const char *key, const void *data, size_t n) {
+        if (!writable || !key || !data || n == 0) return 0;
+        const auto *bytes = static_cast<const uint8_t *>(data);
+        blobs[key] = std::vector<uint8_t>(bytes, bytes + n);
+        if (!strcmp(key, "limits1") && n <= sizeof(stored)) {
+            memcpy(stored, data, n);
+            length = n;
+        }
+        return n;
     }
     void end() {}
 };
@@ -48,6 +70,7 @@ struct Card {
     uint64_t card_sig = 0xC0FFEE01u;     // Identity of the physically inserted card.
     uint64_t mounted_sig = 0xC0FFEE01u;  // Identity of the card the file system was mounted on.
     uint32_t card_session = 1;           // Changes only when a different card is detected.
+    uint32_t epoch = 1;
     uint64_t totalBytes() { return card_present ? free : 0; }
     uint64_t usedBytes() { return 0; }
 } SD_MMC;
@@ -58,8 +81,8 @@ void hal_storage_sync_init() {}
 void hal_storage_io_lock() {}
 void hal_storage_io_lock_usb() {}
 void hal_storage_io_unlock() {}
-uint32_t hal_storage_get_epoch() { return 1; }
-void hal_storage_bump_epoch() {}
+uint32_t hal_storage_get_epoch() { return SD_MMC.epoch; }
+void hal_storage_bump_epoch() { ++SD_MMC.epoch; }
 void hal_usb_release_sd_handle_locked() {}
 void hal_usb_notify_capture_start() {}
 void hal_storage_mark_unmounted() {
@@ -116,6 +139,10 @@ tab5_rtc_time_t *tab5_rtc_get_time() {
     return &rtc;
 }
 void tab5_wireless_trigger_full_scan() {}
+static inline unsigned g_emf_tare_calls = 0;
+static inline bool g_usb_transfer_active = false;
+extern "C" void tab5_grove_ghost_tare_emf(void) { ++g_emf_tare_calls; }
+extern "C" bool tab5_usb_diag_muted(void) { return g_usb_transfer_active; }
 using QueueHandle_t = int *;
 using SemaphoreHandle_t = int *;
 using portMUX_TYPE = int;

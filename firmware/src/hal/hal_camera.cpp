@@ -597,6 +597,7 @@ static void update_auto_exposure(uint8_t mean_lin_g) {
             sc2356_apply_exposure_gain(s_exposure, true);
         }
     }
+    capture::cameraExposure(s_exposure.lines, s_exposure.gain);
 }
 
 /* Downsample 640x360 RGB565 frame -> 160x90 RGB565 evidence thumbnail (~150 us) */
@@ -831,9 +832,11 @@ static bool process_latest_csi_frame(bool run_ae) {
     }
 
     const auto angle = tab5_display_get_orientation();
-    if (capture::active()) {
-        const bool photo = capture::needsPhoto();
-        const bool motion = capture::needsMotionFrame();
+    const bool on_cam_screen = ((int)ui_get_active_screen() == 3);
+    const bool bg_grid_mode = capture::active() || (capture::needsCameraActive() && !on_cam_screen);
+    if (bg_grid_mode) {
+        const bool photo = capture::active() && capture::needsPhoto();
+        const bool motion = capture::active() && capture::needsMotionFrame();
         if (photo || motion) build_color_tables();
         uint8_t levels[24 * 14];
         const CameraSamples samples(s_csi_raw[idx], angle, s_colors);
@@ -1271,7 +1274,7 @@ static void csi_worker_task(void* arg) {
         /* Keep index 3 == TAB5_SCREEN_CAMERA so CSI gating stays rock-solid */
         bool on_cam_screen = ((int)ui_get_active_screen() == 3);
         bool oneshot_req   = (s_oneshot_warmup_frames > 0);
-        bool want_active   = on_cam_screen || oneshot_req || recording;
+        bool want_active   = on_cam_screen || oneshot_req || recording || capture::needsCameraActive();
 
         if (!want_active) {
             pause_csi_stream();
@@ -1310,6 +1313,7 @@ static void csi_worker_task(void* arg) {
                 last_frame_ms        = millis();
                 last_isr_seen        = s_csi_isr_frames;
                 last_isr_adv_ms      = millis();
+                capture::cameraExposure(s_exposure.lines, s_exposure.gain);
             }
             vTaskDelay(pdMS_TO_TICKS(25));
             continue;

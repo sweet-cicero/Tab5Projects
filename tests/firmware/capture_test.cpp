@@ -88,19 +88,21 @@ void checkReplay() {
 }
 static void checkSensorWaits() {
     SensorWaits waits;
-    assert(!waits.filter(Sound, 2, 8, false, false));
-    assert(waits.filter(Ble, 3, 8, false, false) == Ble);
-    assert(waits.filter(Ble | Sound | Wifi, 4, 8, false, false) == (Sound | Wifi));
-    assert(waits.filter(Sound | Vibration, 5, 8, false, false) == Vibration);
-    assert(waits.filter(Motion | Emf | Thermal, 6, 8, false, false) == (Motion | Emf | Thermal));
-    assert(waits.filter(Distance | Ncir | Motion, 7, 8, false, false) == (Distance | Ncir));
-    assert(waits.filter(Ncir, 8, 8, true, false) == Ncir);
-    assert(!waits.filter(511, 10, 8, false, false));
-    assert(waits.filter(511, 11, 8, false, false) == Ble);
-    assert(waits.filter(511, 12, 8, false, false) == (Sound | Wifi));
+    assert(!waits.filter(Sound, 2, 8));
+    assert(waits.filter(Ble, 3, 8) == Ble);
+    assert(waits.filter(Ble | Sound | Wifi, 4, 8) == (Sound | Wifi));
+    assert(waits.filter(Sound | Vibration, 5, 8) == Vibration);
+    assert(waits.filter(Motion | Emf | Thermal, 6, 8) == (Motion | Emf | Thermal));
+    assert(waits.filter(Distance | Ncir | Motion, 7, 8) == (Distance | Ncir));
+    // Tier 1: Ncir cold drops and Motion color clips obey limits.interval (no bypass).
+    assert(!waits.filter(Ncir, 8, 8));
+    assert(!waits.filter(Motion, 8, 8));
+    assert(!waits.filter(511, 10, 8));
+    assert(waits.filter(511, 11, 8) == Ble);
+    assert(waits.filter(511, 12, 8) == (Sound | Wifi));
     SensorWaits fastest;
     for (unsigned second = 3; second < 60; ++second)
-        assert(fastest.filter(511, second, 1, false, false) == 511);
+        assert(fastest.filter(511, second, 1) == 511);
 }
 
 int main() {

@@ -1,5 +1,7 @@
 #include "tab5_capture.h"
+#include "tab5_baseline.h"
 #include "tab5_accessories.h"
+#include "tab5_usb_transfer.h"
 #include "camera_source.h"
 #include "motion_clip.h"
 #include "grove_tof.h"
@@ -144,7 +146,7 @@ bool pageQueued;
 MotionImage &motionImage(unsigned pos) {
     return motionImages[pos / CurrentReplay.steps][pos % CurrentReplay.steps];
 }
-enum class Command { Start, List, Open, Replay, Page, Media, Stars, Preview, Delete };
+enum class Command { Start, List, Open, Replay, Page, Media, Stars, Preview, Delete, DeleteAll };
 struct Request {
     Command command;
     uint32_t id;
@@ -173,13 +175,43 @@ int sessionTotal;
 Review *cache;
 Thresholds limits;
 Options savedOptions;
+RoomConfig savedRoom;
 // One key keeps the capture options together if power fails during a write.
 constexpr char OptionsKey[] = "media1";
+constexpr char RoomKey[] = "room1";
+constexpr char NotesKey[] = "notes1";
 constexpr uint8_t MotionBit = 1, PhotoBit = 2, SoundBit = 4, FastBit = 8, FahrenheitBit = 16;
 constexpr uint8_t optionBits(const Options &v) {
     return (v.motionFrames ? MotionBit : 0) | (v.photos ? PhotoBit : 0) | (v.soundClips ? SoundBit : 0) |
            (v.bright30 ? FastBit : 0) | (v.fahrenheit ? FahrenheitBit : 0);
 }
+struct PersistedRoom {
+    uint8_t version = 1;
+    uint8_t preset = uint8_t(RoomPreset::Normal);
+    uint16_t mutedMask = 0;
+    uint8_t flags = 3; // bit0=autoQuiet, bit1=learnOnArm
+    uint8_t reserved[3]{};
+};
+static constexpr int MaxSessionNotes = 16;
+struct PersistedNoteEntry {
+    uint32_t id = 0;
+    uint16_t floodGuardedMask = 0;
+    uint16_t autoAdjustedMask = 0;
+    uint16_t dominantSource = 0;
+    uint16_t reserved = 0;
+    uint32_t dominantCount = 0;
+    uint32_t totalFindings = 0;
+    int16_t  recommendedLimit = 0;
+    uint8_t  valid = 0;
+    uint8_t  pad = 0;
+};
+struct PersistedNotes {
+    uint8_t version = 1;
+    uint8_t head = 0;
+    uint16_t count = 0;
+    PersistedNoteEntry entries[MaxSessionNotes]{};
+};
+PersistedNotes savedNotes;
 std::atomic<uint32_t> legacyId;
 int loadedIndex = -1, loadingIndex = -1;
 unsigned loadedSlot;
@@ -195,6 +227,7 @@ uint32_t starsDirtyCard;
 // Card identity session that the Review cache was read from.
 std::atomic<uint32_t> reviewCard{0};
 DeleteOutcome deleteOutcome = DeleteOutcome::None;
+DeleteAllStatus deleteAllState{};
 uint64_t starsGeneration;
 uint8_t starsSnapshot[(Part + 7) / 8];
 DeletePreview prepared;
@@ -219,77 +252,109 @@ int64_t startUs;
 bool wantPhotos, wantAudio, overflow;
 Finding latest;
 uint32_t received[9];
-float gravity[3], ambient;
+float gravity[3];
 bool imuReady;
-float radioAnonBase[2];
-bool radioAnonReady[2];
-struct RadioPeer {
-    uint64_t id;
-    float base;
-    uint32_t seenMs;
-    uint8_t hits;
-};
-RadioPeer radioPeers[2][16];
 
-// Use three consecutive seconds to set a baseline. A gap can indicate a different sensor.
-struct PortLevel {
-    float base;
-    int seconds;
-    int missed;
-    bool triggered;
+// Tier 1/2/3 environmental baselining, 8 s rolling peak, Learn Room & Flood Guard state.
+baseline::SoundTracker soundTracker;
+baseline::VibrationTracker vibTracker;
+baseline::MotionTracker motionTracker;
+baseline::RfTracker rfTracker[2];
+baseline::RfTracker savedHomeRf[2];
+baseline::FloodGuard floodGuard;
+baseline::PeakWindow8s peak8s[ChCount];
+float sessionRoomMargin[ChCount]{};
+float pendingLearnMargin[ChCount]{};
+uint16_t sessionAutoAdjustedMask = 0;
+uint16_t pendingLearnAdjustedMask = 0;
+uint16_t activeMutedMask = 0;
+bool keepLearnedOnStart = false;
+bool preserveMotionBg = false;
+bool tabletMovedOnHome = false;
+bool canRestoreHomeRf = false;
+bool wifiEverSeen = false;
+bool bleEverSeen = false;
+float latestSoundExcess = 0.0f;
+bool camPreviewOn = false;
+uint32_t camPreviewUntilMs = 0;
+ArmedDiagnostics armedDiag{};
+uint8_t earlyHitCount[9]{};
 
-    bool check(float value, bool available, bool distance = false) {
-        if (!available) {
-            if (distance && seconds >= 3 && ++missed <= 2) return false;
-            *this = {};
-            return false;
-        }
-        missed = 0;
-        if (distance && seconds < 3 && value < 400) {
-            *this = {};
-            return false;
-        }
-        const float change = fabsf(value - base);
-        if (seconds < 3) {
-            if (change > (distance ? base * .1f : 1.f)) seconds = 0;
-            base += (value - base) / ++seconds;
-            return false;
-        }
-        if (triggered) {
-            if (distance ? value >= base * .9f : change <= 1.5f) triggered = false;
-            return false;
-        }
-        triggered = distance ? tripwireCrossed(lroundf(base), value) : change >= 3.f;
-        return triggered;
+struct LearnBuffers {
+    static constexpr size_t kMaxSound = 1500;
+    static constexpr size_t kMaxVib = 1600;
+    static constexpr size_t kMaxMotion = 640;
+    static constexpr size_t kMaxRf = 64;
+    float soundDb[kMaxSound];
+    float vibMg[kMaxVib];
+    float wifiExcess[kMaxRf];
+    float bleExcess[kMaxRf];
+    float scratch[kMaxVib];
+    uint8_t motionLevel[kMaxMotion];
+    uint8_t motionLight[kMaxMotion];
+    size_t soundCount = 0;
+    size_t vibCount = 0;
+    size_t motionCount = 0;
+    size_t wifiCount = 0;
+    size_t bleCount = 0;
+    void clearCounts() {
+        soundCount = vibCount = motionCount = wifiCount = bleCount = 0;
     }
 };
+LearnBuffers *learnBuf = nullptr;
+LearnStatus learnState{};
+uint32_t learnPhaseStartMs = 0;
+uint8_t learnWifiScans = 0;
+uint8_t learnBleScans = 0;
+bool learnWifiActive = false;
+bool learnBleActive = false;
 
+float effSoundLimitLocked() {
+    const bool useSession = busy.load() || learnState.phase == LearnPhase::Verdict;
+    return float(limits.sound) + (useSession ? (sessionRoomMargin[ChSound] + floodGuard.margin(0)) : 0.0f);
+}
+float effVibLimitLocked() {
+    const bool useSession = busy.load() || learnState.phase == LearnPhase::Verdict;
+    return float(limits.vibration) + (useSession ? (sessionRoomMargin[ChVibration] + floodGuard.margin(1)) : 0.0f);
+}
+float effMotionLimitLocked() {
+    const bool useSession = busy.load() || learnState.phase == LearnPhase::Verdict;
+    return float(limits.motion) + (useSession ? (sessionRoomMargin[ChMotion] + floodGuard.margin(2)) : 0.0f);
+}
+float effRadioLimitLocked(bool ble) {
+    const bool useSession = busy.load() || learnState.phase == LearnPhase::Verdict;
+    return float(limits.radio) + (useSession ? (sessionRoomMargin[ChRadio] + floodGuard.margin(ble ? 4 : 3)) : 0.0f);
+}
+
+// Use three consecutive seconds to set a baseline. Thermal/NCIR require 2 s dwell and adapt slowly when calm.
 struct PortLevels {
-    PortLevel cool, warm, spot, range;
-    bool emfTriggered = false, cold = false;
+    baseline::PortChannel cool, warm, spot, range;
+    baseline::PortNcirCold ncirCold;
+    bool emfTriggered = false;
 
-    bool check(Finding &row, float spotHighC) {
-        const bool lowChanged = cool.check(row.coolC, row.available & Thermal);
-        const bool highChanged = warm.check(row.warmC, row.available & Thermal);
+    void check(Finding &row, float spotHighC, float thermalMarginC = 0.0f,
+               float ncirMarginC = 0.0f, float emfMarginMg = 0.0f) {
+        const float thThresh = 3.0f + thermalMarginC;
+        const float ncThresh = 3.0f + ncirMarginC;
+        const float emfThresh = 25.0f + emfMarginMg;
+        const bool lowChanged = cool.check(row.coolC, (row.available & Thermal) != 0, false, thThresh);
+        const bool highChanged = warm.check(row.warmC, (row.available & Thermal) != 0, false, thThresh);
         if (lowChanged || highChanged) row.sources |= Thermal;
-        // A drop can follow a warm reading without a sample at the baseline.
+        // A drop can follow a warm reading without a sample at the baseline (2 s glitch dwell enforced).
         const bool ready = (row.available & Ncir) && spot.seconds >= 3;
-        if (!ready || row.spotC >= spot.base - 1.5f) cold = false;
-        const bool drop = ready && !cold && row.spotC <= spot.base - 3.f;
-        if (drop) cold = true;
+        const bool drop = ncirCold.check(row.spotC, ready, spot.base, ncThresh);
         if (!drop && spot.seconds && fabsf(spotHighC - spot.base) > fabsf(row.spotC - spot.base))
             row.spotC = spotHighC;
-        if (spot.check(row.spotC, row.available & Ncir) || drop) row.sources |= Ncir;
-        if (range.check(row.distanceMm, row.available & Distance, true)) row.sources |= Distance;
+        if (spot.check(row.spotC, (row.available & Ncir) != 0, false, ncThresh) || drop) row.sources |= Ncir;
+        if (range.check(row.distanceMm, (row.available & Distance) != 0, true)) row.sources |= Distance;
         if (!(row.available & Emf)) {
             emfTriggered = false;
         } else if (emfTriggered) {
-            if (row.emfMg < 15.f) emfTriggered = false;
-        } else if (row.emfMg >= 25.f) {
+            if (row.emfMg < emfThresh * 0.6f) emfTriggered = false;
+        } else if (row.emfMg >= emfThresh) {
             emfTriggered = true;
             row.sources |= Emf;
         }
-        return drop;
     }
 };
 
@@ -330,13 +395,280 @@ void publish(uint16_t mask, int index) {
     received[index] = millis();
 }
 
-void clearSensors() {
-    latest = {};
-    imuReady = false;
-    ambient = 0;
-    radioAnonBase[0] = radioAnonBase[1] = 0;
-    radioAnonReady[0] = radioAnonReady[1] = false;
-    memset(radioPeers, 0, sizeof(radioPeers));
+void clearSensors(bool preserveLearned = false) {
+    if (!preserveLearned) {
+        latest = {};
+        latestSoundExcess = 0.0f;
+        imuReady = false;
+        soundTracker.reset(millis(), 0u);
+        vibTracker.reset();
+        motionTracker.reset();
+        rfTracker[0].reset(false);
+        rfTracker[1].reset(true);
+        for (int i = 0; i < ChCount; ++i) {
+            sessionRoomMargin[i] = 0.0f;
+            peak8s[i].reset();
+        }
+        sessionAutoAdjustedMask = 0;
+    } else {
+        // Keep learned baselines & warm RF peers; apply any auto-quiet room margins.
+        for (int i = 0; i < ChCount; ++i) {
+            sessionRoomMargin[i] = pendingLearnMargin[i];
+        }
+        sessionAutoAdjustedMask = pendingLearnAdjustedMask;
+        soundTracker.dwell = 0;
+        vibTracker.recentMask = 0;
+        motionTracker.dwell = 0;
+    }
+    floodGuard.reset();
+    armedDiag = {};
+    memset(earlyHitCount, 0, sizeof(earlyHitCount));
+}
+
+bool saveNotesToNvsLocked(const PersistedNotes &notes) {
+    Preferences prefs;
+    if (!prefs.begin("ghosttrap", false)) return false;
+    const bool ok = prefs.putBytes(NotesKey, &notes, sizeof(notes)) == sizeof(notes);
+    prefs.end();
+    return ok;
+}
+
+void recordSessionNote(const SessionNote &note) {
+    if (!note.valid || !note.id || note.id == UINT32_MAX) return;
+    PersistedNotes copy;
+    {
+        Guard lock;
+        int slot = -1;
+        for (int i = 0; i < MaxSessionNotes; ++i) {
+            if (savedNotes.entries[i].valid && savedNotes.entries[i].id == note.id) {
+                slot = i;
+                break;
+            }
+        }
+        if (slot < 0) {
+            slot = savedNotes.head % MaxSessionNotes;
+            savedNotes.head = uint8_t((savedNotes.head + 1u) % MaxSessionNotes);
+            if (savedNotes.count < MaxSessionNotes) ++savedNotes.count;
+        }
+        PersistedNoteEntry &e = savedNotes.entries[slot];
+        e.id = note.id;
+        e.floodGuardedMask = note.floodGuardedMask;
+        e.autoAdjustedMask = note.autoAdjustedMask;
+        e.dominantSource = note.dominantSource;
+        e.dominantCount = note.dominantCount;
+        e.totalFindings = note.totalFindings;
+        e.recommendedLimit = int16_t(baseline::clampi(note.recommendedLimit, 0, INT16_MAX));
+        e.valid = 1;
+        copy = savedNotes;
+    }
+    saveNotesToNvsLocked(copy);
+}
+
+bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames,
+           bool temporary, bool keepLearned = false);
+
+void computeLearnVerdict() {
+    if (!learnBuf) return;
+    Thresholds curLimits;
+    RoomConfig curRoom;
+    bool armAfter = false;
+    float curWifiAllow = 4.5f, curBleAllow = 6.0f;
+    size_t sCount = 0, vCount = 0, mCount = 0, wCount = 0, bCount = 0;
+    {
+        Guard lock;
+        curLimits = limits;
+        curRoom = savedRoom;
+        armAfter = learnState.armAfter;
+        sCount = learnBuf->soundCount;
+        vCount = learnBuf->vibCount;
+        mCount = learnBuf->motionCount;
+        wCount = learnBuf->wifiCount;
+        bCount = learnBuf->bleCount;
+        curWifiAllow = rfTracker[0].lastAllowance;
+        curBleAllow = rfTracker[1].lastAllowance;
+    }
+
+    LearnChannelVerdict verdicts[ChCount]{};
+    Thresholds suggested = curLimits;
+    float newMargins[ChCount]{};
+    uint16_t adjustedMask = 0;
+
+    // 1. Sound verdict (exact median + MAD + residual excess after Tier 1 MAD margin).
+    float soundMed = 28.0f, soundMad = 0.5f;
+    if (sCount > 0u) {
+        verdicts[ChSound].sampled = true;
+        baseline::computeMedianAndMad(learnBuf->soundDb, learnBuf->scratch, sCount, soundMed, soundMad);
+        verdicts[ChSound].floor = soundMed;
+        const float madMargin = std::max(0.0f, baseline::SoundTracker::kMadScale * soundMad -
+                                               baseline::SoundTracker::kMadOffset);
+        // Measure residual trigger-equivalent peak (2-consecutive-block pair or strong spike - 3 dB).
+        float resPeak = 0.0f;
+        float prevEx = 0.0f;
+        for (size_t i = 0; i < sCount; ++i) {
+            const float ex = std::max(0.0f, (learnBuf->soundDb[i] - soundMed) - madMargin);
+            const float pairEx = std::min(prevEx, ex);
+            if (pairEx > resPeak) resPeak = pairEx;
+            const float strongEq = std::max(0.0f, ex - baseline::SoundTracker::kStrongExtraDb);
+            if (strongEq > resPeak) resPeak = strongEq;
+            prevEx = ex;
+        }
+        verdicts[ChSound].residualPeak = resPeak;
+        verdicts[ChSound].suggestedLimit = baseline::residualSuggestedLimit(
+            resPeak, curLimits.sound, 2, 1, MinThresholds.sound, MaxThresholds.sound, verdicts[ChSound].noisy);
+        suggested.sound = verdicts[ChSound].suggestedLimit;
+        if (verdicts[ChSound].suggestedLimit > curLimits.sound) {
+            newMargins[ChSound] = float(verdicts[ChSound].suggestedLimit - curLimits.sound);
+            adjustedMask |= Sound;
+        }
+    } else {
+        verdicts[ChSound].suggestedLimit = curLimits.sound;
+    }
+
+    // 2. Vibration verdict (p95 resting floor + residual 2-of-3 / sharp peak).
+    float vibFloor = 0.0f;
+    if (vCount > 0u) {
+        verdicts[ChVibration].sampled = true;
+        vibFloor = baseline::computePercentileCopy(learnBuf->vibMg, learnBuf->scratch, vCount, 0.95f);
+        verdicts[ChVibration].floor = vibFloor;
+        float resPeak = 0.0f;
+        float prev1 = 0.0f, prev2 = 0.0f;
+        for (size_t i = 0; i < vCount; ++i) {
+            const float above = std::max(0.0f, learnBuf->vibMg[i] - vibFloor);
+            // 2nd highest of last 3 samples (2-of-3 trigger equivalent).
+            float tri[3] = {prev2, prev1, above};
+            if (tri[0] > tri[1]) std::swap(tri[0], tri[1]);
+            if (tri[1] > tri[2]) std::swap(tri[1], tri[2]);
+            if (tri[0] > tri[1]) std::swap(tri[0], tri[1]);
+            if (tri[1] > resPeak) resPeak = tri[1];
+            const float sharpEq = std::max(0.0f, above - baseline::VibrationTracker::kSharpExtraMg);
+            if (sharpEq > resPeak) resPeak = sharpEq;
+            prev2 = prev1;
+            prev1 = above;
+        }
+        verdicts[ChVibration].residualPeak = resPeak;
+        verdicts[ChVibration].suggestedLimit = baseline::residualSuggestedLimit(
+            resPeak, curLimits.vibration, 10, 5, MinThresholds.vibration, MaxThresholds.vibration,
+            verdicts[ChVibration].noisy);
+        suggested.vibration = verdicts[ChVibration].suggestedLimit;
+        if (verdicts[ChVibration].suggestedLimit > curLimits.vibration) {
+            newMargins[ChVibration] = float(verdicts[ChVibration].suggestedLimit - curLimits.vibration);
+            adjustedMask |= Vibration;
+        }
+    } else {
+        verdicts[ChVibration].suggestedLimit = curLimits.vibration;
+    }
+
+    // 3. Motion verdict (p95 noise floor + dark check + residual 2-frame pair peak).
+    float motionFloor = 0.0f;
+    if (mCount > 0u) {
+        verdicts[ChMotion].sampled = true;
+        for (size_t i = 0; i < mCount; ++i) learnBuf->scratch[i] = float(learnBuf->motionLight[i]);
+        std::sort(learnBuf->scratch, learnBuf->scratch + mCount);
+        const float medLight = baseline::sortedPercentile(learnBuf->scratch, mCount, 0.5f);
+        verdicts[ChMotion].tooDark = (medLight < 8.0f);
+
+        for (size_t i = 0; i < mCount; ++i) learnBuf->scratch[i] = float(learnBuf->motionLevel[i]);
+        std::sort(learnBuf->scratch, learnBuf->scratch + mCount);
+        motionFloor = baseline::sortedPercentile(learnBuf->scratch, mCount, 0.95f);
+        verdicts[ChMotion].floor = motionFloor;
+
+        float resPeak = 0.0f;
+        float prev = 0.0f;
+        for (size_t i = 0; i < mCount; ++i) {
+            const float above = std::max(0.0f, float(learnBuf->motionLevel[i]) - motionFloor);
+            const float pair = std::min(prev, above);
+            if (pair > resPeak) resPeak = pair;
+            prev = above;
+        }
+        verdicts[ChMotion].residualPeak = resPeak;
+        bool motionNoisy = false;
+        verdicts[ChMotion].suggestedLimit = baseline::residualSuggestedLimit(
+            resPeak, curLimits.motion, 3, 1, MinThresholds.motion, MaxThresholds.motion, motionNoisy);
+        verdicts[ChMotion].noisy = motionNoisy || verdicts[ChMotion].tooDark;
+        suggested.motion = verdicts[ChMotion].suggestedLimit;
+        if (verdicts[ChMotion].suggestedLimit > curLimits.motion) {
+            newMargins[ChMotion] = float(verdicts[ChMotion].suggestedLimit - curLimits.motion);
+            adjustedMask |= Motion;
+        }
+    } else {
+        verdicts[ChMotion].suggestedLimit = curLimits.motion;
+    }
+
+    // 4. Radio verdict (residual excess AFTER Tier 1 per-peer jitter allowance; 2-scan dwell peak).
+    if (wCount > 0u || bCount > 0u) {
+        verdicts[ChRadio].sampled = true;
+        verdicts[ChRadio].floor = std::max(wCount ? curWifiAllow : 0.0f, bCount ? curBleAllow : 0.0f);
+        auto scanResPeak = [](const float *arr, size_t n) {
+            float peak = 0.0f;
+            float prev = 0.0f;
+            for (size_t i = 0; i < n; ++i) {
+                const float pair = std::min(prev, arr[i]);
+                if (pair > peak) peak = pair;
+                prev = arr[i];
+            }
+            return peak;
+        };
+        const float resPeak = std::max(scanResPeak(learnBuf->wifiExcess, wCount),
+                                       scanResPeak(learnBuf->bleExcess, bCount));
+        verdicts[ChRadio].residualPeak = resPeak;
+        verdicts[ChRadio].suggestedLimit = baseline::residualSuggestedLimit(
+            resPeak, curLimits.radio, 2, 1, MinThresholds.radio, MaxThresholds.radio, verdicts[ChRadio].noisy);
+        suggested.radio = verdicts[ChRadio].suggestedLimit;
+        if (verdicts[ChRadio].suggestedLimit > curLimits.radio) {
+            newMargins[ChRadio] = float(verdicts[ChRadio].suggestedLimit - curLimits.radio);
+            adjustedMask |= (Wifi | Ble);
+        }
+    } else {
+        verdicts[ChRadio].suggestedLimit = curLimits.radio;
+    }
+
+    const bool anyNoisy = verdicts[ChSound].noisy || verdicts[ChVibration].noisy ||
+                          verdicts[ChMotion].noisy || verdicts[ChRadio].noisy;
+    const bool autoAdj = armAfter && curRoom.autoQuiet && (adjustedMask != 0u);
+
+    char summary[64]{};
+    if (!anyNoisy) {
+        snprintf(summary, sizeof(summary), armAfter ? "Room calm! Watching..." : "Room calm! Ready to arm.");
+    } else if (verdicts[ChMotion].tooDark && !verdicts[ChSound].noisy &&
+               !verdicts[ChVibration].noisy && !verdicts[ChRadio].noisy) {
+        snprintf(summary, sizeof(summary), "Camera too dark - turn on a lamp!");
+    } else {
+        const char *culprit = verdicts[ChRadio].noisy     ? "Radio"
+                            : verdicts[ChSound].noisy     ? "Sound"
+                            : verdicts[ChMotion].noisy    ? "Motion"
+                            : "Vibration";
+        if (autoAdj) {
+            snprintf(summary, sizeof(summary), "Busy %s - auto-tuned for this room", culprit);
+        } else {
+            snprintf(summary, sizeof(summary), "Busy %s - tap Match Room or raise limit", culprit);
+        }
+    }
+
+    Guard lock;
+    if (sCount > 0u) soundTracker.seed(soundMed, soundMad);
+    if (vCount > 0u) vibTracker.seed(vibFloor);
+    if (mCount > 0u) motionTracker.seed(motionFloor);
+    for (int i = 0; i < ChCount; ++i) {
+        learnState.ch[i] = verdicts[i];
+        pendingLearnMargin[i] = autoAdj ? newMargins[i] : 0.0f;
+        sessionRoomMargin[i] = pendingLearnMargin[i];
+    }
+    pendingLearnAdjustedMask = autoAdj ? adjustedMask : 0u;
+    learnState.suggested = suggested;
+    learnState.anyNoisy = anyNoisy;
+    learnState.autoAdjusted = autoAdj;
+    learnState.waitingForRadio = false;
+    snprintf(learnState.summary, sizeof(learnState.summary), "%s", summary);
+    learnPhaseStartMs = millis();
+    if (armAfter) {
+        learnState.phase = LearnPhase::Verdict;
+        learnState.elapsedMs = 0;
+        learnState.phaseDurationMs = anyNoisy ? 4000u : 1500u;
+    } else {
+        learnState.phase = LearnPhase::Done;
+        learnState.elapsedMs = 0;
+        learnState.phaseDurationMs = 0;
+    }
 }
 } // namespace
 
@@ -380,6 +712,428 @@ bool setThresholds(const Thresholds &v) {
     return ok;
 }
 
+Thresholds presetThresholds(RoomPreset preset) {
+    switch (preset) {
+    case RoomPreset::Quiet:  return {12, 30, 8, 5, 8};
+    case RoomPreset::Normal: return {15, 45, 10, 6, 8};
+    case RoomPreset::Noisy:  return {20, 75, 15, 10, 15};
+    case RoomPreset::Custom:
+    default:                 return thresholds();
+    }
+}
+
+RoomConfig roomConfig() {
+    Guard lock;
+    return savedRoom;
+}
+
+bool setRoomConfig(const RoomConfig &cfg) {
+    if (active()) return false;
+    PersistedRoom raw{};
+    raw.version = 1;
+    raw.preset = uint8_t(cfg.preset);
+    raw.mutedMask = cfg.mutedMask & 511u;
+    raw.flags = (cfg.autoQuiet ? 1u : 0u) | (cfg.learnOnArm ? 2u : 0u);
+    Preferences prefs;
+    if (!prefs.begin("ghosttrap", false)) return false;
+    const bool ok = prefs.putBytes(RoomKey, &raw, sizeof(raw)) == sizeof(raw);
+    prefs.end();
+    if (ok) {
+        Guard lock;
+        savedRoom = cfg;
+        savedRoom.mutedMask = raw.mutedMask;
+    }
+    return ok;
+}
+
+void requestCameraPreview(bool enable) {
+    Guard lock;
+    camPreviewOn = enable;
+    camPreviewUntilMs = enable ? (millis() + 15000u) : 0u;
+}
+
+bool cameraPreviewActive() {
+    Guard lock;
+    if (!camPreviewOn || busy.load()) return false;
+    if (static_cast<int32_t>(camPreviewUntilMs - millis()) <= 0) {
+        camPreviewOn = false;
+        return false;
+    }
+    return true;
+}
+
+bool needsCameraActive() {
+    if (active()) return true;
+    Guard lock;
+    if (learnState.phase == LearnPhase::StepBack || learnState.phase == LearnPhase::Sampling ||
+        (learnState.phase == LearnPhase::Verdict && learnState.armAfter)) return true;
+    if (camPreviewOn) {
+        if (static_cast<int32_t>(camPreviewUntilMs - millis()) <= 0) {
+            camPreviewOn = false;
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool needsFastRadio() {
+    if (active()) return true;
+    Guard lock;
+    return learnState.phase == LearnPhase::StepBack || learnState.phase == LearnPhase::Sampling ||
+           (learnState.phase == LearnPhase::Verdict && learnState.armAfter);
+}
+
+bool silenceAudio() {
+    if (active()) return true;
+    Guard lock;
+    if (learnState.phase == LearnPhase::Sampling) return true;
+    if (learnState.phase == LearnPhase::StepBack) {
+        return (millis() - learnPhaseStartMs) >= 4000u;
+    }
+    return false;
+}
+
+void notifyScreenDim() {
+    Guard lock;
+    motionTracker.onScreenDim(millis());
+}
+
+void cameraExposure(uint16_t lines, uint16_t gain) {
+    Guard lock;
+    motionTracker.onExposure(lines, gain, millis());
+}
+
+LiveSnapshot liveSnapshot() {
+    const uint32_t now = millis();
+    LiveSnapshot snap{};
+    const bool camActive = needsCameraActive();
+    Guard lock;
+    uint16_t avail = latest.available;
+    for (int i = 0; i < 9; ++i) {
+        if (now - received[i] > (i == 3 || i == 4 ? 40000u : 1000u)) avail &= ~(1u << i);
+    }
+    const uint16_t muted = busy.load() ? activeMutedMask : savedRoom.mutedMask;
+    snap.soundRawDb = (avail & Sound) ? latest.db : 0.0f;
+
+    // Sound
+    snap.ch[ChSound].available = (avail & Sound) != 0;
+    snap.ch[ChSound].muted = (muted & Sound) != 0;
+    snap.ch[ChSound].current = snap.ch[ChSound].available ? latestSoundExcess : 0.0f;
+    snap.ch[ChSound].floor = soundTracker.seeded ? soundTracker.ambient : 0.0f;
+    snap.ch[ChSound].peak8s = peak8s[ChSound].peak(now);
+    snap.ch[ChSound].effectiveLimit = effSoundLimitLocked();
+    snap.ch[ChSound].state = baseline::readinessState(
+        snap.ch[ChSound].available, false, snap.ch[ChSound].peak8s, snap.ch[ChSound].effectiveLimit);
+
+    // Vibration
+    snap.ch[ChVibration].available = (avail & Vibration) != 0;
+    snap.ch[ChVibration].muted = (muted & Vibration) != 0;
+    snap.ch[ChVibration].current = snap.ch[ChVibration].available ? latest.mg : 0.0f;
+    snap.ch[ChVibration].floor = vibTracker.seeded ? vibTracker.floorMg : 0.0f;
+    snap.ch[ChVibration].peak8s = peak8s[ChVibration].peak(now);
+    snap.ch[ChVibration].effectiveLimit = effVibLimitLocked();
+    snap.ch[ChVibration].state = baseline::readinessState(
+        snap.ch[ChVibration].available, false, snap.ch[ChVibration].peak8s, snap.ch[ChVibration].effectiveLimit);
+
+    // Motion
+    snap.ch[ChMotion].available = (avail & Motion) != 0;
+    snap.ch[ChMotion].standby = !camActive && !snap.ch[ChMotion].available;
+    snap.ch[ChMotion].muted = (muted & Motion) != 0;
+    snap.ch[ChMotion].current = snap.ch[ChMotion].available ? latest.motion : 0.0f;
+    snap.ch[ChMotion].floor = motionTracker.noiseFloor;
+    snap.ch[ChMotion].peak8s = peak8s[ChMotion].peak(now);
+    snap.ch[ChMotion].effectiveLimit = effMotionLimitLocked();
+    snap.ch[ChMotion].state = baseline::readinessState(
+        snap.ch[ChMotion].available, snap.ch[ChMotion].standby, snap.ch[ChMotion].peak8s,
+        snap.ch[ChMotion].effectiveLimit);
+
+    // Radio (Wifi + Ble)
+    const bool wifiAvail = (avail & Wifi) != 0;
+    const bool bleAvail = (avail & Ble) != 0;
+    snap.ch[ChRadio].available = wifiAvail || bleAvail;
+    snap.ch[ChRadio].muted = (muted & (Wifi | Ble)) == (Wifi | Ble);
+    snap.ch[ChRadio].current = std::max(wifiAvail ? latest.wifiDelta : 0.0f,
+                                        bleAvail ? latest.bleDelta : 0.0f);
+    snap.ch[ChRadio].floor = std::max(wifiAvail ? rfTracker[0].lastAllowance : 0.0f,
+                                      bleAvail ? rfTracker[1].lastAllowance : 0.0f);
+    snap.ch[ChRadio].peak8s = peak8s[ChRadio].peak(now);
+    snap.ch[ChRadio].effectiveLimit = std::max(effRadioLimitLocked(false), effRadioLimitLocked(true));
+    snap.ch[ChRadio].state = baseline::readinessState(
+        snap.ch[ChRadio].available, false, snap.ch[ChRadio].peak8s, snap.ch[ChRadio].effectiveLimit);
+
+    snap.wifiFreshScans = rfTracker[0].freshScans;
+    snap.bleFreshScans = rfTracker[1].freshScans;
+    snap.radioWarmingUp = (wifiAvail && rfTracker[0].lastWarmPeers == 0u) ||
+                          (bleAvail && rfTracker[1].lastWarmPeers == 0u);
+    return snap;
+}
+
+bool startLearn(bool armAfter, uint32_t armSeconds) {
+    if (accessories::busy()) return false;
+    if (!reserve(learnBuf)) return false;
+    const uint32_t now = millis();
+    {
+        Guard lock;
+        if (busy.load() || state.loading || deleteAllState.running) return false;
+        // Backup Home RF peers only for stationary Skip recovery; reset live peers immediately.
+        savedHomeRf[0] = rfTracker[0];
+        savedHomeRf[1] = rfTracker[1];
+        canRestoreHomeRf = !tabletMovedOnHome;
+        tabletMovedOnHome = false;
+        rfTracker[0].reset(false);
+        rfTracker[1].reset(true);
+        soundTracker.reset(now, baseline::SoundTracker::kDefaultDiscardMs);
+        vibTracker.reset();
+        motionTracker.reset();
+        for (int i = 0; i < ChCount; ++i) {
+            pendingLearnMargin[i] = 0.0f;
+            sessionRoomMargin[i] = 0.0f;
+        }
+        pendingLearnAdjustedMask = 0;
+        learnBuf->clearCounts();
+        learnWifiScans = 0;
+        learnBleScans = 0;
+        learnWifiActive = wifiEverSeen || ((latest.available & Wifi) != 0);
+        learnBleActive = bleEverSeen || ((latest.available & Ble) != 0);
+        learnState = {};
+        learnState.phase = LearnPhase::StepBack;
+        learnState.armAfter = armAfter;
+        learnState.targetSeconds = armSeconds;
+        learnState.elapsedMs = 0;
+        learnState.phaseDurationMs = 5000u;
+        learnState.suggested = limits;
+        learnPhaseStartMs = now;
+    }
+    tab5_grove_ghost_tare_emf();
+    tab5_wireless_trigger_full_scan();
+    return true;
+}
+
+void skipStepBack() {
+    const uint32_t now = millis();
+    bool triggerScan = false;
+    {
+        Guard lock;
+        if (learnState.phase != LearnPhase::StepBack) return;
+        if (canRestoreHomeRf) {
+            rfTracker[0] = savedHomeRf[0];
+            rfTracker[1] = savedHomeRf[1];
+        } else {
+            triggerScan = true;
+        }
+        if (learnBuf) learnBuf->clearCounts();
+        learnWifiScans = 0;
+        learnBleScans = 0;
+        soundTracker.startDiscard(now, baseline::SoundTracker::kDefaultDiscardMs);
+        learnState.phase = LearnPhase::Sampling;
+        learnState.elapsedMs = 0;
+        learnState.phaseDurationMs = 10000u;
+        learnState.waitingForRadio = false;
+        learnPhaseStartMs = now;
+    }
+    if (triggerScan) tab5_wireless_trigger_full_scan();
+}
+
+void skipVerdictArmNow() {
+    uint32_t secs = 0;
+    bool shouldArm = false;
+    {
+        Guard lock;
+        if (learnState.phase != LearnPhase::Verdict || !learnState.armAfter) return;
+        secs = learnState.targetSeconds;
+        learnState.phase = LearnPhase::Idle;
+        shouldArm = true;
+    }
+    if (shouldArm) {
+        const auto opt = options();
+        begin(secs, opt.photos, opt.soundClips, opt.motionFrames, false, true);
+    }
+}
+
+void cancelLearn() {
+    Guard lock;
+    learnState = {};
+    for (int i = 0; i < ChCount; ++i) {
+        pendingLearnMargin[i] = 0.0f;
+        if (!busy.load()) sessionRoomMargin[i] = 0.0f;
+    }
+    pendingLearnAdjustedMask = 0;
+}
+
+LearnStatus learnStatus() {
+    Guard lock;
+    return learnState;
+}
+
+ArmedDiagnostics armedDiagnostics() {
+    Guard lock;
+    return armedDiag;
+}
+
+bool sessionNote(uint32_t sessionId, SessionNote &out) {
+    out = {};
+    if (!sessionId || sessionId == UINT32_MAX) return false;
+    Guard lock;
+    for (int i = 0; i < MaxSessionNotes; ++i) {
+        const auto &e = savedNotes.entries[i];
+        if (e.valid && e.id == sessionId) {
+            out.id = e.id;
+            out.floodGuardedMask = e.floodGuardedMask;
+            out.autoAdjustedMask = e.autoAdjustedMask;
+            out.dominantSource = e.dominantSource;
+            out.dominantCount = e.dominantCount;
+            out.totalFindings = e.totalFindings;
+            out.recommendedLimit = e.recommendedLimit;
+            out.valid = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool analyzeOpenSession(SessionNote &out) {
+    out = {};
+    uint32_t id = 0;
+    uint32_t total = 0;
+    uint32_t length = 0;
+    Thresholds curLimits;
+    {
+        Guard lock;
+        if (!state.selected || state.loading || busy.load() || !cache) return false;
+        id = state.selected;
+        total = uint32_t(cache->count);
+        length = cache->length;
+        curLimits = limits;
+    }
+    out.id = id;
+    out.totalFindings = total;
+    out.valid = true;
+
+    SessionNote persisted{};
+    if (sessionNote(id, persisted)) {
+        out.floodGuardedMask = persisted.floodGuardedMask;
+        out.autoAdjustedMask = persisted.autoAdjustedMask;
+    }
+
+    if (total <= 30u || !length) return true;
+
+    uint32_t perCh[6]{}; // 0=Sound, 1=Vib, 2=Motion, 3=Radio(Wifi|Ble), 4=Thermal|Ncir, 5=Distance|Emf
+    uint32_t wifiCnt = 0, bleCnt = 0;
+    for (uint32_t i = 0; i < total; ++i) {
+        const uint16_t s = cache->rows[cache->indices[i]].sources;
+        if (s & Sound) ++perCh[0];
+        if (s & Vibration) ++perCh[1];
+        if (s & Motion) ++perCh[2];
+        if (s & (Wifi | Ble)) ++perCh[3];
+        if (s & Wifi) ++wifiCnt;
+        if (s & Ble) ++bleCnt;
+        if (s & (Thermal | Ncir)) ++perCh[4];
+        if (s & (Distance | Emf)) ++perCh[5];
+    }
+
+    int best = -1;
+    uint32_t bestCnt = 0;
+    for (int i = 0; i < 6; ++i) {
+        if (perCh[i] > bestCnt) {
+            bestCnt = perCh[i];
+            best = i;
+        }
+    }
+    if (best < 0 || bestCnt * 4u <= total * 3u) return true; // Require > 75%
+
+    auto histP99 = [](const uint32_t *hist, int bins, uint32_t count) -> int {
+        if (!count) return 0;
+        const uint32_t target = (count * 99u + 99u) / 100u;
+        uint32_t acc = 0;
+        for (int b = 0; b < bins; ++b) {
+            acc += hist[b];
+            if (acc >= target) return b;
+        }
+        return bins - 1;
+    };
+
+    out.dominantCount = bestCnt;
+    if (best == 3) {
+        out.dominantSource = (wifiCnt && bleCnt) ? (Wifi | Ble) : (wifiCnt ? Wifi : Ble);
+        uint32_t hist[129]{};
+        uint32_t cnt = 0;
+        for (uint32_t i = 0; i < length; ++i) {
+            const Finding &r = cache->rows[i];
+            if (!(r.available & (Wifi | Ble))) continue;
+            const int d = baseline::clampi(int(roundf(std::max(
+                (r.available & Wifi) ? r.wifiDelta : 0.0f,
+                (r.available & Ble) ? r.bleDelta : 0.0f))), 0, 128);
+            ++hist[d];
+            ++cnt;
+        }
+        const int rec = baseline::clampi(histP99(hist, 129, cnt) + 4, MinThresholds.radio, MaxThresholds.radio);
+        out.recommendedLimit = rec > curLimits.radio ? rec : 0;
+    } else if (best == 0) {
+        out.dominantSource = Sound;
+        uint32_t hist[61]{};
+        uint32_t cnt = 0;
+        uint32_t dbHist[80]{};
+        uint32_t dbCnt = 0;
+        for (uint32_t i = 0; i < length; ++i) {
+            const Finding &r = cache->rows[i];
+            if (!(r.available & Sound)) continue;
+            if (r.readings.data[SoundRise] != MissingValue && r.readings.data[SoundRise] >= 0) {
+                ++hist[baseline::clampi((r.readings.data[SoundRise] + 5) / 10, 0, 60)];
+                ++cnt;
+            }
+            ++dbHist[baseline::clampi(int(roundf(r.db - 28.0f)), 0, 79)];
+            ++dbCnt;
+        }
+        int p99Rise = 0;
+        if (cnt > 0u) {
+            p99Rise = histP99(hist, 61, cnt);
+        } else if (dbCnt > 0u) {
+            // Fallback for older logs without SoundRise: p99(db) - p50(db).
+            const uint32_t half = (dbCnt + 1u) / 2u;
+            uint32_t acc = 0;
+            int p50 = 0;
+            for (int b = 0; b < 80; ++b) {
+                acc += dbHist[b];
+                if (acc >= half) { p50 = b; break; }
+            }
+            p99Rise = std::max(0, histP99(dbHist, 80, dbCnt) - p50);
+        }
+        const int rec = baseline::clampi(p99Rise + 4, MinThresholds.sound, MaxThresholds.sound);
+        out.recommendedLimit = rec > curLimits.sound ? rec : 0;
+    } else if (best == 1) {
+        out.dominantSource = Vibration;
+        uint32_t hist[101]{}; // 5 mg bins: 0..500 mg
+        uint32_t cnt = 0;
+        for (uint32_t i = 0; i < length; ++i) {
+            const Finding &r = cache->rows[i];
+            if (!(r.available & Vibration)) continue;
+            ++hist[baseline::clampi(int(roundf(r.mg)) / 5, 0, 100)];
+            ++cnt;
+        }
+        const int rec = baseline::clampi((histP99(hist, 101, cnt) * 5) + 15,
+                                         MinThresholds.vibration, MaxThresholds.vibration);
+        out.recommendedLimit = rec > curLimits.vibration ? rec : 0;
+    } else if (best == 2) {
+        out.dominantSource = Motion;
+        uint32_t hist[101]{};
+        uint32_t cnt = 0;
+        for (uint32_t i = 0; i < length; ++i) {
+            const Finding &r = cache->rows[i];
+            if (!(r.available & Motion)) continue;
+            ++hist[baseline::clampi(int(roundf(r.motion)), 0, 100)];
+            ++cnt;
+        }
+        const int rec = baseline::clampi(histP99(hist, 101, cnt) + 4, MinThresholds.motion, MaxThresholds.motion);
+        out.recommendedLimit = rec > curLimits.motion ? rec : 0;
+    } else if (best == 4) {
+        out.dominantSource = Thermal | Ncir;
+    } else {
+        out.dominantSource = Distance | Emf;
+    }
+    return true;
+}
+
 Status status() {
     Guard lock;
     return state;
@@ -406,13 +1160,73 @@ Finding live() {
 }
 
 void update() {
-    if (!active()) return;
-    const Finding current = live();
-    Guard lock;
-    if (state.phase == Phase::Running) {
-        state.available = current.available;
-        state.elapsed = elapsedMs() / 1000;
-        if (state.duration) state.elapsed = std::min(state.duration, state.elapsed);
+    if (active()) {
+        const Finding current = live();
+        Guard lock;
+        if (state.phase == Phase::Running) {
+            state.available = current.available;
+            state.elapsed = elapsedMs() / 1000;
+            if (state.duration) state.elapsed = std::min(state.duration, state.elapsed);
+        }
+        return;
+    }
+
+    // Drive Tier 2 Learn Room state machine on Core 1 outside spinlock.
+    bool doFinishSampling = false;
+    bool doAutoArm = false;
+    uint32_t autoArmSeconds = 0;
+    const uint32_t now = millis();
+    {
+        Guard lock;
+        if (learnState.phase == LearnPhase::StepBack) {
+            const uint32_t el = now - learnPhaseStartMs;
+            learnState.elapsedMs = uint16_t(std::min<uint32_t>(el, 65535u));
+            if (el >= 5000u) {
+                if (learnBuf) learnBuf->clearCounts();
+                learnWifiScans = 0;
+                learnBleScans = 0;
+                // Update active-radio detection from anything heard during StepBack too.
+                if (wifiEverSeen || (latest.available & Wifi)) learnWifiActive = true;
+                if (bleEverSeen || (latest.available & Ble)) learnBleActive = true;
+                soundTracker.startDiscard(now, baseline::SoundTracker::kDefaultDiscardMs);
+                learnState.phase = LearnPhase::Sampling;
+                learnState.elapsedMs = 0;
+                learnState.phaseDurationMs = 10000u;
+                learnState.waitingForRadio = false;
+                learnPhaseStartMs = now;
+            }
+        } else if (learnState.phase == LearnPhase::Sampling) {
+            const uint32_t el = now - learnPhaseStartMs;
+            learnState.elapsedMs = uint16_t(std::min<uint32_t>(el, 65535u));
+            learnState.wifiScans = learnWifiScans;
+            learnState.bleScans = learnBleScans;
+            if (learnWifiScans > 0u) learnWifiActive = true;
+            if (learnBleScans > 0u) learnBleActive = true;
+            const bool wifiDone = !learnWifiActive || learnWifiScans >= 5u;
+            const bool bleDone = !learnBleActive || learnBleScans >= 5u;
+            learnState.waitingForRadio = (el >= 10000u) && !(wifiDone && bleDone);
+            learnState.phaseDurationMs = learnState.waitingForRadio ? 20000u : 10000u;
+            if ((el >= 10000u && wifiDone && bleDone) || el >= 20000u) {
+                // Pause appends by flipping phase before Core-1 verdict computation.
+                learnState.phase = LearnPhase::Verdict;
+                doFinishSampling = true;
+            }
+        } else if (learnState.phase == LearnPhase::Verdict && learnState.armAfter) {
+            const uint32_t el = now - learnPhaseStartMs;
+            learnState.elapsedMs = uint16_t(std::min<uint32_t>(el, 65535u));
+            if (el >= learnState.phaseDurationMs) {
+                autoArmSeconds = learnState.targetSeconds;
+                learnState.phase = LearnPhase::Idle;
+                doAutoArm = true;
+            }
+        }
+    }
+
+    if (doFinishSampling) {
+        computeLearnVerdict();
+    } else if (doAutoArm) {
+        const auto opt = options();
+        begin(autoArmSeconds, opt.photos, opt.soundClips, opt.motionFrames, false, true);
     }
 }
 
@@ -430,8 +1244,9 @@ void measure(std::initializer_list<Sample> samples) {
 void acceleration(float x, float y, float z) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
     const float axis[] = {x, y, z};
+    const uint32_t now = millis();
     Guard lock;
-    if (!imuReady || millis() - received[1] > 1000) {
+    if (!imuReady || now - received[1] > 1000) {
         memcpy(gravity, axis, sizeof(axis));
         imuReady = true;
     }
@@ -441,16 +1256,26 @@ void acceleration(float x, float y, float z) {
         float delta = axis[i] - gravity[i];
         sum += delta * delta;
     }
-    latest.mg = std::min(10000.f, sqrtf(sum) * 1000);
+    const float rawMg = std::min(10000.f, sqrtf(sum) * 1000);
+    if (!busy.load() && learnState.phase == LearnPhase::Idle && rawMg > 250.0f) {
+        tabletMovedOnHome = true;
+    }
+    const auto vres = vibTracker.update(rawMg, effVibLimitLocked());
+    latest.mg = vres.aboveFloorMg;
+    peak8s[ChVibration].push(vres.aboveFloorMg, now);
     publish(Vibration, 1);
+    if (learnState.phase == LearnPhase::Sampling && learnBuf && learnBuf->vibCount < LearnBuffers::kMaxVib) {
+        learnBuf->vibMg[learnBuf->vibCount++] = rawMg;
+    }
     if (Interval *slot = interval(elapsedMs() / 1000)) {
+        const bool first = !(slot->row.available & Vibration);
         slot->row.available |= Vibration;
-        if (latest.mg >= slot->row.mg) {
-            slot->row.mg = latest.mg;
+        if (first || vres.aboveFloorMg >= slot->row.mg) {
+            slot->row.mg = vres.aboveFloorMg;
             for (int i = 0; i < 3; ++i)
                 slot->row.readings.data[AccelX + i] = lroundf(std::clamp(axis[i], -32.f, 32.f) * 1000);
         }
-        if (latest.mg >= limits.vibration) slot->row.sources |= Vibration;
+        if (vres.triggered) slot->row.sources |= Vibration;
     }
 }
 
@@ -470,16 +1295,33 @@ void microphone(const int16_t *stereo, uint32_t frames) {
         const float db = 28 + 20 * log10f(1 + 195 * rms);
         stereo += 2 * n;
         frames -= n;
+        const uint32_t now = millis();
         Guard lock;
         latest.db = db;
         publish(Sound, 0);
-        if (!ambient) ambient = db;
-        ambient += (db - ambient) * (db > ambient ? .003f : .03f);
+        const auto sres = soundTracker.update(db, now, effSoundLimitLocked());
+        if (!sres.discarded) {
+            latestSoundExcess = sres.excessDb;
+            peak8s[ChSound].push(sres.excessDb, now);
+            if (learnState.phase == LearnPhase::Sampling && learnBuf &&
+                learnBuf->soundCount < LearnBuffers::kMaxSound) {
+                learnBuf->soundDb[learnBuf->soundCount++] = db;
+            }
+        } else {
+            latestSoundExcess = 0.0f;
+        }
         const uint32_t second = elapsedMs() / 1000;
         if (Interval *slot = interval(second)) {
             slot->row.available |= Sound;
             slot->row.db = std::max(slot->row.db, db);
-            if (db - ambient >= limits.sound) slot->row.sources |= Sound;
+            if (!sres.discarded) {
+                const int16_t rise10 = int16_t(baseline::clampi(int(lroundf(sres.riseDb * 10.0f)), 0, INT16_MAX));
+                if (slot->row.readings.data[SoundRise] == MissingValue ||
+                    rise10 > slot->row.readings.data[SoundRise]) {
+                    slot->row.readings.data[SoundRise] = rise10;
+                }
+                if (sres.triggered) slot->row.sources |= Sound;
+            }
             if (wantAudio && !state.mediaFull) {
                 const uint32_t count = std::min(n, AudioSlot - slot->samples);
                 memcpy(pcm + (second % Depth) * AudioSlot + slot->samples, mono, count * sizeof(int16_t));
@@ -489,107 +1331,68 @@ void microphone(const int16_t *stereo, uint32_t frames) {
     }
 }
 
-static void recordRadioDelta(bool ble, uint8_t count, float delta, int8_t strongest) {
+void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount) {
     const uint16_t mask = ble ? Ble : Wifi;
-    const float clamped = std::min(128.f, std::max(0.f, roundf(delta)));
-    (ble ? latest.bleDelta : latest.wifiDelta) = clamped;
+    baseline::RfInput inputs[baseline::RfTracker::kMaxPeers];
+    const uint8_t nIn = (samples && sampleCount)
+        ? std::min<uint8_t>(sampleCount, baseline::RfTracker::kMaxPeers)
+        : 0u;
+    for (uint8_t i = 0; i < nIn; ++i) {
+        inputs[i] = {samples[i].id, samples[i].rssi, samples[i].fresh};
+    }
+    const uint32_t now = millis();
+    Guard lock;
+    const bool isWarmup = (learnState.phase == LearnPhase::StepBack || learnState.phase == LearnPhase::Sampling);
+    const auto res = rfTracker[ble].update(ble, valid && count > 0u, inputs, nIn, now,
+                                           effRadioLimitLocked(ble), isWarmup);
+    if (!res.valid) {
+        latest.available &= ~mask;
+        return;
+    }
+    if (ble) bleEverSeen = true;
+    else wifiEverSeen = true;
+    const float excess = std::min(128.0f, std::max(0.0f, res.maxExcess));
+    (ble ? latest.bleDelta : latest.wifiDelta) = excess;
     (ble ? latest.bleCount : latest.wifiCount) = count;
     publish(mask, 3 + ble);
+    if (res.freshCount > 0u) {
+        const float combined = std::max(
+            (latest.available & Wifi) ? latest.wifiDelta : 0.0f,
+            (latest.available & Ble) ? latest.bleDelta : 0.0f);
+        peak8s[ChRadio].push(combined, now);
+        if (learnState.phase == LearnPhase::Sampling) {
+            if (ble) {
+                if (learnBleScans < 255u) ++learnBleScans;
+                if (learnBuf && learnBuf->bleCount < LearnBuffers::kMaxRf) {
+                    learnBuf->bleExcess[learnBuf->bleCount++] = excess;
+                }
+            } else {
+                if (learnWifiScans < 255u) ++learnWifiScans;
+                if (learnBuf && learnBuf->wifiCount < LearnBuffers::kMaxRf) {
+                    learnBuf->wifiExcess[learnBuf->wifiCount++] = excess;
+                }
+            }
+        }
+    }
     if (Interval *slot = interval(elapsedMs() / 1000)) {
         Finding &r = slot->row;
         r.available |= mask;
-        r.readings.data[ble ? BleRssi : WifiRssi] = strongest;
-        (ble ? r.bleDelta : r.wifiDelta) = std::max(ble ? r.bleDelta : r.wifiDelta, clamped);
+        r.readings.data[ble ? BleRssi : WifiRssi] = res.strongest;
+        const float rounded = std::min(128.0f, roundf(excess));
+        (ble ? r.bleDelta : r.wifiDelta) = std::max(ble ? r.bleDelta : r.wifiDelta, rounded);
         if (ble) r.bleCount = count;
         else r.wifiCount = count;
-        if (clamped >= limits.radio) r.sources |= mask;
+        if (res.triggered) r.sources |= mask;
     }
 }
 
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest) {
-    const uint16_t mask = ble ? Ble : Wifi;
-    Guard lock;
     if (!valid || !count || strongest >= 0) {
-        radioAnonReady[ble] = false;
-        latest.available &= ~mask;
+        radioSamples(ble, false, 0, nullptr, 0);
         return;
     }
-    const uint32_t now = millis();
-    if (!radioAnonReady[ble] || now - received[3 + ble] > 120000u) {
-        radioAnonBase[ble] = strongest;
-        radioAnonReady[ble] = true;
-    }
-    const float delta = fabsf(float(strongest) - radioAnonBase[ble]);
-    if (delta < limits.radio) {
-        radioAnonBase[ble] = radioAnonBase[ble] * 0.88f + float(strongest) * 0.12f;
-    } else {
-        radioAnonBase[ble] = radioAnonBase[ble] * 0.96f + float(strongest) * 0.04f;
-    }
-    recordRadioDelta(ble, count, delta, strongest);
-}
-
-void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount) {
-    const uint16_t mask = ble ? Ble : Wifi;
-    Guard lock;
-    auto (&table)[16] = radioPeers[ble];
-    if (!valid || !count || !samples || !sampleCount) {
-        memset(table, 0, sizeof(table));
-        latest.available &= ~mask;
-        return;
-    }
-    const uint32_t now = millis();
-    if ((latest.available & mask) && now - received[3 + ble] > 120000u) {
-        memset(table, 0, sizeof(table));
-    } else {
-        for (auto &peer : table) {
-            if (peer.id && now - peer.seenMs > 120000u) peer = {};
-        }
-    }
-
-    float maxDelta = 0.0f;
-    int validSamples = 0;
-    int8_t strongest = INT8_MIN;
-    for (uint8_t i = 0; i < sampleCount; ++i) {
-        const uint64_t id = samples[i].id;
-        const int8_t rssi = samples[i].rssi;
-        if (!id || rssi >= 0) continue;
-        strongest = std::max(strongest, rssi);
-        ++validSamples;
-
-        RadioPeer *found = nullptr;
-        RadioPeer *victim = nullptr;
-        for (auto &peer : table) {
-            if (peer.id == id) {
-                found = &peer;
-                break;
-            }
-            if (!peer.id) {
-                if (!victim || victim->id) victim = &peer;
-            } else if (!victim || (victim->id && peer.seenMs < victim->seenMs)) {
-                victim = &peer;
-            }
-        }
-
-        if (found) {
-            float d = 0.0f;
-            if (rssi >= -85 || found->base >= -85.0f) {
-                d = fabsf(float(rssi) - found->base);
-                if (d > maxDelta) maxDelta = d;
-            }
-            const float alpha = (d < limits.radio) ? 0.08f : 0.03f;
-            found->base = found->base * (1.0f - alpha) + float(rssi) * alpha;
-            found->seenMs = now;
-            if (found->hits < 255) ++found->hits;
-        } else if (victim) {
-            *victim = {id, float(rssi), now, 1};
-        }
-    }
-
-    if (!validSamples) {
-        latest.available &= ~mask;
-        return;
-    }
-    recordRadioDelta(ble, count, maxDelta, strongest);
+    const RadioSample sample{1ULL, strongest, true};
+    radioSamples(ble, true, count, &sample, 1);
 }
 
 void port(Source source, float value, float high) {
@@ -653,23 +1456,38 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
             const uint16_t *motionFrame, const CameraSource *source) {
     static uint8_t background[24 * 14];
     static uint8_t lastOrientation;
-    static uint32_t lastMs, lastGeneration, exposureMs, darkSinceMs, lastTick = UINT32_MAX;
+    static uint32_t lastMs, lastGeneration, darkSinceMs, lastTick = UINT32_MAX;
     const uint32_t now = millis();
     const uint32_t gapMs = now - lastMs;
     if (!rgb565 && !levels) return;
     uint32_t epoch;
+    bool keepBg = false;
     {
         Guard lock;
         epoch = generation;
+        if (lastGeneration != epoch && preserveMotionBg && lastMs &&
+            now - lastMs <= 1000 && lastOrientation == orientation) {
+            keepBg = true;
+            preserveMotionBg = false;
+        }
     }
     // After rotation, the cells no longer measure the same parts of the scene.
-    const bool hardReset = now - lastMs > 1000 || lastGeneration != epoch || !lastMs || lastOrientation != orientation;
+    const bool hardReset = now - lastMs > 1000 || (!keepBg && lastGeneration != epoch) ||
+                           !lastMs || lastOrientation != orientation;
     // Use the same background time constant when the camera changes its frame rate.
     const int weight = std::clamp<int>((now - lastMs) / 2, 1, 128);
     lastOrientation = orientation;
-    if (hardReset) exposureMs = now;
+    if (lastGeneration != epoch) lastTick = UINT32_MAX;
     lastGeneration = epoch;
     lastMs = now;
+    bool settling = hardReset;
+    bool dimBlanked = false;
+    {
+        Guard lock;
+        if (hardReset) motionTracker.onHardReset(now);
+        settling = motionTracker.isSettling(now, hardReset);
+        dimBlanked = motionTracker.isDimBlanked(now);
+    }
     Frame frame{};
     int brighter = 0, darker = 0, changed = 0, sum = 0;
     uint8_t luma[24 * 14];
@@ -692,7 +1510,6 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         frame.cells[i] = std::clamp((abs(diff) - 15) * 4, 0, 255);
     }
     frame.light = (sum * 100 + 42840) / (336 * 255);
-    const bool settling = hardReset || (now - exposureMs < 2000);
     const bool darkFrame = frame.light < 8;
     if (settling || !darkFrame) {
         darkSinceMs = 0;
@@ -700,9 +1517,9 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
         darkSinceMs = now;
     }
     /* Preserve background[] across brief (< 3 s) light < 8% dips when a close pass shadows the lens! */
-    const bool preserveBackground = !settling && darkFrame && (now - darkSinceMs < 3000u);
-    const bool resetBackground = settling || (darkFrame && !preserveBackground);
-    const bool reset = settling || darkFrame;
+    const bool preserveBackground = !settling && !dimBlanked && darkFrame && (now - darkSinceMs < 3000u);
+    const bool resetBackground = settling || dimBlanked || (darkFrame && !preserveBackground);
+    const bool reset = settling || darkFrame || dimBlanked;
     if (!reset && std::max(brighter, darker) > 252) {
         // Remove a common exposure change. Keep local movement visible during the adjustment.
         static uint16_t shifts[511];
@@ -724,22 +1541,34 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
                 (background[i] * (256 - weight) + luma[i] * weight + 128) >> 8;
         }
     }
+    const uint8_t rawLevel = uint8_t((changed * 100 + 168) / 336);
     uint32_t second, tick;
     unsigned pos = MaxMotionSlots;
     bool copy;
     {
         Guard lock;
         if (epoch != generation) return;
+        if (!settling && !dimBlanked && learnState.phase == LearnPhase::Sampling &&
+            learnBuf && learnBuf->motionCount < LearnBuffers::kMaxMotion) {
+            learnBuf->motionLevel[learnBuf->motionCount] = darkFrame ? 0u : rawLevel;
+            learnBuf->motionLight[learnBuf->motionCount] = frame.light;
+            ++learnBuf->motionCount;
+        }
+        bool motionTriggered = false;
         if (reset) {
+            motionTracker.update(0.0f, true, effMotionLimitLocked(), now);
             latest.available &= ~Motion;
             if (state.phase != Phase::Running || !state.motionFrames) {
                 lastTick = UINT32_MAX;
                 return;
             }
         } else {
-            frame.level = (changed * 100 + 168) / 336;
+            const auto mres = motionTracker.update(float(rawLevel), false, effMotionLimitLocked(), now);
+            motionTriggered = mres.triggered;
+            frame.level = uint8_t(baseline::clampi(int(roundf(mres.aboveFloorPct)), 0, 100));
             latest.motion = frame.level;
             latest.light = frame.light;
+            peak8s[ChMotion].push(mres.aboveFloorPct, now);
             publish(Motion, 2);
         }
         uint64_t ms = elapsedMs();
@@ -782,7 +1611,7 @@ void camera(const uint16_t *rgb565, const uint8_t *levels, uint8_t orientation,
                 row.light = frame.light;
             }
             row.available |= Motion;
-            if (frame.level >= limits.motion) row.sources |= Motion;
+            if (motionTriggered) row.sources |= Motion;
         }
     }
     if (pos < MaxMotionSlots) {
@@ -1862,7 +2691,7 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
                 Guard lock;
                 stopping = state.phase == Phase::Stopping;
                 completedSec = stopping ? std::max(stopAt, second + 1) : uint32_t(elapsedMs() / 1000);
-                curAmbient = ambient;
+                curAmbient = soundTracker.seeded ? soundTracker.ambient : 0.0f;
             }
             if (grid) {
                 const bool motionActive = recording.file != nullptr && recording.at == row.at;
@@ -1887,9 +2716,10 @@ bool saveMedia(const Session &s, uint32_t second, Finding &row, int &lastFolder,
                 uint32_t endTick = std::min(partLimitTick, (second + 3) * GridRate);
                 if (s.duration) endTick = std::min(endTick, (second - row.at + s.duration) * GridRate);
                 if (stopping) endTick = std::min(endTick, stopTick);
-                const float baseDb = std::min(curAmbient, std::max(28.f, row.db - limits.sound));
+                const float baseDb = curAmbient > 0.f ? curAmbient : 28.f;
+                const bool extendOnSound = (row.sources & Sound) != 0;
                 row.readings.data[AudioLead] = (second - firstSec) * 1000;
-                if (!audioRec.begin(s.id, row.at, firstSec * GridRate, endTick, false, true, baseDb)) return false;
+                if (!audioRec.begin(s.id, row.at, firstSec * GridRate, endTick, false, extendOnSound, baseDb)) return false;
                 if (!audioRec.drain(completedSec, stopping, 0, true)) return false;
             }
             row.audio = audioRec.totalSamples > 0 || audioRec.file != nullptr;
@@ -1907,17 +2737,24 @@ void endSampling(uint32_t target) {
 
 struct SensorWaits {
     static constexpr Source sensors[] = {Sound, Vibration, Motion, Wifi, Ble, Thermal, Ncir, Distance, Emf};
-    uint32_t next[sizeof(sensors) / sizeof(sensors[0])]{};
+    uint32_t last[sizeof(sensors) / sizeof(sensors[0])]{};
+    bool fired[sizeof(sensors) / sizeof(sensors[0])]{};
 
-    uint16_t filter(uint16_t hits, uint32_t second, uint32_t wait, bool drop, bool color) {
+    uint16_t filter(uint16_t hits, uint32_t second, uint32_t wait,
+                    const baseline::FloodGuard *fg = nullptr) {
         if (second < 3) return 0;
-        for (unsigned i = 0; i < sizeof(next) / sizeof(next[0]); ++i) {
+        const bool multi = (hits & (hits - 1u)) != 0u;
+        for (unsigned i = 0; i < sizeof(last) / sizeof(last[0]); ++i) {
             const Source sensor = sensors[i];
             if (!(hits & sensor)) continue;
-            // A new color clip or a recovered temperature drop can start during a wait.
-            if ((sensor == Motion && color) || (sensor == Ncir && drop)) continue;
-            if (second < next[i]) hits &= ~sensor;
-            else next[i] = second + wait;
+            // Multi-sensor hits bypass Flood Guard's cooldown multiplier (still obey base wait).
+            const uint32_t effWait = (!multi && fg) ? fg->effectiveWait(int(i), wait) : wait;
+            if (fired[i] && second < last[i] + effWait) {
+                hits &= ~sensor;
+            } else {
+                last[i] = second;
+                fired[i] = true;
+            }
         }
         return hits;
     }
@@ -1962,6 +2799,7 @@ const char *record(uint32_t highest) {
         Session part{};
         part.id = ++highest;
         part.duration = duration ? std::min(logSeconds(), duration - second) : 0;
+        uint32_t partSourceCount[9]{};
         FILE *file = nullptr;
         if (temporary) {
             part.id = UINT32_MAX;
@@ -1971,6 +2809,7 @@ const char *record(uint32_t highest) {
             file = newFile(part);
             if (!file) return "The microSD card failed the write test.";
         }
+        bool tareEmfNow = false;
         {
             Guard lock;
             state.id = part.id;
@@ -1980,13 +2819,21 @@ const char *record(uint32_t highest) {
                 overflow = false;
                 for (auto &slot : pending) slot = {};
                 for (auto &slot : motionSlots) slot.tick = UINT32_MAX;
-                clearSensors();
+                const bool keepLearned = keepLearnedOnStart;
+                keepLearnedOnStart = false;
+                clearSensors(keepLearned);
+                activeMutedMask = savedRoom.mutedMask;
+                preserveMotionBg = keepLearned;
+                tareEmfNow = !keepLearned;
                 ++generation;
                 startUs = esp_timer_get_time();
                 if (state.phase == Phase::Starting) state.phase = Phase::Running;
             }
         }
-        if (!second) tab5_wireless_trigger_full_scan();
+        if (!second) {
+            if (tareEmfNow) tab5_grove_ghost_tare_emf();
+            tab5_wireless_trigger_full_scan();
+        }
         int lastFolder = -1;
         bool done = false;
         const char *error = nullptr;
@@ -2044,14 +2891,43 @@ const char *record(uint32_t highest) {
                 continue;
             }
             row.at = part.elapsed;
-            const bool drop = levels.check(row, spotHighC);
+            float thMargin = 0.0f, ncMargin = 0.0f, emfMargin = 0.0f;
+            uint16_t mutedMask = 0;
+            {
+                Guard lock;
+                if (second == 2) soundTracker.finalizeSettle();
+                thMargin = floodGuard.margin(5);
+                ncMargin = floodGuard.margin(6);
+                emfMargin = floodGuard.margin(8);
+                mutedMask = activeMutedMask;
+            }
+            levels.check(row, spotHighC, thMargin, ncMargin, emfMargin);
+            row.sources &= ~mutedMask;
             row.peak = score(row);
             if (recording.file) row.sources &= ~Motion;
-            row.sources = waits.filter(row.sources, second, limits.interval, drop,
-                                       (row.sources & Motion) && status().motionFrames);
-            if (continuing && row.motion >= (limits.motion + 1) / 2) row.sources |= Motion;
+            {
+                Guard lock;
+                row.sources = waits.filter(row.sources, second, limits.interval, &floodGuard);
+            }
+            if (continuing && !(mutedMask & Motion) && row.motion >= (limits.motion + 1) / 2)
+                row.sources |= Motion;
             if (row.sources || part.elapsed >= 1) continuing = false;
             if (row.sources) {
+                {
+                    Guard lock;
+                    floodGuard.recordFinding(row.sources, second);
+                    armedDiag.lastSources = row.sources;
+                    armedDiag.floodGuardedMask = floodGuard.guardedMask;
+                    for (int i = 0; i < 9; ++i) {
+                        if (row.sources & (1u << i)) {
+                            ++armedDiag.perSourceCount[i];
+                            ++partSourceCount[i];
+                            if (second < 30u && ++earlyHitCount[i] >= 3u) {
+                                armedDiag.earlyFloodMask |= uint16_t(1u << i);
+                            }
+                        }
+                    }
+                }
                 if (temporary) {
                     if (row.sources & Motion) saveGrid(part.id, second, row);
                     cache->indices[cache->count++] = row.at;
@@ -2118,6 +2994,48 @@ const char *record(uint32_t highest) {
             return nullptr;
         }
         if (!finish(file, writeBytes(file, "END\n", 4))) return "The log did not close correctly.";
+        {
+            SessionNote note{};
+            note.id = part.id;
+            note.totalFindings = part.findings;
+            note.valid = true;
+            {
+                Guard lock;
+                note.floodGuardedMask = floodGuard.guardedMask;
+                note.autoAdjustedMask = sessionAutoAdjustedMask;
+            }
+            if (part.findings > 30u) {
+                uint32_t groups[6] = {
+                    partSourceCount[0],
+                    partSourceCount[1],
+                    partSourceCount[2],
+                    partSourceCount[3] + partSourceCount[4],
+                    partSourceCount[5] + partSourceCount[6],
+                    partSourceCount[7] + partSourceCount[8]
+                };
+                int best = -1;
+                uint32_t bestCnt = 0;
+                for (int i = 0; i < 6; ++i) {
+                    if (groups[i] > bestCnt) {
+                        bestCnt = groups[i];
+                        best = i;
+                    }
+                }
+                if (best >= 0 && bestCnt * 4u > part.findings * 3u) {
+                    note.dominantCount = std::min(bestCnt, part.findings);
+                    switch (best) {
+                        case 0: note.dominantSource = Sound; break;
+                        case 1: note.dominantSource = Vibration; break;
+                        case 2: note.dominantSource = Motion; break;
+                        case 3: note.dominantSource = (partSourceCount[3] && partSourceCount[4])
+                                ? (Wifi | Ble) : (partSourceCount[3] ? Wifi : Ble); break;
+                        case 4: note.dominantSource = Thermal | Ncir; break;
+                        default: note.dominantSource = Distance | Emf; break;
+                    }
+                }
+            }
+            recordSessionNote(note);
+        }
         {
             Guard lock;
             state.saved = second;
@@ -3109,6 +4027,156 @@ void processDelete(const Request &request) {
     if (error) snprintf(state.error, sizeof(state.error), "%s", error);
 }
 
+void processDeleteAll() {
+    uint32_t deleted = 0;
+    uint32_t failed = 0;
+    DeleteOutcome lastOutcome = DeleteOutcome::None;
+    bool notesChanged = false;
+
+    if (!mounted()) {
+        lastOutcome = DeleteOutcome::NoSd;
+        Guard lock;
+        state.selected = 0;
+        state.loading = false;
+        sessionTotal = 0;
+        deleteAllState.running = false;
+        deleteAllState.done = true;
+        deleteAllState.lastOutcome = lastOutcome;
+        snprintf(state.error, sizeof(state.error), "Check the microSD card.");
+        return;
+    }
+
+    constexpr int MaxCandidates = 256;
+    uint32_t ids[MaxCandidates]{};
+    int validCount = 0;
+    DIR *dir = opendir(Root);
+    if (!dir) {
+        lastOutcome = (errno == ENOENT) ? DeleteOutcome::Ok : (mounted() ? DeleteOutcome::IoErr : DeleteOutcome::NoSd);
+        if (errno != ENOENT) hal_storage_mark_unmounted();
+    } else {
+        uint32_t rawIds[MaxCandidates]{};
+        int rawN = 0;
+        errno = 0;
+        while (dirent *entry = readdir(dir)) {
+            const char *name = entry->d_name;
+            if (strlen(name) != 8 || strspn(name, "0123456789") != 8) continue;
+            const uint32_t id = strtoul(name, nullptr, 10);
+            if (!id) continue;
+            int i = rawN;
+            while (i && rawIds[i - 1] < id) {
+                if (i < MaxCandidates) rawIds[i] = rawIds[i - 1];
+                --i;
+            }
+            if (i < MaxCandidates) rawIds[i] = id;
+            if (rawN < MaxCandidates) ++rawN;
+        }
+        const int dirErr = errno;
+        closedir(dir);
+        if (dirErr) {
+            hal_storage_mark_unmounted();
+            lastOutcome = DeleteOutcome::NoSd;
+        } else {
+            for (int i = 0; i < rawN; ++i) {
+                Session s{};
+                s.id = rawIds[i];
+                if (readLog(s, false)) ids[validCount++] = rawIds[i];
+            }
+        }
+    }
+
+    {
+        Guard lock;
+        deleteAllState.totalCount = uint32_t(validCount);
+        deleteAllState.deletedCount = 0;
+        deleteAllState.failedCount = 0;
+    }
+
+    for (int i = 0; i < validCount; ++i) {
+        const uint32_t id = ids[i];
+        if (!mounted()) {
+            failed += uint32_t(validCount - i);
+            lastOutcome = DeleteOutcome::NoSd;
+            break;
+        }
+        DeleteOutcome outcome = DeleteOutcome::Ok;
+        DeletePlan plan{};
+        if (!selectSession(id)) {
+            outcome = mounted() ? DeleteOutcome::IoErr : DeleteOutcome::NoSd;
+            ++failed;
+            lastOutcome = outcome;
+        } else if (!inspectDelete(id, WholeSession, plan, outcome)) {
+            ++failed;
+            lastOutcome = outcome;
+        } else {
+            bool starsFailed = false;
+            outcome = eraseSelection(plan, starsFailed);
+            if (outcome == DeleteOutcome::Ok) {
+                ++deleted;
+                Guard lock;
+                for (int k = 0; k < MaxSessionNotes; ++k) {
+                    if (savedNotes.entries[k].valid && savedNotes.entries[k].id == id) {
+                        savedNotes.entries[k] = {};
+                        notesChanged = true;
+                    }
+                }
+            } else {
+                ++failed;
+                lastOutcome = outcome;
+            }
+        }
+        {
+            Guard lock;
+            deleteAllState.deletedCount = deleted;
+            deleteAllState.failedCount = failed;
+            deleteAllState.lastOutcome = lastOutcome;
+        }
+        if (outcome == DeleteOutcome::NoSd || !mounted()) {
+            const int remaining = validCount - (i + 1);
+            if (remaining > 0) failed += uint32_t(remaining);
+            lastOutcome = DeleteOutcome::NoSd;
+            break;
+        }
+        vTaskDelay(1);
+    }
+
+    if (deleted > 0) {
+        hal_storage_bump_epoch();
+    }
+    if (notesChanged) {
+        PersistedNotes copy;
+        {
+            Guard lock;
+            copy = savedNotes;
+        }
+        saveNotesToNvsLocked(copy);
+    }
+    if (mounted()) {
+        hal_storage_refresh_space();
+        uint32_t highest = 0;
+        scan(highest);
+    }
+
+    if (failed == 0 && lastOutcome == DeleteOutcome::None) {
+        lastOutcome = DeleteOutcome::Ok;
+    }
+
+    Guard lock;
+    state.selected = 0;
+    state.loading = false;
+    if (!mounted()) sessionTotal = 0;
+    deleteAllState.deletedCount = deleted;
+    deleteAllState.failedCount = failed;
+    deleteAllState.lastOutcome = lastOutcome;
+    deleteAllState.running = false;
+    deleteAllState.done = true;
+    if (failed > 0) {
+        snprintf(state.error, sizeof(state.error),
+                 lastOutcome == DeleteOutcome::NoSd
+                     ? "Card disconnected during Delete All."
+                     : "Some hunts had unexpected files and were kept.");
+    }
+}
+
 void worker(void *) {
     Request request;
     static ClipReader reader;
@@ -3138,6 +4206,10 @@ void worker(void *) {
             flushPendingStars();
             if (request.command == Command::Preview || request.command == Command::Delete) {
                 processDelete(request);
+                continue;
+            }
+            if (request.command == Command::DeleteAll) {
+                processDeleteAll();
                 continue;
             }
         }
@@ -3227,44 +4299,18 @@ bool send(Request request) {
     return false;
 }
 
-} // namespace
-
-void init() {
-    if (requests) return;
-    Preferences prefs;
-    if (prefs.begin("ghosttrap", true)) {
-        const uint8_t bits = prefs.getUChar(OptionsKey, optionBits({}));
-        if (!(bits & ~(MotionBit | PhotoBit | SoundBit | FastBit | FahrenheitBit))) {
-            Guard lock;
-            savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit),
-                            bool(bits & FastBit),
-                            bool(bits & FahrenheitBit)};
-        }
-        Thresholds saved;
-        if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {
-            Guard lock;
-            limits = saved;
-        }
-        prefs.end();
-    }
-    // Reserve one slot each for replay, page, media, and session commands.
-    requests = xQueueCreate(4, sizeof(Request));
-    photoLock = xSemaphoreCreateMutex();
-    // The ESP32-P4 photo path uses more than 10 KiB through snprintf.
-    // Keep space for the task context, stack guard, and nested library calls.
-    // SD writes can poll between sectors. Keep this work off the camera and audio core.
-    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 16384, nullptr, 1, nullptr, 1) != pdPASS) {
-        vQueueDelete(requests);
-        requests = nullptr;
-    }
-    refresh();
-}
-
-static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames, bool temporary) {
+bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames,
+           bool temporary, bool keepLearned) {
     if (accessories::busy()) return false;
     {
         Guard lock;
-        if (state.loading || busy.load()) return false;
+        if (state.loading || busy.load() || deleteAllState.running) return false;
+        if (!keepLearned) {
+            learnState = {};
+            for (int i = 0; i < ChCount; ++i) pendingLearnMargin[i] = 0.0f;
+            pendingLearnAdjustedMask = 0;
+        }
+        keepLearnedOnStart = keepLearned;
         busy.store(true);
         state = {};
         state.phase = Phase::Starting;
@@ -3282,12 +4328,65 @@ static bool begin(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool 
     return send({Command::Start, 0});
 }
 
+} // namespace
+
+void init() {
+    if (requests) return;
+    {
+        Guard lock;
+        rfTracker[0].reset(false);
+        rfTracker[1].reset(true);
+    }
+    Preferences prefs;
+    if (prefs.begin("ghosttrap", true)) {
+        const uint8_t bits = prefs.getUChar(OptionsKey, optionBits({}));
+        if (!(bits & ~(MotionBit | PhotoBit | SoundBit | FastBit | FahrenheitBit))) {
+            Guard lock;
+            savedOptions = {bool(bits & MotionBit), bool(bits & PhotoBit), bool(bits & SoundBit),
+                            bool(bits & FastBit),
+                            bool(bits & FahrenheitBit)};
+        }
+        Thresholds saved;
+        if (prefs.getBytes("limits1", &saved, sizeof(saved)) == sizeof(saved) && validLimits(saved)) {
+            Guard lock;
+            limits = saved;
+        }
+        PersistedRoom rawRoom{};
+        if (prefs.getBytes(RoomKey, &rawRoom, sizeof(rawRoom)) == sizeof(rawRoom) &&
+            rawRoom.version == 1 && rawRoom.preset <= uint8_t(RoomPreset::Custom)) {
+            Guard lock;
+            savedRoom.preset = RoomPreset(rawRoom.preset);
+            savedRoom.mutedMask = rawRoom.mutedMask & 511u;
+            savedRoom.autoQuiet = (rawRoom.flags & 1u) != 0;
+            savedRoom.learnOnArm = (rawRoom.flags & 2u) != 0;
+        }
+        PersistedNotes rawNotes{};
+        if (prefs.getBytes(NotesKey, &rawNotes, sizeof(rawNotes)) == sizeof(rawNotes) &&
+            rawNotes.version == 1 && rawNotes.head < MaxSessionNotes && rawNotes.count <= MaxSessionNotes) {
+            Guard lock;
+            savedNotes = rawNotes;
+        }
+        prefs.end();
+    }
+    // Reserve one slot each for replay, page, media, and session commands.
+    requests = xQueueCreate(4, sizeof(Request));
+    photoLock = xSemaphoreCreateMutex();
+    // The ESP32-P4 photo path uses more than 10 KiB through snprintf.
+    // Keep space for the task context, stack guard, and nested library calls.
+    // SD writes can poll between sectors. Keep this work off the camera and audio core.
+    if (requests && xTaskCreatePinnedToCore(worker, "tab5_card", 16384, nullptr, 1, nullptr, 1) != pdPASS) {
+        vQueueDelete(requests);
+        requests = nullptr;
+    }
+    refresh();
+}
+
 bool start(uint32_t seconds, bool photosEnabled, bool audioEnabled, bool motionFrames) {
-    return begin(seconds, photosEnabled, audioEnabled, motionFrames, false);
+    return begin(seconds, photosEnabled, audioEnabled, motionFrames, false, false);
 }
 
 bool testSensors() {
-    return begin(60, false, false, false, true);
+    return begin(60, false, false, false, true, false);
 }
 
 static void stopLocked() {
@@ -3470,6 +4569,41 @@ void cancelDelete() {
     Guard lock;
     ++deleteSequence;
     prepared = {};
+}
+
+bool startDeleteAllSessions() {
+    if (accessories::busy() || tab5_usb_diag_muted() || !mounted()) return false;
+    {
+        Guard lock;
+        if (busy.load() || state.loading || learnState.phase != LearnPhase::Idle ||
+            deleteAllState.running || sessionTotal <= 0) return false;
+        state.selected = 0;
+        state.loading = true;
+        state.error[0] = 0;
+        deleteAllState = {};
+        deleteAllState.running = true;
+        deleteAllState.totalCount = uint32_t(sessionTotal);
+    }
+    cancelMedia();
+    cancelDelete();
+    if (!send({Command::DeleteAll, 0})) {
+        Guard lock;
+        deleteAllState.running = false;
+        deleteAllState.done = true;
+        deleteAllState.lastOutcome = DeleteOutcome::IoErr;
+        return false;
+    }
+    return true;
+}
+
+DeleteAllStatus deleteAllStatus() {
+    Guard lock;
+    return deleteAllState;
+}
+
+void clearDeleteAllStatus() {
+    Guard lock;
+    if (!deleteAllState.running) deleteAllState = {};
 }
 
 bool selectedLogCrc(uint32_t id, uint32_t &outCrc, bool &outComplete) {

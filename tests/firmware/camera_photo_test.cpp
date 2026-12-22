@@ -14,8 +14,8 @@ static void sample() {
     const CameraSource source{raw, view, colors};
     uint8_t levels[24 * 14];
     memset(levels, 95, sizeof(levels));
-    // The strongest change follows the trigger by two samples.
-    if (tick == trigger) memset(levels, 165, 40);
+    // Sustained movement: 2 consecutive frames satisfy Tier 1 dwell; strongest change at trigger + 2.
+    if (tick == trigger || tick == trigger + 1) memset(levels, 165, 40);
     if (tick == trigger + 2) memset(levels, 165, 112);
     static uint16_t pixels[MotionWidth * MotionHeight];
     pixels[0] = tick;

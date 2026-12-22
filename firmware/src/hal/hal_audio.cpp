@@ -112,7 +112,7 @@ static float              s_ambient_db_base  = 33.0f;
 static uint32_t           s_prng_state       = 0xA57F1337u;
 
 static bool audio_cancelled(void) {
-    return s_evp_abort || capture::active();
+    return s_evp_abort || capture::silenceAudio();
 }
 
 static inline int16_t clamp_i16(int32_t v) {
@@ -212,8 +212,8 @@ static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_S
         for (int i = 2; i < 64; ++i) {
             if (re[i] * re[i] + im[i] * im[i] > re[peak] * re[peak] + im[peak] * im[peak]) peak = i;
         }
+        // capture::microphone() owns SoundRise during active Capture so LOG.CSV matches Capture's true trigger rise.
         capture::measure({{capture::Balance, 100 * s_evp.lr_balance},
-                          {capture::SoundRise, 10 * s_evp.anomaly_db_delta},
                           {capture::ToneHz, rms > 0.0001f ? float(125 * peak) : 0.f}});
     }
 
@@ -1202,7 +1202,7 @@ static void audio_worker_task(void* arg) {
                 run_review_clip(cmd, &mic_running, &spk_running);
                 continue;
             }
-            if (capture::active() || cmd.type == ACMD_EVP_STOP) {
+            if (capture::silenceAudio() || cmd.type == ACMD_EVP_STOP) {
                 s_geiger_queued = false;
                 s_evp_abort = false;
                 s_evp.mode  = TAB5_EVP_IDLE;
@@ -1407,7 +1407,7 @@ extern "C" bool tab5_audio_clip_failed(void) {
 }
 
 static bool audio_busy() {
-    return !s_audio_queue || capture::active() || tab5_audio_clip_playing();
+    return !s_audio_queue || capture::silenceAudio() || tab5_audio_clip_playing();
 }
 
 extern "C" void tab5_audio_play_tone(uint16_t freq_hz, uint16_t duration_ms) {

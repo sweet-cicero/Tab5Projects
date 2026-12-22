@@ -70,12 +70,13 @@ void vTaskDelay(int ms) {
         const int tick = elapsedMs() * 15 / 1000;
         static uint16_t small[MotionWidth * MotionHeight];
         if (jitter && elapsedMs() == 4000) {
-            // The camera misses 4200 ms. The strongest change occurs just before the second ends.
+            // The camera misses 4200 ms. Sustained 2-frame change occurs just before the second ends.
             for (int time : {4000, 4066, 4134, 4266, 4334, 4400, 4467, 4533, 4600,
                              4667, 4734, 4800, 4867, 4933, 4999, 5066, 5134}) {
                 nowUs = startUs + time * 1000;
                 memset(levels, 125, sizeof(levels));
                 if (time == 4066) levels[0] = 255;
+                if (time == 4933) memset(levels, 255, 40);
                 if (time == 4999) memset(levels, 255, 48);
                 small[0] = time;
                 camera(nullptr, levels, 0, small);

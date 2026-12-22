@@ -198,6 +198,28 @@ static void populate_fallback_ble(void) {
     s_wireless_work.ble_seen = n;
 }
 
+static bool wifi_entry_fresh(uint64_t bssid_key, uint32_t scan_start_ms) {
+    if (!bssid_key) return false;
+    for (uint8_t i = 0; i < rfsched::kWifiCacheCap; ++i) {
+        const auto& e = s_wifi_cache.entries[i];
+        if (e.used && e.bssid_key == bssid_key) {
+            return (int32_t)(e.last_seen_ms - scan_start_ms) >= 0;
+        }
+    }
+    return false;
+}
+
+static bool ble_entry_fresh(uint64_t mac_key, uint32_t scan_start_ms) {
+    if (!mac_key) return false;
+    for (uint8_t i = 0; i < rfsched::kBleCacheCap; ++i) {
+        const auto& e = s_ble_cache.entries[i];
+        if (e.used && e.mac_key == mac_key) {
+            return (int32_t)(e.last_seen_ms - scan_start_ms) >= 0;
+        }
+    }
+    return false;
+}
+
 static uint16_t ingest_wifi_scan_results(int16_t found, uint32_t now_ms) {
     uint16_t valid_raw = 0;
     for (int16_t i = 0; i < found; ++i) {
@@ -289,7 +311,8 @@ static void run_wifi_scan_job(bool force_full) {
     const uint8_t n = s_wireless_work.wifi_count;
     capture::RadioSample samples[TAB5_MAX_WIFI_NETWORKS];
     for (uint8_t i = 0; i < n; ++i) {
-        samples[i] = {s_work_wifi_bssid[i], s_wireless_work.wifi_list[i].rssi};
+        const bool fresh = live_ok && wifi_entry_fresh(s_work_wifi_bssid[i], t0);
+        samples[i] = {s_work_wifi_bssid[i], s_wireless_work.wifi_list[i].rssi, fresh};
     }
     capture::radioSamples(false, !s_wireless_work.using_fallback_demo, n, samples, n);
     s_wireless_work.ble_available = s_ble_ready;
@@ -493,7 +516,8 @@ static void run_ble_scan_job(bool force_active) {
     for (uint8_t i = 0; i < n; ++i) {
         uint64_t id = parse_mac_string(s_wireless_work.ble_list[i].mac);
         if (!id) id = hash_ssid_channel(s_wireless_work.ble_list[i].name, i);
-        samples[scount++] = {id, s_wireless_work.ble_list[i].rssi};
+        const bool fresh = valid && ble_entry_fresh(id, t0);
+        samples[scount++] = {id, s_wireless_work.ble_list[i].rssi, fresh};
     }
     capture::radioSamples(true, valid, n, samples, scount);
     s_wireless_work.last_scan_ms = now_done;
@@ -585,7 +609,7 @@ static void wireless_worker_task(void* arg) {
         const Tab5ScreenId scr = ui_get_active_screen();
         const bool in_review   = (scr == TAB5_SCREEN_TRACE && ui_trace_panel() == TracePanel::Review);
         rfsched::SchedContext ctx;
-        ctx.capture_active = capture::active();
+        ctx.capture_active = capture::needsFastRadio();
         ctx.is_rf_screen   = (scr == TAB5_SCREEN_RF);
         ctx.is_fast_screen = (!in_review && (scr == TAB5_SCREEN_HOME || scr == TAB5_SCREEN_TRACE));
         ctx.in_review      = in_review;

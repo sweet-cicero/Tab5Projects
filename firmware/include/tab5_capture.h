@@ -14,7 +14,7 @@ struct Thresholds {
     int sound = 15;      // Rise above ambient sound in dB.
     int vibration = 45;  // Acceleration in mg.
     int motion = 10;     // Percent of the image that changed.
-    int radio = 6;       // Absolute change in dB.
+    int radio = 6;       // Excess change above per-peer jitter in dB.
     int interval = 8;    // Wait between triggers from the same sensor.
 };
 constexpr Thresholds MinThresholds{5, 5, 1, 1, 1};
@@ -60,7 +60,7 @@ struct Finding {
     uint32_t at;  // Seconds from the start of this file.
     // A source bit identifies a trigger. An availability bit identifies a fresh reading.
     uint16_t sources, available;
-    // Relative sound level, vibration, percent of changed cells, and absolute radio changes in dB.
+    // Relative sound level, above-floor vibration, percent of changed cells, and excess radio changes in dB.
     float db, mg, motion, wifiDelta, bleDelta;
     float coolC, warmC, spotC, distanceMm;
     uint8_t peak, light, wifiCount, bleCount;
@@ -92,6 +92,104 @@ struct Media {
     std::unique_ptr<int16_t[], Free> samples;  // Mono PCM at 16 kHz.
     uint32_t count = 0;  // Number of audio samples.
 };
+
+// ==========================================================================
+// Environmental Baselining, Live Readiness, Guided Learn Room & Batch Delete
+// ==========================================================================
+
+enum ChannelIndex : uint8_t { ChSound = 0, ChVibration = 1, ChMotion = 2, ChRadio = 3, ChCount = 4 };
+
+struct LiveChannelStats {
+    float current = 0;        // Trigger metric: Sound=rise dB, Vib=above-floor mg, Motion=above-floor %, Radio=max excess dB
+    float floor = 0;          // Ambient floor: Sound=ambient dB, Vib=vibFloor mg, Motion=noiseFloor %, Radio=active jitter allowance dB
+    float peak8s = 0;         // Rolling 8 s peak of `current`
+    float effectiveLimit = 0; // Active limit (user threshold + any Tier 2 residual / Tier 3 flood step)
+    bool available = false;
+    bool muted = false;       // Set in RoomConfig::mutedMask
+    bool standby = false;     // True for Motion while SC2356 is in LP-11 standby
+    uint8_t state = 0;        // 0=unavailable/standby, 1=calm (<70% limit), 2=near (>=70%), 3=triggering (>=100%)
+};
+
+struct LiveSnapshot {
+    LiveChannelStats ch[ChCount];
+    float soundRawDb = 0;
+    bool radioWarmingUp = false; // True while active RF peers have hits < 4
+    uint8_t wifiFreshScans = 0;
+    uint8_t bleFreshScans = 0;
+};
+
+LiveSnapshot liveSnapshot();
+void requestCameraPreview(bool enable); // Wakes SC2356 on demand (e.g., Home Motion tap / Match Room); auto-expires after 15 s idle
+bool cameraPreviewActive();
+void notifyScreenDim();                 // Called by ui_manager.cpp on auto-dim (235->5); blanks Motion triggers for 1.5 s
+
+enum class RoomPreset : uint8_t { Quiet = 0, Normal = 1, Noisy = 2, Custom = 3 };
+
+struct RoomConfig {
+    RoomPreset preset = RoomPreset::Normal;
+    uint16_t mutedMask = 0; // Source bitmask muted for Capture (0 = all enabled)
+    bool autoQuiet = true;  // Default ON: auto-apply learned residual margins during Learn Room
+    bool learnOnArm = true; // Default ON: ARM ALL SENSORS runs StepBack -> Sampling -> Arm
+};
+
+RoomConfig roomConfig();
+bool setRoomConfig(const RoomConfig &cfg);
+Thresholds presetThresholds(RoomPreset preset);
+
+enum class LearnPhase : uint8_t { Idle, StepBack, Sampling, Verdict, Done };
+
+struct LearnChannelVerdict {
+    bool sampled = false;
+    bool noisy = false;       // Residual spikes exceeded limit, or camera too dark (<8%)
+    bool tooDark = false;     // Motion only: light < 8%
+    float floor = 0;          // Learned ambient floor
+    float residualPeak = 0;   // Peak of Tier 1 excess metric during Sampling
+    int suggestedLimit = 0;   // Only raised above current limit when residual spikes require it (no double-cushioning)
+};
+
+struct LearnStatus {
+    LearnPhase phase = LearnPhase::Idle;
+    bool armAfter = false;
+    uint32_t targetSeconds = 0;
+    uint16_t elapsedMs = 0;        // Elapsed in current phase
+    uint16_t phaseDurationMs = 0;  // 5000 StepBack; 10000..20000 Sampling; 4000 Verdict
+    bool waitingForRadio = false;  // True when elapsed >= 10 s waiting for >= 5 fresh scans/active radio (20 s cap)
+    uint8_t wifiScans = 0;
+    uint8_t bleScans = 0;
+    bool anyNoisy = false;
+    bool autoAdjusted = false;
+    LearnChannelVerdict ch[ChCount];
+    Thresholds suggested{};        // Ready to copy into Alert Limits draft or auto-apply
+    char summary[64]{};            // Plain-English kid-friendly verdict
+};
+
+bool startLearn(bool armAfter, uint32_t armSeconds = 0);
+void skipStepBack();
+void skipVerdictArmNow();
+void cancelLearn();
+LearnStatus learnStatus();
+
+struct ArmedDiagnostics {
+    uint16_t lastSources = 0;      // Source bitmask of most recent finding
+    uint16_t floodGuardedMask = 0; // Sources where session-sticky Flood Guard stepped up
+    uint16_t earlyFloodMask = 0;   // Sources that fired >= 3x in first 30 s
+    uint32_t perSourceCount[9]{};  // Per-Source finding counts (0=Sound..8=Emf) in current session
+};
+
+struct SessionNote {
+    uint32_t id = 0;
+    uint16_t floodGuardedMask = 0;
+    uint16_t autoAdjustedMask = 0;
+    uint16_t dominantSource = 0;   // Set when totalFindings > 30 and >75% are from one channel
+    uint32_t dominantCount = 0;
+    uint32_t totalFindings = 0;
+    int recommendedLimit = 0;      // Suggested new Thresholds value for dominantSource (0 if none)
+    bool valid = false;
+};
+
+ArmedDiagnostics armedDiagnostics();
+bool sessionNote(uint32_t sessionId, SessionNote &out);
+bool analyzeOpenSession(SessionNote &out);
 
 // Call init after HAL startup. Call update after each HAL update.
 void init();
@@ -153,6 +251,19 @@ bool selectedLogCrc(uint32_t id, uint32_t &outCrc, bool &outComplete);
 enum class DeleteOutcome : uint8_t { None, Ok, Stale, NoSd, NotFound, BadReq, IoErr };
 DeleteOutcome lastDeleteOutcome();
 
+struct DeleteAllStatus {
+    bool running = false;
+    bool done = false;
+    uint32_t deletedCount = 0;
+    uint32_t failedCount = 0;
+    uint32_t totalCount = 0;
+    DeleteOutcome lastOutcome = DeleteOutcome::None;
+};
+
+bool startDeleteAllSessions();
+DeleteAllStatus deleteAllStatus();
+void clearDeleteAllStatus();
+
 // Only the hardware workers supply samples. Never pass simulated or repeated data.
 void microphone(const int16_t *stereo, uint32_t frames);
 struct Sample { Measurement field; float value; };
@@ -162,11 +273,17 @@ bool needsPhoto();
 // Supply the grid and the small color frame together, even when photos are enabled.
 bool needsMotionFrame();
 bool needsFastExposure();
+// Hardware worker coordination helpers for Learn Room & on-demand preview.
+bool needsCameraActive();
+bool needsFastRadio();
+bool silenceAudio();
+void cameraExposure(uint16_t lines, uint16_t gain);
 void camera(const uint16_t *rgb565, const uint8_t *levels = nullptr, uint8_t orientation = 0,
             const uint16_t *motionFrame = nullptr, const CameraSource *source = nullptr);
 struct RadioSample {
     uint64_t id;
     int8_t rssi;
+    bool fresh = true;
 };
 void radio(bool ble, bool valid, uint8_t count, int8_t strongest);
 void radioSamples(bool ble, bool valid, uint8_t count, const RadioSample *samples, uint8_t sampleCount);

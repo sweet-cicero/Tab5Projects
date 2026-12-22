@@ -145,6 +145,7 @@ const tab5_storage_state_t* tab5_storage_get_state() { return nullptr; }
 Tab5ScreenId ui_get_active_screen() { return TAB5_SCREEN_TRACE; }
 namespace capture {
 bool active() { return capturing; }
+bool silenceAudio() { return capturing; }
 void microphone(const int16_t*, uint32_t) {}
 void measure(std::initializer_list<Sample>) {}
 }

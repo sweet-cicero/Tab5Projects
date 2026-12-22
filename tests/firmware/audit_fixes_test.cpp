@@ -38,18 +38,18 @@ void vTaskDelay(int ms) {
         port(Emf, (s == 4) ? 55.0f : 3.0f);
     } else if (testMode == Mode::RadioBle) {
         if (sub == 0) {
-            if (s == 1) {
-                // Scan #1: transient passerby phone (-48 dBm) + steady room sensor (-68 dBm)
-                const RadioSample scan1[] = {{0xAA1122334455ULL, -48}, {0xCCDDEE010203ULL, -68}};
-                radioSamples(true, true, 2, scan1, 2);
-            } else if (s == 5) {
-                // Scan #2: passerby phone vanished; room sensor still steady at -68 dBm -> MUST NOT false-trigger!
-                const RadioSample scan2[] = {{0xCCDDEE010203ULL, -68}};
-                radioSamples(true, true, 1, scan2, 1);
-            } else if (s == 9) {
-                // Scan #3: room sensor shadowed by 14 dB (-82 dBm) -> MUST trigger Ble!
-                const RadioSample scan3[] = {{0xCCDDEE010203ULL, -82}};
-                radioSamples(true, true, 1, scan3, 1);
+            if (s >= 1 && s <= 4) {
+                // Scans #1..#4: warm up room sensor (-68 dBm) + transient passerby phone (-48 dBm)
+                const RadioSample scan[] = {{0xAA1122334455ULL, -48, true}, {0xCCDDEE010203ULL, -68, true}};
+                radioSamples(true, true, 2, scan, 2);
+            } else if (s == 5 || s == 6) {
+                // Passerby phone vanished; room sensor still steady at -68 dBm -> MUST NOT false-trigger!
+                const RadioSample scan[] = {{0xCCDDEE010203ULL, -68, true}};
+                radioSamples(true, true, 1, scan, 1);
+            } else if (s == 8 || s == 9) {
+                // 2 consecutive fresh shadowed scans (-68 -> -82 dBm, +14 dB drop) -> MUST trigger Ble at s=9!
+                const RadioSample scan[] = {{0xCCDDEE010203ULL, -82, true}};
+                radioSamples(true, true, 1, scan, 1);
             }
         }
     } else if (testMode == Mode::DimShadow) {
@@ -237,8 +237,8 @@ static void checkPerMacAdaptiveBleBaseline() {
     assert(start(12, false, false, false));
     runWorker(false);
     Finding f{};
-    // Only s=9 (room beacon shadowed -68 -> -82 dBm) should trigger; s=5 passerby disappearance must NOT trigger!
-    assert(findingCount() == 1 && finding(0, f) && f.at == 9 && (f.sources & Ble) && f.bleDelta >= 12);
+    // Only s=9 (2nd consecutive shadowed scan -68 -> -82 dBm) triggers; s=5 passerby vanish & s=8 1-scan dwell do NOT!
+    assert(findingCount() == 1 && finding(0, f) && f.at == 9 && (f.sources & Ble) && f.bleDelta >= 6);
     assert(reading(5, f) && (f.available & Ble) && !(f.sources & Ble) && f.bleDelta == 0);
 }
 

@@ -1034,6 +1034,9 @@ static void checkRetuneAndSessionNote() {
     assert(contains("5901 alerts") && contains("Raise limit"));
     tap(Action::Retune);
     assert(card.limits.radio == 19 && contains("Radio limit raised to 19 dB"));
+    // Exercise count == 0 with banner active (e.g. empty Starred filter on flooded session).
+    tap(Action::Filter, Starred);
+    assert(!count && contains("No matching findings") && contains("Radio limit raised to 19 dB"));
 
     // Flood-guard-only banner (no dominant retune) renders notice without Raise limit button.
     card = {};

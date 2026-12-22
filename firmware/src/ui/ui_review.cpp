@@ -1208,7 +1208,7 @@ void drawFindings() {
         if (stored) button(column(links, 3, actions), "Delete", Action::Delete, 0, Warning);
     } else {
         const int y = port ? 700 : 380;
-        drawTimeline(port ? box(24, hasBanner ? 314 : 302, 672, 84) : box(33, hasBanner ? 210 : 204, 1214, 80));
+        drawTimeline(port ? box(24, hasBanner ? 340 : 302, 672, 84) : box(33, hasBanner ? 236 : 204, 1214, 80));
         center(y, total ? "No matching findings" : "No findings", g_pal.primary, BM_FONT_40);
         if (total || run.elapsed) {
             button(box(g_fb_w / 2 - 148, y + 65, 296, 70), total ? "Show all" : "All readings",

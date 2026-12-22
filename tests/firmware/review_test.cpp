@@ -12,9 +12,21 @@ static void *heap_caps_malloc(size_t size, int) { return failAllocation ? nullpt
 static struct {
     bool running, temporary, loading, pending, changed, failed, quiet, removedHunt;
     int confirmed;
+    int sessionCountOverride = -1;
     uint32_t removedAt = UINT32_MAX;
     uint64_t starredMask = 0;
     capture::DeletePreview preview;
+    capture::Thresholds limits{};
+    capture::LearnPhase learnPhase = capture::LearnPhase::Idle;
+    capture::SessionNote note{};
+    capture::DeleteAllStatus delAll{};
+    int deleteAllStarts = 0;
+    int deleteAllClears = 0;
+    bool deleteAllReject = false;
+    bool tripwireArmed = false;
+    int tripwireDisarms = 0;
+    gtx::BannerState usbBanner = gtx::BannerState::Hidden;
+    bool usbModal = false;
 } card;
 
 static uint32_t nowMs;
@@ -38,9 +50,22 @@ UiGhostPalette g_pal{};
 bool ui_is_night_red() { return false; }
 const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
     static tab5_grove_ghost_state_t g{};
+    g.tripwire_armed = card.tripwireArmed;
     return &g;
 }
-void tab5_grove_ghost_arm_tripwire(bool) {}
+void tab5_grove_ghost_arm_tripwire(bool arm) {
+    if (!arm && card.tripwireArmed) ++card.tripwireDisarms;
+    card.tripwireArmed = arm;
+}
+UiUsbBannerSnapshot ui_usb_banner_get_state(void) {
+    UiUsbBannerSnapshot s{};
+    s.state = card.usbBanner;
+    return s;
+}
+bool ui_usb_banner_modal_active(void) { return card.usbModal; }
+void ui_draw_gauge_bar(int16_t x, int16_t y, int16_t w, int16_t h, float, uint16_t, uint16_t) {
+    assert(x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= g_fb_w && y + h <= g_fb_h);
+}
 bool ui_rect_tapped(const UiRect &r, const tab5_touch_state_t *touch, int16_t pad) {
     if (!touch) return false;
     for (uint8_t i = 0; i < TAB5_MAX_TOUCH_POINTS; ++i) {
@@ -97,15 +122,45 @@ namespace capture {
 bool active() { return card.running; }
 void refresh() {}
 bool open(uint32_t) { return true; }
-int sessionCount() { return card.removedHunt ? 0 : 1; }
+int sessionCount() {
+    if (card.sessionCountOverride >= 0) return card.sessionCountOverride;
+    return card.removedHunt ? 0 : 1;
+}
 int findingCount() {
     if (card.quiet || card.removedHunt) return 0;
     return (legacyLog ? 28800 / 8 : 5) - int(card.removedAt != UINT32_MAX);
 }
 bool session(int index, Session &out) {
-    assert(index == 0);
-    out = {1, 28800, 28800, uint32_t(findingCount()), "2026-03-01 14:22:11", false};
+    assert(index >= 0 && index < sessionCount());
+    out = {uint32_t(index + 1), 28800, 28800, uint32_t(findingCount()), "2026-03-01 14:22:11", false};
     return true;
+}
+Thresholds thresholds() { return card.limits; }
+bool setThresholds(const Thresholds &limits) {
+    card.limits = limits;
+    return true;
+}
+LearnStatus learnStatus() {
+    LearnStatus ls{};
+    ls.phase = card.learnPhase;
+    return ls;
+}
+bool analyzeOpenSession(SessionNote &out) {
+    out = card.note;
+    return card.note.valid;
+}
+bool startDeleteAllSessions() {
+    if (card.deleteAllReject) return false;
+    ++card.deleteAllStarts;
+    card.delAll = {};
+    card.delAll.running = true;
+    card.delAll.totalCount = uint32_t(sessionCount());
+    return true;
+}
+DeleteAllStatus deleteAllStatus() { return card.delAll; }
+void clearDeleteAllStatus() {
+    ++card.deleteAllClears;
+    card.delAll = {};
 }
 Options choices;
 Options options() { return choices; }
@@ -964,6 +1019,136 @@ static void checkSpectrum() {
     assert(!speakerActive);
 }
 
+static void checkRetuneAndSessionNote() {
+    card = {};
+    card.note = {};
+    card.note.id = 1;
+    card.note.valid = true;
+    card.note.dominantSource = capture::Wifi | capture::Ble;
+    card.note.dominantCount = 5901;
+    card.note.totalFindings = 5958;
+    card.note.recommendedLimit = 19;
+    card.note.floodGuardedMask = capture::Wifi | capture::Ble;
+    openLatest(false);
+    assert(view == View::Findings);
+    assert(contains("5901 alerts") && contains("Raise limit"));
+    tap(Action::Retune);
+    assert(card.limits.radio == 19 && contains("Radio limit raised to 19 dB"));
+
+    // Flood-guard-only banner (no dominant retune) renders notice without Raise limit button.
+    card = {};
+    card.note = {};
+    card.note.id = 1;
+    card.note.valid = true;
+    card.note.floodGuardedMask = capture::Sound;
+    openLatest(false);
+    assert(contains("Auto-quieted steady Sound") && !findTarget(Action::Retune).w);
+    card = {};
+}
+
+static void checkDeleteAll() {
+    card = {};
+    card.sessionCountOverride = 12;
+    ui_review_open(false);
+    tick();
+    assert(view == View::Library && sessions == 12);
+    assert(findTarget(Action::DeleteAll).w);
+
+    // Disabled when USB banner or USB modal or Capture or Learn Room is active.
+    card.usbBanner = gtx::BannerState::Copying;
+    redraw = true;
+    tick();
+    assert(!findTarget(Action::DeleteAll).w);
+    card.usbBanner = gtx::BannerState::Hidden;
+    card.usbModal = true;
+    redraw = true;
+    tick();
+    assert(!findTarget(Action::DeleteAll).w);
+    card.usbModal = false;
+    card.learnPhase = capture::LearnPhase::Sampling;
+    redraw = true;
+    tick();
+    assert(!findTarget(Action::DeleteAll).w);
+    card.learnPhase = capture::LearnPhase::Idle;
+    redraw = true;
+    tick();
+    assert(findTarget(Action::DeleteAll).w);
+
+    // Tap 1 -> 250 ms finger-lift debounce -> 5 s idle timeout resets cleanly.
+    tap(Action::DeleteAll);
+    assert(deleteAllTaps == 1 && contains("Tap 2 more times to delete all 12 hunts"));
+    assert(!findTarget(Action::DeleteAll).w && findTarget(Action::DeleteAllCancel).w);
+    tick(100);
+    assert(!findTarget(Action::DeleteAll).w);
+    tick(200);
+    assert(findTarget(Action::DeleteAll).w);
+    tick(5000);
+    assert(deleteAllTaps == 0 && !findTarget(Action::DeleteAllCancel).w);
+
+    // Cancel and closing Review both reset armed state.
+    tap(Action::DeleteAll);
+    assert(deleteAllTaps == 1);
+    tap(Action::DeleteAllCancel);
+    assert(deleteAllTaps == 0);
+    tap(Action::DeleteAll);
+    assert(deleteAllTaps == 1);
+    ui_review_close();
+    assert(deleteAllTaps == 0);
+
+    // Full 3-tap Delete All -> live progress -> clean completion.
+    ui_review_open(false);
+    tick();
+    card.tripwireArmed = true;
+    tap(Action::DeleteAll);
+    assert(deleteAllTaps == 1);
+    tick(260);
+    assert(findTarget(Action::DeleteAll).w);
+    tap(Action::DeleteAll);
+    assert(deleteAllTaps == 2 && contains("Tap 1 more time - permanent!"));
+    assert(!findTarget(Action::DeleteAll).w);
+    tick(260);
+    assert(findTarget(Action::DeleteAll).w);
+    tap(Action::DeleteAll);
+    assert(card.deleteAllStarts == 1 && card.tripwireDisarms == 1 && view == View::DeletingAll);
+    assert(ui_review_busy() && ui_review_delete_busy());
+    assert(contains("Deleting hunts...") && contains("Keep the card inserted."));
+
+    card.delAll.deletedCount = 5;
+    tick(100);
+    assert(contains("Deleting 5 / 12..."));
+
+    card.delAll.running = false;
+    card.delAll.done = true;
+    card.delAll.deletedCount = 12;
+    card.delAll.failedCount = 0;
+    card.delAll.lastOutcome = capture::DeleteOutcome::Ok;
+    card.sessionCountOverride = 0;
+    tick(100);
+    assert(view == View::Library && !ui_review_busy() && !ui_review_delete_busy());
+    assert(card.deleteAllClears == 1 && contains("Deleted all 12 hunts."));
+
+    // Partial skip (unexpected files) shows amber summary cleanly.
+    card.sessionCountOverride = 4;
+    ui_review_open(false);
+    tick();
+    tap(Action::DeleteAll);
+    tick(260);
+    tap(Action::DeleteAll);
+    tick(260);
+    tap(Action::DeleteAll);
+    assert(view == View::DeletingAll);
+    card.delAll.running = false;
+    card.delAll.done = true;
+    card.delAll.deletedCount = 3;
+    card.delAll.failedCount = 1;
+    card.delAll.totalCount = 4;
+    card.delAll.lastOutcome = capture::DeleteOutcome::BadReq;
+    card.sessionCountOverride = 1;
+    tick(100);
+    assert(view == View::Library && contains("Deleted 3 of 4 hunts. 1 skipped (unexpected files)."));
+    card = {};
+}
+
 int main() {
     for (bool portrait : {false, true}) {
         g_fb_w = portrait ? 720 : 1280;
@@ -977,6 +1162,8 @@ int main() {
         checkPhoto();
         checkSpectrum();
         checkDelete();
+        checkRetuneAndSessionNote();
+        checkDeleteAll();
     }
     puts("The Review tests passed in both orientations.");
 }

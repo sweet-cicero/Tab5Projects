@@ -1,6 +1,7 @@
 #include "ui_review.h"
 #include "ui_trace.h"
 #include "ui_temperature.h"
+#include "ui_usb_banner.h"
 #include "tab5_fft.h"
 #include <atomic>
 #include <math.h>
@@ -15,12 +16,12 @@ using capture::Session;
 
 enum class View {
     Scan, Open, Library, Findings, Readings, Motion, Photo, Trends, Temperature, Spectrum, Sensors,
-    Delete, Preview, Confirm, Deleting, Canceling
+    Delete, Preview, Confirm, Deleting, DeletingAll, Canceling
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
     Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
-    Delete, DeleteFinding, DeleteHunt, Cancel, Confirm
+    Delete, DeleteFinding, DeleteHunt, Cancel, Confirm, DeleteAll, DeleteAllCancel, Retune
 };
 enum class Mode { Trails, Camera, Grid };
 enum class Playback { Idle, LoadSound, LoadPhoto, Playing, Switching };
@@ -94,6 +95,16 @@ static const char* mediaError;
 static int step, imageStep;
 static ReplayState frameState;
 static uint32_t lastFrame, frameRemainder;
+static capture::SessionNote sessionNoteInfo;
+static bool retuneApplied;
+static char retuneConfirmText[64];
+static uint8_t deleteAllTaps;
+static uint32_t deleteAllTapAt;
+static bool deleteAllWaitRelease;
+static UiRect deleteAllBtnArea;
+static char libraryNotice[96];
+static bool libraryNoticeWarn;
+static uint32_t lastDeleteAllDone = UINT32_MAX;
 static std::atomic<bool> s_review_open{false};
 static std::atomic<bool> s_review_delete_busy{false};
 static std::atomic<bool> s_external_change_pending{false};
@@ -103,7 +114,7 @@ void syncReviewDeleteFlag() {
     const bool busyDelete = s_review_open.load(std::memory_order_relaxed) &&
                             (view == View::Delete || view == View::Preview ||
                              view == View::Confirm || view == View::Deleting ||
-                             view == View::Canceling);
+                             view == View::DeletingAll || view == View::Canceling);
     s_review_delete_busy.store(busyDelete, std::memory_order_release);
 }
 
@@ -140,15 +151,19 @@ void target(UiRect r, Action action, int value = 0) {
     }
 }
 
-enum Style { Plain, Active, Primary, Disabled, Warning };
+enum Style { Plain, Active, Primary, Disabled, Warning, Danger };
 
 void drawButton(UiRect r, const char* text, Style style) {
     const uint16_t bg = style == Primary ? g_pal.primary :
-                        style == Active ? g_pal.bg_elevated : g_pal.bg_panel;
-    const uint16_t fg = style == Primary ? g_pal.bg_ink : style == Active ? g_pal.primary :
-                        style == Disabled ? g_pal.line : style == Warning ? g_pal.alert : g_pal.text_primary;
+                        style == Danger  ? g_pal.alert :
+                        style == Active  ? g_pal.bg_elevated : g_pal.bg_panel;
+    const uint16_t fg = style == Primary ? g_pal.bg_ink :
+                        style == Danger  ? g_pal.text_dark :
+                        style == Active  ? g_pal.primary :
+                        style == Disabled ? g_pal.line :
+                        style == Warning ? g_pal.alert : g_pal.text_primary;
     fill(r, bg);
-    bm_draw_rect(r.x, r.y, r.w, r.h, style == Warning ? g_pal.alert :
+    bm_draw_rect(r.x, r.y, r.w, r.h, (style == Warning || style == Danger) ? g_pal.alert :
                  style == Active || style == Primary ? g_pal.primary : g_pal.line);
     BmFontId font = r.h > 60 && bm_text_width(text, BM_FONT_24) < r.w - 16 ? BM_FONT_24 : BM_FONT_18;
     bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, text, fg, bg, font, BM_ALIGN_MID_CENTER);
@@ -422,9 +437,120 @@ void applyFilter(Filter choice, int position = 0) {
     selectFinding(position < count ? position : count ? count - 1 : 0);
 }
 
+void resetDeleteAllArmed() {
+    deleteAllTaps = 0;
+    deleteAllWaitRelease = false;
+    deleteAllBtnArea = {};
+}
+
+bool usbTransferBusy() {
+    return ui_usb_banner_get_state().state != gtx::BannerState::Hidden || ui_usb_banner_modal_active();
+}
+
+bool canDeleteAll() {
+    const auto st = capture::status();
+    return sessions > 0 && !st.temporary && !st.loading && !capture::active() &&
+           capture::learnStatus().phase == capture::LearnPhase::Idle && !usbTransferBusy();
+}
+
+const char* sourceGroupName(uint16_t mask) {
+    if (mask & (capture::Wifi | capture::Ble)) return "Radio";
+    if (mask & capture::Sound) return "Sound";
+    if (mask & capture::Vibration) return "Vibration";
+    if (mask & capture::Motion) return "Motion";
+    if (mask & (capture::Thermal | capture::Ncir)) return "Thermal";
+    if (mask & (capture::Distance | capture::Emf)) return "Port A";
+    return "Sensor";
+}
+
+const char* sourceGroupUnit(uint16_t mask) {
+    if (mask & (capture::Wifi | capture::Ble)) return "dB";
+    if (mask & capture::Sound) return "dB";
+    if (mask & capture::Vibration) return "mg";
+    if (mask & capture::Motion) return "%";
+    return "";
+}
+
+void formatMaskNames(char* out, size_t cap, uint16_t mask) {
+    out[0] = 0;
+    auto add = [&](const char* name) {
+        size_t n = strlen(out);
+        snprintf(out + n, cap - n, "%s%s", n ? ", " : "", name);
+    };
+    if (mask & capture::Sound) add("Sound");
+    if (mask & capture::Vibration) add("Vibration");
+    if (mask & capture::Motion) add("Motion");
+    if (mask & (capture::Wifi | capture::Ble)) add("Radio");
+    if (mask & (capture::Thermal | capture::Ncir | capture::Distance | capture::Emf)) add("Port A");
+}
+
+void applyRetune(const capture::SessionNote& note) {
+    if (!note.valid || !note.dominantSource || note.recommendedLimit <= 0) return;
+    auto lim = capture::thresholds();
+    if (note.dominantSource & (capture::Wifi | capture::Ble)) {
+        lim.radio = ui_clampi(note.recommendedLimit, capture::MinThresholds.radio, capture::MaxThresholds.radio);
+    } else if (note.dominantSource & capture::Sound) {
+        lim.sound = ui_clampi(note.recommendedLimit, capture::MinThresholds.sound, capture::MaxThresholds.sound);
+    } else if (note.dominantSource & capture::Vibration) {
+        lim.vibration = ui_clampi(note.recommendedLimit, capture::MinThresholds.vibration, capture::MaxThresholds.vibration);
+    } else if (note.dominantSource & capture::Motion) {
+        lim.motion = ui_clampi(note.recommendedLimit, capture::MinThresholds.motion, capture::MaxThresholds.motion);
+    } else {
+        return;
+    }
+    if (capture::setThresholds(lim)) {
+        retuneApplied = true;
+        snprintf(retuneConfirmText, sizeof(retuneConfirmText), "%s limit raised to %d %s",
+                 sourceGroupName(note.dominantSource), note.recommendedLimit, sourceGroupUnit(note.dominantSource));
+    }
+}
+
 void libraryError(const char* message) {
+    resetDeleteAllArmed();
     view = View::Library;
     snprintf(error, sizeof(error), "%s", message);
+}
+
+void pollDeleteAll() {
+    const auto st = capture::deleteAllStatus();
+    if (st.running) {
+        const uint32_t done = st.deletedCount + st.failedCount;
+        if (done != lastDeleteAllDone) {
+            lastDeleteAllDone = done;
+            redraw = true;
+        }
+        return;
+    }
+    if (!st.done && capture::status().loading) return;
+    const uint32_t deleted = st.deletedCount;
+    const uint32_t failed = st.failedCount;
+    const uint32_t total = st.totalCount;
+    const auto outcome = st.lastOutcome;
+    capture::clearDeleteAllStatus();
+    resetDeleteAllArmed();
+    run = {};
+    selected = {};
+    sessionNoteInfo = {};
+    retuneApplied = false;
+    retuneConfirmText[0] = 0;
+    count = firstSession = 0;
+    sessions = capture::sessionCount();
+    error[0] = 0;
+    if (outcome == capture::DeleteOutcome::NoSd) {
+        libraryError("Check the microSD card.");
+    } else if (failed > 0) {
+        snprintf(libraryNotice, sizeof(libraryNotice),
+                 "Deleted %lu of %lu hunts. %lu skipped (unexpected files).",
+                 (unsigned long)deleted, (unsigned long)total, (unsigned long)failed);
+        libraryNoticeWarn = true;
+        view = View::Library;
+    } else {
+        snprintf(libraryNotice, sizeof(libraryNotice), "Deleted all %lu %s.",
+                 (unsigned long)deleted, deleted == 1 ? "hunt" : "hunts");
+        libraryNoticeWarn = false;
+        view = View::Library;
+    }
+    redraw = true;
 }
 
 bool canDelete() {
@@ -512,8 +638,28 @@ void pollCard() {
         if (!capture::timeline(peaks)) memset(peaks, 255, sizeof(peaks));
         applyFilter(removed ? filter : All, removed ? cursor : 0);
         if (removed && !count && filter != All) applyFilter(All);
+        sessionNoteInfo = {};
+        capture::analyzeOpenSession(sessionNoteInfo);
+        retuneApplied = false;
+        retuneConfirmText[0] = 0;
         view = View::Findings;
     }
+}
+
+void drawDeletingAll() {
+    const auto st = capture::deleteAllStatus();
+    const bool port = ui_is_portrait();
+    const uint32_t total = st.totalCount ? st.totalCount : 1u;
+    const uint32_t done = st.deletedCount + st.failedCount;
+    const float frac = ui_clampf(float(done) / float(total), 0.0f, 1.0f);
+    center(g_fb_h / 2 - 76, "Deleting hunts...", g_pal.primary, BM_FONT_40);
+    char progress[48];
+    snprintf(progress, sizeof(progress), "Deleting %lu / %lu...",
+             (unsigned long)done, (unsigned long)st.totalCount);
+    center(g_fb_h / 2 - 18, progress, g_pal.text_primary, BM_FONT_24);
+    const int barW = port ? 520 : 640;
+    ui_draw_gauge_bar((g_fb_w - barW) / 2, g_fb_h / 2 + 20, barW, 20, frac, g_pal.primary);
+    center(g_fb_h / 2 + 74, "Keep the card inserted.", g_pal.text_muted, BM_FONT_18);
 }
 
 void drawLibrary() {
@@ -522,12 +668,18 @@ void drawLibrary() {
     const int rows = port ? 10 : 5;
     const int rowH = port ? 99 : 91;
     firstSession = firstSession / rows * rows;
-    char buf[80];
-    label(bar.x, 115, "Tap a session to open it.", g_pal.text_primary, BM_FONT_24);
+    char buf[96];
+    if (libraryNotice[0]) {
+        const BmFontId nf = bm_text_width(libraryNotice, BM_FONT_24) <= bar.w - 220 ? BM_FONT_24 : BM_FONT_18;
+        label(bar.x, 115, libraryNotice, libraryNoticeWarn ? g_pal.amber : g_pal.secondary, nf);
+    } else {
+        label(bar.x, 115, "Tap a session to open it.", g_pal.text_primary, BM_FONT_24);
+    }
     if (error[0] || !sessions) {
         center(g_fb_h / 2 - 20, error[0] ? "Card error" : "No captures yet", g_pal.primary, BM_FONT_40);
-        center(g_fb_h / 2 + 36, error[0] ? error : "On Home, select Arm all sensors.",
-               g_pal.text_muted, BM_FONT_18);
+        center(g_fb_h / 2 + 36, error[0] ? error : (libraryNotice[0] ? libraryNotice : "On Home, select Arm all sensors."),
+               error[0] ? g_pal.text_muted : (libraryNotice[0] ? (libraryNoticeWarn ? g_pal.amber : g_pal.secondary) : g_pal.text_muted),
+               BM_FONT_18);
         button(column(bar, 0, 2), "Home", Action::Home);
         button(column(bar, 1, 2), "Refresh", Action::Refresh, 0, Primary);
         return;
@@ -563,9 +715,37 @@ void drawLibrary() {
         bm_hline(row.x, row.y + row.h - 1, row.w, g_pal.line);
         target(row, Action::Open, i);
     }
-    if (sessions <= rows) {
-        button(column(bar, 0, 2), "Home", Action::Home);
-        button(column(bar, 1, 2), "Refresh", Action::Refresh, 0, Primary);
+    const bool delOk = canDeleteAll();
+    if (deleteAllTaps > 0 && delOk) {
+        const int cancelW = bar.w / 4 - 6;
+        button(box(bar.x, bar.y, cancelW, bar.h), "Cancel", Action::DeleteAllCancel, 0, Primary);
+        deleteAllBtnArea = box(bar.x + cancelW + 12, bar.y, bar.w - cancelW - 12, bar.h);
+        if (deleteAllTaps == 1) {
+            snprintf(buf, sizeof(buf), "Tap 2 more times to delete all %d %s",
+                     sessions, sessions == 1 ? "hunt" : "hunts");
+        } else {
+            snprintf(buf, sizeof(buf), "Tap 1 more time - permanent!");
+        }
+        drawButton(deleteAllBtnArea, buf, deleteAllTaps == 2 ? Danger : Warning);
+        if (!deleteAllWaitRelease) target(deleteAllBtnArea, Action::DeleteAll);
+    } else if (sessions <= rows) {
+        if (!capture::status().temporary) {
+            button(column(bar, 0, 3), "Home", Action::Home);
+            button(column(bar, 1, 3), "Delete all", Action::DeleteAll, 0, delOk ? Warning : Disabled);
+            button(column(bar, 2, 3), "Refresh", Action::Refresh, 0, Primary);
+        } else {
+            button(column(bar, 0, 2), "Home", Action::Home);
+            button(column(bar, 1, 2), "Refresh", Action::Refresh, 0, Primary);
+        }
+    } else if (!capture::status().temporary) {
+        button(column(bar, 0, 5), "Home", Action::Home);
+        button(column(bar, 1, 5), port ? "Prev" : "Previous", Action::Page,
+               firstSession - rows, firstSession ? Plain : Disabled);
+        button(column(bar, 2, 5), port ? "Next" : "Next page", Action::Page,
+               end, end < sessions ? Plain : Disabled);
+        button(column(bar, 3, 5), port ? "Del all" : "Delete all", Action::DeleteAll, 0,
+               delOk ? Warning : Disabled);
+        button(column(bar, 4, 5), "Refresh", Action::Refresh, 0, Primary);
     } else {
         button(column(bar, 0, 4), "Home", Action::Home);
         button(column(bar, 1, 4), port ? "Previous" : "Previous page", Action::Page,
@@ -934,6 +1114,57 @@ void drawEvent(UiRect r) {
     }
 }
 
+void drawSessionBanner(const UiRect& banner, bool port) {
+    const bool hasRetune = sessionNoteInfo.valid && sessionNoteInfo.dominantSource != 0 &&
+                           sessionNoteInfo.recommendedLimit > 0;
+    const bool hasGuard = sessionNoteInfo.valid && sessionNoteInfo.floodGuardedMask != 0;
+    const uint16_t accent = retuneApplied ? g_pal.secondary : g_pal.amber;
+    fill(banner, g_pal.bg_panel);
+    bm_fill_rect(banner.x, banner.y, 4, banner.h, accent);
+    bm_draw_rect(banner.x, banner.y, banner.w, banner.h, g_pal.line);
+    const int cy = banner.y + banner.h / 2;
+    char msg[112];
+    if (retuneApplied) {
+        bm_draw_string(banner.x + 14, cy, retuneConfirmText, g_pal.secondary, g_pal.bg_panel,
+                       BM_FONT_18, BM_ALIGN_MID_LEFT);
+        if (hasGuard && !port) {
+            char names[48];
+            formatMaskNames(names, sizeof(names), sessionNoteInfo.floodGuardedMask);
+            snprintf(msg, sizeof(msg), "Auto-quieted steady %s", names);
+            bm_draw_string(banner.x + banner.w - 14, cy, msg, g_pal.text_muted, g_pal.bg_panel,
+                           BM_FONT_18, BM_ALIGN_MID_RIGHT);
+        }
+    } else if (hasRetune) {
+        const char* chName = sourceGroupName(sessionNoteInfo.dominantSource);
+        const char* unit = sourceGroupUnit(sessionNoteInfo.dominantSource);
+        if (port) {
+            snprintf(msg, sizeof(msg), "%s: %lu alerts - Raise to %d%s?",
+                     chName, (unsigned long)sessionNoteInfo.dominantCount, sessionNoteInfo.recommendedLimit, unit);
+        } else if (hasGuard) {
+            char names[48];
+            formatMaskNames(names, sizeof(names), sessionNoteInfo.floodGuardedMask);
+            snprintf(msg, sizeof(msg), "%s made %lu alerts (Auto-quieted %s) - Raise limit to %d %s?",
+                     chName, (unsigned long)sessionNoteInfo.dominantCount, names,
+                     sessionNoteInfo.recommendedLimit, unit);
+        } else {
+            snprintf(msg, sizeof(msg), "%s made %lu alerts - Raise limit to %d %s?",
+                     chName, (unsigned long)sessionNoteInfo.dominantCount, sessionNoteInfo.recommendedLimit, unit);
+        }
+        const int btnW = port ? 168 : 196;
+        const UiRect btn = box(banner.x + banner.w - btnW - 6, banner.y + 4, btnW, banner.h - 8);
+        const BmFontId mf = bm_text_width(msg, BM_FONT_18) <= banner.w - btnW - 28 ? BM_FONT_18 : BM_FONT_14;
+        bm_draw_string(banner.x + 14, cy, msg, g_pal.amber, g_pal.bg_panel, mf, BM_ALIGN_MID_LEFT);
+        button(btn, "Raise limit", Action::Retune, 0, Primary);
+    } else if (hasGuard) {
+        char names[48];
+        formatMaskNames(names, sizeof(names), sessionNoteInfo.floodGuardedMask);
+        snprintf(msg, sizeof(msg), port ? "Auto-quieted steady %s (all readings saved)."
+                                        : "Auto-quieted steady %s during this hunt (all readings saved).",
+                 names);
+        bm_draw_string(banner.x + 14, cy, msg, g_pal.amber, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
+    }
+}
+
 void drawFindings() {
     const bool port = ui_is_portrait();
     const bool stored = canDelete();
@@ -949,13 +1180,24 @@ void drawFindings() {
                             column(box(24, 174, 672, 68), i - 4, buttons - 4, 10);
         button(r, labels[i], Action::Filter, i, i == filter ? Active : Plain);
     }
+    const bool hasRetune = sessionNoteInfo.valid && sessionNoteInfo.dominantSource != 0 &&
+                           sessionNoteInfo.recommendedLimit > 0;
+    const bool hasGuard = sessionNoteInfo.valid && sessionNoteInfo.floodGuardedMask != 0;
+    const bool hasBanner = hasRetune || hasGuard || retuneApplied;
+    if (hasBanner) {
+        const UiRect banner = port ? box(24, 248, 672, 54) : box(33, 152, 1214, 46);
+        drawSessionBanner(banner, port);
+    }
     if (count) {
-        UiRect list = port ? box(24, 302, 672, 330) : box(33, 215, 506, 385);
-        UiRect event = port ? box(24, 738, 672, 410) : box(575, 173, 672, 427);
-        if (!port) bm_vline(557, 172, 428, g_pal.line);
+        UiRect list = port ? (hasBanner ? box(24, 348, 672, 290) : box(24, 302, 672, 330))
+                           : (hasBanner ? box(33, 250, 506, 350) : box(33, 215, 506, 385));
+        UiRect event = port ? (hasBanner ? box(24, 720, 672, 430) : box(24, 738, 672, 410))
+                            : (hasBanner ? box(575, 204, 672, 396) : box(575, 173, 672, 427));
+        if (!port) bm_vline(557, hasBanner ? 204 : 172, hasBanner ? 396 : 428, g_pal.line);
         drawList(list);
         drawEvent(event);
-        UiRect nav = port ? box(24, 644, 672, 70) : box(list.x, bar.y, list.w, bar.h);
+        UiRect nav = port ? (hasBanner ? box(24, 646, 672, 64) : box(24, 644, 672, 70))
+                          : box(list.x, bar.y, list.w, bar.h);
         button(column(nav, 0, 2), "Previous", Action::Select, cursor - 1, cursor ? Plain : Disabled);
         button(column(nav, 1, 2), "Next", Action::Select, cursor + 1, cursor + 1 < count ? Plain : Disabled);
         UiRect links = box(event.x, bar.y, event.w, bar.h);
@@ -966,7 +1208,7 @@ void drawFindings() {
         if (stored) button(column(links, 3, actions), "Delete", Action::Delete, 0, Warning);
     } else {
         const int y = port ? 700 : 380;
-        drawTimeline(port ? box(24, 302, 672, 84) : box(33, 204, 1214, 80));
+        drawTimeline(port ? box(24, hasBanner ? 314 : 302, 672, 84) : box(33, hasBanner ? 210 : 204, 1214, 80));
         center(y, total ? "No matching findings" : "No findings", g_pal.primary, BM_FONT_40);
         if (total || run.elapsed) {
             button(box(g_fb_w / 2 - 148, y + 65, 296, 70), total ? "Show all" : "All readings",
@@ -1757,6 +1999,43 @@ bool activate(const Target& item, int x) {
                 libraryError("Cannot start deletion. Tap Refresh.");
             }
             break;
+        case Action::DeleteAllCancel:
+            resetDeleteAllArmed();
+            break;
+        case Action::DeleteAll:
+            if (!canDeleteAll()) {
+                resetDeleteAllArmed();
+                break;
+            }
+            if (deleteAllTaps == 0) {
+                libraryNotice[0] = 0;
+                deleteAllTaps = 1;
+                deleteAllTapAt = tab5_hal_millis();
+                deleteAllWaitRelease = true;
+            } else if (deleteAllTaps == 1) {
+                if (!deleteAllWaitRelease && tab5_hal_millis() - deleteAllTapAt >= 250u) {
+                    deleteAllTaps = 2;
+                    deleteAllTapAt = tab5_hal_millis();
+                    deleteAllWaitRelease = true;
+                }
+            } else if (deleteAllTaps == 2) {
+                if (!deleteAllWaitRelease && tab5_hal_millis() - deleteAllTapAt >= 250u) {
+                    if (const auto* gr = tab5_grove_ghost_get_state(); gr && gr->tripwire_armed) {
+                        tab5_grove_ghost_arm_tripwire(false);
+                    }
+                    resetDeleteAllArmed();
+                    if (capture::startDeleteAllSessions()) {
+                        lastDeleteAllDone = UINT32_MAX;
+                        view = View::DeletingAll;
+                    } else {
+                        libraryError("Cannot delete hunts right now.");
+                    }
+                }
+            }
+            break;
+        case Action::Retune:
+            applyRetune(sessionNoteInfo);
+            break;
         case Action::Play:
             if (soundExpanded && soundTargetAt == (uint32_t)value) {
                 stopMedia();
@@ -1831,11 +2110,11 @@ bool activate(const Target& item, int x) {
             view = View::Temperature;
             break;
         case Action::Trends: view = View::Trends; break;
-        case Action::Home: return true;
-        case Action::Refresh: ui_review_open(false); break;
-        case Action::Page: firstSession = value; break;
-        case Action::Open: openSession(value); break;
-        case Action::Sessions: view = View::Library; break;
+        case Action::Home: resetDeleteAllArmed(); return true;
+        case Action::Refresh: resetDeleteAllArmed(); libraryNotice[0] = 0; ui_review_open(false); break;
+        case Action::Page: resetDeleteAllArmed(); firstSession = value; break;
+        case Action::Open: resetDeleteAllArmed(); libraryNotice[0] = 0; openSession(value); break;
+        case Action::Sessions: resetDeleteAllArmed(); view = View::Library; break;
         case Action::Filter: applyFilter((Filter)value); break;
         case Action::Timeline: timelineTap(item.area, x); break;
         case Action::Select: selectFinding(value); break;
@@ -1905,7 +2184,7 @@ bool tappedAt(const UiRect& r, const tab5_touch_state_t* touch, int16_t pad, int
 } // namespace
 
 bool ui_review_busy() {
-    return view == View::Deleting || view == View::Canceling;
+    return view == View::Deleting || view == View::DeletingAll || view == View::Canceling;
 }
 
 bool ui_review_delete_busy() {
@@ -1920,6 +2199,7 @@ void ui_review_notify_external_change(uint32_t id) {
 void ui_review_close() {
     s_review_open.store(false, std::memory_order_release);
     s_review_delete_busy.store(false, std::memory_order_release);
+    resetDeleteAllArmed();
     if (view == View::Preview || view == View::Confirm) capture::cancelDelete();
     stopMedia();
     playing = false;
@@ -1935,6 +2215,11 @@ void ui_review_open(bool openLatest) {
     latest = openLatest;
     view = View::Scan;
     error[0] = 0;
+    libraryNotice[0] = 0;
+    libraryNoticeWarn = false;
+    sessionNoteInfo = {};
+    retuneApplied = false;
+    retuneConfirmText[0] = 0;
     redraw = true;
     syncReviewDeleteFlag();
     // The card task already loaded the final file when Capture stopped.
@@ -1946,10 +2231,12 @@ void ui_review_open(bool openLatest) {
 bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
     if (s_external_change_pending.exchange(false, std::memory_order_acq_rel)) {
         const uint32_t changedId = s_external_change_id.load(std::memory_order_acquire);
-        if (view != View::Scan && view != View::Open && view != View::Deleting && view != View::Canceling) {
+        if (view != View::Scan && view != View::Open && view != View::Deleting &&
+            view != View::DeletingAll && view != View::Canceling) {
             stopMedia();
             playing = false;
             seeking = false;
+            resetDeleteAllArmed();
             const auto st = capture::status();
             if (view == View::Library) {
                 sessions = capture::sessionCount();
@@ -1992,6 +2279,19 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         confirmReady = true;
         redraw = true;
     }
+    // Enforce 5 s idle timeout, busy-state cancel, and 250 ms finger-lift debounce on Delete All.
+    if (view == View::Library && deleteAllTaps > 0) {
+        const uint32_t elapsedTap = tab5_hal_millis() - deleteAllTapAt;
+        if (!canDeleteAll() || elapsedTap >= 5000u) {
+            resetDeleteAllArmed();
+            redraw = true;
+        } else if (deleteAllWaitRelease &&
+                   !ui_rect_held(deleteAllBtnArea, touch, nullptr, nullptr, 12) &&
+                   elapsedTap >= 250u) {
+            deleteAllWaitRelease = false;
+            redraw = true;
+        }
+    }
     int16_t seekX = 0;
     if (seeking) {
         if (view == View::Motion && ui_rect_held(seekBar, touch, &seekX, nullptr, 24)) {
@@ -2000,7 +2300,9 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             seeking = false;
         }
     }
-    if (view == View::Scan || view == View::Open || view == View::Deleting || view == View::Canceling) {
+    if (view == View::DeletingAll) {
+        pollDeleteAll();
+    } else if (view == View::Scan || view == View::Open || view == View::Deleting || view == View::Canceling) {
         pollCard();
     } else if (!seeking && !redraw && !full && touch) {
         int16_t tapX = 0;
@@ -2041,6 +2343,7 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
                 break;
             case View::Canceling: center(g_fb_h / 2, "Canceling...", g_pal.primary); break;
             case View::Deleting: center(g_fb_h / 2, "Deleting files...", g_pal.primary); break;
+            case View::DeletingAll: drawDeletingAll(); break;
             case View::Scan: center(g_fb_h / 2, "Reading the session list...", g_pal.primary); break;
             case View::Open: center(g_fb_h / 2, "Reading the session...", g_pal.primary); break;
             case View::Library: drawLibrary(); break;
@@ -2107,6 +2410,7 @@ const char* ui_review_help(int page) {
                    "Tap Cancel to keep every file safe.\n"
                    "Wait a moment, then tap delete to confirm.";
         case View::Deleting:
+        case View::DeletingAll:
         case View::Canceling:
             if (page) return nullptr;
             return "Hang tight while your Tab5 finishes!\n"

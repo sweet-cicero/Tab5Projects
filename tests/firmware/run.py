@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
                  "write_test", "delete_test", "timer_test", "tof_test", "thermal_test", "port_log_test", "review_test",
                  "audio_clip_test", "motion_clip_test", "stream_test", "options_test", "audit_fixes_test",
                  "audio_sync_test", "rf_baseline_test", "rf_scheduler_test", "rf_ui_test", "orientation_test",
-                 "stars_safety_test", "gtx_protocol_test", "baseline_test", "delete_all_test"):
+                 "stars_safety_test", "gtx_protocol_test", "baseline_test", "delete_all_test", "plots_test"):
         root = build / (test + "_card")
         root.mkdir()
         sources = [tests / (test + ".cpp")]
@@ -36,6 +36,8 @@ with tempfile.TemporaryDirectory(prefix="tab5-test-") as directory:
             sources.extend([ui / "ui_usb_banner.cpp", tests / "gtx_capture_bridge.cpp"])
         if test == "rf_ui_test":
             sources.append(ui / "ui_wireless.cpp")
+        if test == "plots_test":
+            sources.append(ui / "ui_plots.cpp")
         subprocess.run([
             "g++", "-std=c++17", "-O1", "-g", "-Wall", "-Wextra", "-Wpedantic",
             "-fsanitize=address,undefined", "-fno-sanitize-recover=all",

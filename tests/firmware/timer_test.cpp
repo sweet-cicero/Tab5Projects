@@ -11,13 +11,21 @@
 #include <utility>
 
 static uint32_t now;
-static int brightness, stops;
-static bool dirty;
+static int brightness, stops, sfxCount, dimNotified;
+static int startLearnCount, skipStepBackCount, skipVerdictCount, cancelLearnCount, testSensorsCount;
+static bool lastLearnArmAfter;
+static uint32_t lastLearnSecs;
+static bool dirty, sdMounted;
 static char timer[32] = "", screen[32] = "";
 static tab5_touch_state_t touch;
 static capture::Status state{};
 static capture::Thresholds savedLimits;
 static capture::Options savedChoices;
+static capture::RoomConfig savedRoom;
+static capture::LiveSnapshot mockLiveSnap{};
+static capture::LearnStatus mockLearn{};
+static capture::ArmedDiagnostics mockDiag{};
+static bool camPreviewFlag;
 static bool failSave, saveError, photos, clips, frames;
 static uint32_t duration;
 struct Label {
@@ -51,6 +59,7 @@ const tab5_imu_state_t *tab5_imu_get_state() {
 }
 const tab5_storage_state_t *tab5_storage_get_state() {
     static tab5_storage_state_t p{};
+    p.sd_mounted = sdMounted;
     return &p;
 }
 const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
@@ -58,7 +67,7 @@ const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
     return &g;
 }
 void tab5_grove_ghost_arm_tripwire(bool) {}
-void tab5_audio_play_sfx(tab5_sfx_t) {}
+void tab5_audio_play_sfx(tab5_sfx_t) { ++sfxCount; }
 void tab5_audio_play_tone(uint16_t, uint16_t) {}
 // Only a transfer that covers the timer can change its visible value.
 void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
@@ -101,6 +110,7 @@ bool ui_review_frame(const tab5_touch_state_t *, bool) { return false; }
 void ui_review_open(bool) {}
 void ui_review_close() {}
 void ui_plots_frame(const UiRect &, bool, bool) {}
+bool ui_plots_touch(const UiRect &, const tab5_touch_state_t *, bool) { return false; }
 void ui_trace_icon(TraceIcon, int, int, uint16_t, uint16_t) {}
 #define MOCK(name)                                                                                           \
     void ui_##name##_init() {}                                                                               \
@@ -139,8 +149,57 @@ void stop() { ++stops; }
 void refresh() {}
 int sessionCount() { return 0; }
 bool session(int, Session &) { return false; }
-bool testSensors() { return true; }
+bool testSensors() { ++testSensorsCount; return true; }
 Finding live() { return {}; }
+LiveSnapshot liveSnapshot() { return mockLiveSnap; }
+void requestCameraPreview(bool enable) { camPreviewFlag = enable; }
+bool cameraPreviewActive() { return camPreviewFlag; }
+void notifyScreenDim() { ++dimNotified; }
+RoomConfig roomConfig() { return savedRoom; }
+bool setRoomConfig(const RoomConfig &cfg) {
+    if (failSave) return false;
+    savedRoom = cfg;
+    return true;
+}
+Thresholds presetThresholds(RoomPreset preset) {
+    switch (preset) {
+    case RoomPreset::Quiet: return {12, 30, 8, 5, 8};
+    case RoomPreset::Noisy: return {20, 75, 15, 10, 15};
+    default: return {};
+    }
+}
+bool startLearn(bool armAfter, uint32_t armSeconds) {
+    ++startLearnCount;
+    lastLearnArmAfter = armAfter;
+    lastLearnSecs = armSeconds;
+    mockLearn = {};
+    mockLearn.phase = LearnPhase::StepBack;
+    mockLearn.armAfter = armAfter;
+    mockLearn.targetSeconds = armSeconds;
+    mockLearn.phaseDurationMs = 5000;
+    mockLearn.suggested = savedLimits;
+    return true;
+}
+void skipStepBack() {
+    ++skipStepBackCount;
+    mockLearn.phase = LearnPhase::Sampling;
+    mockLearn.elapsedMs = 0;
+    mockLearn.phaseDurationMs = 10000;
+}
+void skipVerdictArmNow() {
+    ++skipVerdictCount;
+    mockLearn.phase = LearnPhase::Idle;
+    duration = mockLearn.targetSeconds;
+    photos = savedChoices.photos;
+    clips = savedChoices.soundClips;
+    frames = savedChoices.motionFrames;
+}
+void cancelLearn() {
+    ++cancelLearnCount;
+    mockLearn = {};
+}
+LearnStatus learnStatus() { return mockLearn; }
+ArmedDiagnostics armedDiagnostics() { return mockDiag; }
 } // namespace capture
 
 static void checkTimer(bool timed, bool night, uint32_t start) {
@@ -149,6 +208,7 @@ static void checkTimer(bool timed, bool night, uint32_t start) {
     state.phase = capture::Phase::Running;
     state.duration = timed ? 60 : 0;
     stops = 0;
+    const int dimBefore = dimNotified;
     for (unsigned second = 0; second < 49; ++second) {
         now = start + second * 1000;
         state.elapsed = second;
@@ -165,6 +225,7 @@ static void checkTimer(bool timed, bool night, uint32_t start) {
         assert(brightness == (second >= 30 && second < 46 ? 5 : (night ? 65 : 235)));
         assert(stops == int(second == 48));
     }
+    assert(dimNotified == dimBefore + 1);
     touch = {};
     state.phase = capture::Phase::Idle;
     tab5_ui_update();
@@ -444,15 +505,57 @@ static void checkLimits(bool portrait) {
     tap(x + 156, y + 247);
 
     assert(!savedChoices.fahrenheit);
+    // Setup live mock snapshot: Sound noisy (triggers), Motion in LP-11 standby.
+    mockLiveSnap = {};
+    mockLiveSnap.ch[capture::ChSound] = {12.0f, 30.0f, 16.0f, 15.0f, true, false, false, 3};
+    mockLiveSnap.ch[capture::ChVibration] = {4.0f, 3.0f, 6.0f, 45.0f, true, false, false, 1};
+    mockLiveSnap.ch[capture::ChMotion] = {0.0f, 0.0f, 0.0f, 10.0f, false, false, true, 0};
+    mockLiveSnap.ch[capture::ChRadio] = {1.5f, 4.5f, 2.0f, 6.0f, true, false, false, 1};
+    savedRoom = {};
+    savedRoom.learnOnArm = false; // First verify direct-arm options/timer path.
+
     tap(limitsX, optionsY);
     assert(ui_trace_panel() == TracePanel::Limits);
-    const int plus = x + 272, minus = x + 12;
+    assert(labels.count("Camera standby - tap Match Room"));
+    assert(labels.count("Now 12 | Pk 16 - Will trigger!"));
+    assert(labels.count("Quiet") && labels.count("Normal") && labels.count("Noisy"));
+    assert(labels.count("Auto-Quiet ON") && labels.count("Match Room"));
+
+    // Test preset switching & Auto-Quiet toggle.
+    tapLabel("Noisy");
+    tapLabel("Auto-Quiet ON");
+    assert(labels.count("Auto-Quiet OFF"));
+    tapLabel("Normal");
+    tapLabel("Auto-Quiet OFF");
+    assert(labels.count("Auto-Quiet ON"));
+
+    // Compute exact stepper positions for new Alert Limits layout in both orientations.
+    const int cardW = portrait ? 684 : 960;
+    const int cardH = portrait ? 900 : 618;
+    const int cx = (g_fb_w - cardW) / 2;
+    const int cy = (g_fb_h + UI_TOPBAR_H - cardH) / 2;
+    const int rowStart = cy + 140;
+    const int rowH = portrait ? 128 : 78;
+    auto minusX = [&]() { return portrait ? cx + 92 : cx + 663; };
+    auto plusX = [&]() { return portrait ? cx + 592 : cx + 901; };
+    auto stepY = [&](int idx) { return rowStart + rowH * idx + (portrait ? 90 : 39); };
+    const int fy = cy + (portrait ? 804 : 540) + (portrait ? 38 : 33);
+    const int fcolW = (cardW - 64) / 3;
+    const int cancelBtnX = cx + 20 + fcolW / 2;
+    const int defaultsBtnX = cx + 20 + fcolW + 12 + fcolW / 2;
+    const int applyBtnX = cx + 20 + 2 * (fcolW + 12) + fcolW / 2;
+
     now = UINT32_MAX - 200;
-    tap(plus, y - 127, 550); // The hold adds two steps across the clock wrap.
-    tap(minus, y - 49);
-    tap(plus, y + 29);
-    tap(minus, y + 107);
-    for (int i = 0; i < 9; ++i) tap(minus, y + 185);
+    tap(plusX(), stepY(0), 550); // Hold adds two steps across clock wrap -> 18 dB.
+    tap(minusX(), stepY(1));     // Vib -> 40 mg.
+    tap(plusX(), stepY(2));      // Motion -> 11%.
+    tap(minusX(), stepY(3));     // Radio -> 5 dB.
+    for (int i = 0; i < 9; ++i) tap(minusX(), stepY(4)); // Wait -> 1 s.
+    // Toggle Radio mute ON -> OFF -> ON (verifies Wifi|Ble bitmask).
+    const int muteX = portrait ? cx + 618 : cx + 571;
+    const int muteY = rowStart + rowH * 3 + (portrait ? 31 : 39);
+    tap(muteX, muteY);
+
     tap(portrait ? 403 : 866, 38);
     assert(labels.count("Alert limits"));
     tapLabel("Next");
@@ -463,23 +566,25 @@ static void checkLimits(bool portrait) {
     tapLabel("Close");
     failSave = true;
     saveError = false;
-    tap(x + 216, y + 280);
+    tap(applyBtnX, fy);
     assert(saveError && ui_trace_panel() == TracePanel::Limits && savedLimits.sound == 15);
     failSave = false;
-    tap(x + 216, y + 280);
+    tap(applyBtnX, fy);
     assert(ui_trace_panel() == TracePanel::Main);
     assert(savedLimits.sound == 18 && savedLimits.vibration == 40 && savedLimits.motion == 11);
     assert(savedLimits.radio == 5 && savedLimits.interval == 1);
+    assert(savedRoom.mutedMask == (capture::Wifi | capture::Ble));
 
     tap(limitsX, optionsY);
-    tap(x, y + 280);
-    tap(x - 216, y + 280);
+    tap(defaultsBtnX, fy);
+    tap(cancelBtnX, fy);
     assert(savedLimits.sound == 18);
     tap(limitsX, optionsY);
-    tap(x, y + 280);
-    tap(x + 216, y + 280);
+    tap(defaultsBtnX, fy);
+    tap(applyBtnX, fy);
     assert(savedLimits.sound == 15 && savedLimits.vibration == 45 && savedLimits.motion == 10);
-    assert(savedLimits.radio == 6 && savedLimits.interval == 8);
+    assert(savedLimits.radio == 6 && savedLimits.interval == 8 && savedRoom.mutedMask == 0);
+    savedRoom.learnOnArm = false; // Defaults re-enables learnOnArm; keep false for direct-arm checks below.
 
     // The guide and alert limits must preserve the timer and recording options.
     checkGuide();
@@ -524,6 +629,91 @@ static void checkLimits(bool portrait) {
     tap(x, y + 96);
     tap(x + 156, y + 247);
     assert(labels.count("Motion at 15 fps + photos + sound"));
+
+    // Verify guided Step Back -> Sampling -> Verdict arming flow, Room check, 1 min test with SD, and Armed culprit.
+    sdMounted = true;
+    savedRoom = {};
+    assert(savedRoom.learnOnArm);
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("Room check"));
+
+    // 1 min test inside Set timer even with SD mounted.
+    const int testsBefore = testSensorsCount;
+    tapLabel("Set timer");
+    assert(labels.count("1 min test"));
+    tapLabel("1 min test");
+    assert(testSensorsCount == testsBefore + 1);
+
+    // Guided arming via ARM ALL SENSORS when learnOnArm == true.
+    const int learnBefore = startLearnCount;
+    tap(armX, optionsY + 90);
+    assert(startLearnCount == learnBefore + 1 && lastLearnArmAfter && lastLearnSecs == 3600);
+    tab5_ui_update();
+    assert(labels.count("STEP BACK") && labels.count("Skip") && labels.count("Cancel"));
+    const int sfxBeforeSkip = sfxCount;
+    tapLabel("Skip");
+    assert(skipStepBackCount >= 1 && sfxCount == sfxBeforeSkip); // Silent Skip before Sampling!
+    mockLearn.waitingForRadio = true;
+    mockLearn.wifiScans = 3;
+    mockLearn.bleScans = 2;
+    now += 150;
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("LEARNING ROOM") && labels.count("Waiting for radio scan..."));
+
+    // Transition to Verdict (armAfter=true) -> test Arm now.
+    mockLearn.phase = capture::LearnPhase::Verdict;
+    mockLearn.anyNoisy = true;
+    mockLearn.autoAdjusted = true;
+    mockLearn.phaseDurationMs = 4000;
+    snprintf(mockLearn.summary, sizeof(mockLearn.summary), "Busy Wi-Fi - auto-tuned Radio");
+    mockLearn.suggested = {15, 45, 10, 12, 8};
+    now += 150;
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("ROOM CHECKED") && labels.count("Arm now") && labels.count("Adjust"));
+    const int armNowBefore = skipVerdictCount;
+    tapLabel("Arm now");
+    assert(skipVerdictCount == armNowBefore + 1 && mockLearn.phase == capture::LearnPhase::Idle);
+
+    // Standalone Room check -> Done -> Use room limits.
+    tapLabel("Room check");
+    assert(!lastLearnArmAfter);
+    mockLearn.phase = capture::LearnPhase::Done;
+    mockLearn.anyNoisy = true;
+    mockLearn.suggested = {17, 50, 12, 9, 8};
+    snprintf(mockLearn.summary, sizeof(mockLearn.summary), "Busy room detected");
+    now += 150;
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("Use room limits") && labels.count("Keep mine") && labels.count("Done"));
+    tapLabel("Use room limits");
+    assert(savedLimits.sound == 17 && savedLimits.radio == 9 && mockLearn.phase == capture::LearnPhase::Idle);
+
+    // Verify Armed diagnostics display (culprit + early flood + flood guard).
+    state.phase = capture::Phase::Running;
+    state.elapsed = 12;
+    state.findings = 3;
+    mockDiag = {};
+    mockDiag.lastSources = capture::Wifi;
+    mockDiag.earlyFloodMask = capture::Wifi;
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("3 (Radio)") && labels.count("Noisy Radio! Stop & Match Room"));
+    state.elapsed = 120;
+    mockDiag.earlyFloodMask = 0;
+    mockDiag.floodGuardedMask = capture::Wifi;
+    ui_request_full_redraw();
+    tab5_ui_update();
+    assert(labels.count("Auto-quieted steady Radio"));
+    state.phase = capture::Phase::Idle;
+    mockDiag = {};
+    savedLimits = {};
+    savedRoom = {};
+    sdMounted = false;
+    ui_request_full_redraw();
+    tab5_ui_update();
 }
 
 int main() {

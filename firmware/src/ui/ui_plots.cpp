@@ -24,10 +24,10 @@ struct Signal {
     int low, high;
 };
 constexpr Signal signals[] = {
-    {"SOUND",     "dB", BM_RGB565(0x61, 0xea, 0xc1), 280, 640},
-    {"VIBRATION", "mg", BM_RGB565(0xf9, 0xc1, 0x5f),   0, 104},
-    {"MOTION",    "%",  BM_RGB565(0x72, 0xbe, 0xff),   0, 250},
-    {"RADIO",     "dB", BM_RGB565(0xc1, 0xa0, 0xfc),   0,  60}
+    {"SOUND",     "dB", BM_RGB565(0x61, 0xea, 0xc1), 0, 200},
+    {"VIBRATION", "mg", BM_RGB565(0xf9, 0xc1, 0x5f), 0, 112},
+    {"MOTION",    "%",  BM_RGB565(0x72, 0xbe, 0xff), 0, 150},
+    {"RADIO",     "dB", BM_RGB565(0xc1, 0xa0, 0xfc), 0,  80}
 };
 
 struct Stroke {
@@ -42,12 +42,21 @@ struct Trace {
     Shade shades[Height + 1][3];
     int reading;
     uint8_t marker;
+    int16_t threshY;
+    int16_t paintedThreshY;
+    bool paintedMuted;
+    uint16_t dotColor;
+    uint8_t lastState;
+    bool lastMuted;
+    bool lastStandby;
+    char subText[32];
 };
 Trace traces[Count];
 int head;
 uint32_t lastSample;
 bool started;
 capture::Finding latestLive;
+capture::LiveSnapshot latestSnap;
 uint8_t grid[MaxWidth];
 uint8_t points[MaxWidth];
 Stroke strokes[MaxWidth];
@@ -82,13 +91,16 @@ void sample(uint32_t now) {
     }
     const auto live = capture::live();
     latestLive = live;
-    const auto mask = live.available;
-    traces[Sound].history[head] = mask & capture::Sound ? scaled(live.db) : Missing;
-    traces[Vibration].history[head] = mask & capture::Vibration ? scaled(live.mg, 2) : Missing;
-    traces[Motion].history[head] = mask & capture::Motion ? scaled(live.motion) : Missing;
-    const int wifi = mask & capture::Wifi ? scaled(fabsf(live.wifiDelta)) : Missing;
-    const int ble = mask & capture::Ble ? scaled(fabsf(live.bleDelta)) : Missing;
-    traces[Radio].history[head] = larger(wifi, ble);
+    const auto snap = capture::liveSnapshot();
+    latestSnap = snap;
+    traces[Sound].history[head] =
+        snap.ch[capture::ChSound].available ? scaled(snap.ch[capture::ChSound].current) : Missing;
+    traces[Vibration].history[head] =
+        snap.ch[capture::ChVibration].available ? scaled(snap.ch[capture::ChVibration].current, 2) : Missing;
+    traces[Motion].history[head] =
+        snap.ch[capture::ChMotion].available ? scaled(snap.ch[capture::ChMotion].current) : Missing;
+    traces[Radio].history[head] =
+        snap.ch[capture::ChRadio].available ? scaled(snap.ch[capture::ChRadio].current) : Missing;
 }
 
 void drawIcon(int id, int x, int y, uint16_t color) {
@@ -138,35 +150,112 @@ void drawIcon(int id, int x, int y, uint16_t color) {
     }
 }
 
-void drawReading(int id, int x, int y, bool full, bool armed) {
-    Trace &trace = traces[id];
-    int value = trace.history[head];
-    if (value == Missing && id == Motion && !armed) value = -2;
-    if (value >= 0 && id != Radio)
-        value = id == Vibration ? (value + 1) / 2 : (value + 5) / 10;
-    if (!full && trace.reading == value) return;
-    trace.reading = value;
-    bm_fill_rect(x, y - 36, Label - 6, 45, g_pal.bg_ink);
-    if (value < 0) {
-        if (value == Missing) bm_fill_rect(x + 2, y - 15, 22, 3, g_pal.text_muted);
-        else bm_draw_string(x, y - 23, "On arm", g_pal.text_muted, g_pal.bg_ink, BM_FONT_24);
-    } else {
-        char text[16];
-        if (id == Radio) snprintf(text, sizeof(text), "%d.%d", value / 10, value % 10);
-        else snprintf(text, sizeof(text), "%d", value);
-        const int unit = bm_text_width(signals[id].unit, BM_FONT_18);
-        const auto font = bm_text_width(text, BM_FONT_40) + unit + 14 <= Label ? BM_FONT_40 : BM_FONT_24;
-        bm_draw_string(x, y - bm_font_ascent(font), text, g_pal.text_primary, g_pal.bg_ink, font);
-        bm_draw_string(x + bm_text_width(text, font) + 7, y - bm_font_ascent(BM_FONT_18),
-                       signals[id].unit, g_pal.text_muted, g_pal.bg_ink, BM_FONT_18);
-    }
-    if (!full) tab5_fb_mark_dirty(x, y - 36, Label - 6, 45);
+uint16_t readinessColor(const capture::LiveChannelStats &ch) {
+    if (ch.muted) return g_pal.text_muted;
+    if (ch.state >= 3) return g_pal.alert;
+    if (ch.state == 2) return g_pal.amber;
+    if (ch.state == 1) return g_pal.secondary;
+    return g_pal.line;
 }
 
-void project(const Trace &trace, const Signal &signal, int span) {
-    int high = signal.high;
+void formatSubLabel(int id, const capture::LiveChannelStats &ch, bool armed, char out[32]) {
+    if (ch.muted) {
+        snprintf(out, 32, "Muted for hunt");
+        return;
+    }
+    const int lim = int(lroundf(ch.effectiveLimit));
+    if (id == Sound) {
+        if (ch.floor > 0.5f) snprintf(out, 32, "Floor %d dB", int(lroundf(ch.floor)));
+        else snprintf(out, 32, "Limit +%d dB", lim);
+    } else if (id == Vibration) {
+        if (ch.floor >= 0.5f) snprintf(out, 32, "Floor %d mg", int(lroundf(ch.floor)));
+        else snprintf(out, 32, "Limit %d mg", lim);
+    } else if (id == Motion) {
+        if (ch.standby && !armed) snprintf(out, 32, "Camera standby");
+        else if (!armed && capture::cameraPreviewActive()) snprintf(out, 32, "Preview live");
+        else snprintf(out, 32, "Limit %d%%", lim);
+    } else {
+        if (latestSnap.radioWarmingUp) snprintf(out, 32, "Warming up...");
+        else if (ch.floor > 0.5f) snprintf(out, 32, "Jitter +/-%.1f dB", double(ch.floor));
+        else snprintf(out, 32, "Limit %d dB", lim);
+    }
+}
+
+void drawReading(int id, int x, int center, bool full, bool armed) {
+    Trace &trace = traces[id];
+    const auto &ch = latestSnap.ch[id];
+    const uint16_t dotCol = readinessColor(ch);
+    if (full || trace.dotColor != dotCol || trace.lastMuted != ch.muted) {
+        trace.dotColor = dotCol;
+        const int dx = x + 148, dy = center - 24;
+        bm_fill_rect(dx - 7, dy - 7, 15, 15, g_pal.bg_ink);
+        if (ch.muted) {
+            bm_draw_ring(dx, dy, 5, 2, g_pal.text_muted);
+        } else {
+            bm_fill_circle(dx, dy, 5, dotCol);
+        }
+        if (!full) tab5_fb_mark_dirty(dx - 7, dy - 7, 15, 15);
+    }
+
+    int value = trace.history[head];
+    if (ch.muted) value = -3;
+    else if (value == Missing && id == Motion && ch.standby && !armed) value = -2;
+    else if (value >= 0 && id != Radio)
+        value = id == Vibration ? (value + 1) / 2 : (value + 5) / 10;
+
+    char sub[32];
+    formatSubLabel(id, ch, armed, sub);
+    const bool subChanged = full || strcmp(trace.subText, sub) != 0;
+    const bool valChanged = full || trace.reading != value || trace.lastState != ch.state ||
+                            trace.lastMuted != ch.muted || trace.lastStandby != ch.standby;
+    trace.lastState = ch.state;
+    trace.lastMuted = ch.muted;
+    trace.lastStandby = ch.standby;
+
+    if (valChanged) {
+        trace.reading = value;
+        const int y = center + 22;
+        bm_fill_rect(x, center - 12, Label - 6, 38, g_pal.bg_ink);
+        if (value == -3) {
+            bm_draw_string(x, center + 6, "Muted", g_pal.text_muted, g_pal.bg_ink, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        } else if (value == -2) {
+            bm_draw_string(x, center + 6, "Tap to check", g_pal.primary, g_pal.bg_ink, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        } else if (value == Missing) {
+            bm_fill_rect(x + 2, center + 5, 22, 3, g_pal.text_muted);
+        } else {
+            char text[16];
+            if (id == Sound) snprintf(text, sizeof(text), "+%d", value);
+            else if (id == Radio) snprintf(text, sizeof(text), "%d.%d", value / 10, value % 10);
+            else snprintf(text, sizeof(text), "%d", value);
+            const uint16_t fg = ch.state >= 3 ? g_pal.alert : ch.state == 2 ? g_pal.amber : g_pal.text_primary;
+            const int unit = bm_text_width(signals[id].unit, BM_FONT_18);
+            const auto font = bm_text_width(text, BM_FONT_40) + unit + 14 <= Label ? BM_FONT_40 : BM_FONT_24;
+            bm_draw_string(x, y - bm_font_ascent(font), text, fg, g_pal.bg_ink, font);
+            bm_draw_string(x + bm_text_width(text, font) + 7, y - bm_font_ascent(BM_FONT_18),
+                           signals[id].unit, g_pal.text_muted, g_pal.bg_ink, BM_FONT_18);
+        }
+        if (!full) tab5_fb_mark_dirty(x, center - 12, Label - 6, 38);
+    }
+
+    if (subChanged) {
+        snprintf(trace.subText, sizeof(trace.subText), "%s", sub);
+        bm_fill_rect(x, center + 26, Label - 6, 18, g_pal.bg_ink);
+        bm_draw_string(x, center + 35, sub, g_pal.text_muted, g_pal.bg_ink, BM_FONT_14, BM_ALIGN_MID_LEFT);
+        if (!full) tab5_fb_mark_dirty(x, center + 26, Label - 6, 18);
+    }
+}
+
+void project(Trace &trace, const Signal &signal, int id, int span, float effLimit) {
+    const int factor = (id == Vibration) ? 2 : 10;
+    const int threshScaled = effLimit > 0.0f ? int(lroundf(effLimit * factor)) : 0;
+    int high = larger(signal.high, int(lroundf(threshScaled * 1.25f)));
     for (int16_t v : trace.history) high = larger(high, v);
+    if (high <= signal.low + 1) high = signal.low + 10;
     const int scale = (Height << 16) / (high - signal.low);
+    trace.threshY = threshScaled > 0
+                  ? int16_t(ui_clampi(Height - ((larger(0, threshScaled - signal.low) * scale + 32768) >> 16),
+                                      2, Height - 2))
+                  : int16_t(-1);
     int index = head;
     int fraction = 0;
     for (int x = span; x >= 0; --x) {
@@ -209,7 +298,7 @@ void prepareGrid(Trace &trace, uint16_t color) {
     }
 }
 
-void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full) {
+void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full, bool muted) {
     if (full) prepareGrid(trace, color);
     const int marker = points[span];
     const int width = span + Margin + 1;
@@ -217,6 +306,9 @@ void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full) 
     auto *pixels = bm_gfx_fb() + origin;
     const uint16_t edge = bm_blend565(color, g_pal.bg_inset, 184);
     const uint16_t glow = bm_blend565(color, g_pal.bg_inset, 64);
+    const uint16_t dashCol = muted ? g_pal.text_muted : g_pal.amber;
+    const int threshY = trace.threshY;
+    const bool threshChanged = (threshY != trace.paintedThreshY) || (muted != trace.paintedMuted);
     bool drawMarker = false;
     // Align spans with the 32-pixel display tiles. Only repaint the changed vertical range.
     for (int start = 0; start < width; ) {
@@ -232,6 +324,16 @@ void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full) 
                 top = smaller(top, smaller(old.top, next.top) - 3);
                 bottom = larger(bottom, larger(old.bottom, next.bottom) + 3);
             }
+            if (threshChanged) {
+                if (trace.paintedThreshY >= 0) {
+                    top = smaller(top, trace.paintedThreshY - 1);
+                    bottom = larger(bottom, trace.paintedThreshY + 1);
+                }
+                if (threshY >= 0) {
+                    top = smaller(top, threshY - 1);
+                    bottom = larger(bottom, threshY + 1);
+                }
+            }
             if (end > span - Margin && trace.marker != marker) {
                 top = smaller(top, smaller(trace.marker, marker) - Margin);
                 bottom = larger(bottom, larger(trace.marker, marker) + Margin);
@@ -244,12 +346,14 @@ void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full) 
                 auto *dst = pixels + row * g_fb_w;
                 const bool inside = row >= 0 && row <= Height;
                 const Shade *shades = inside ? trace.shades[row] : nullptr;
+                const bool isThreshRow = inside && threshY >= 0 && row == threshY;
                 int i = start;
                 for (; i < end && i <= span; ++i) {
                     const auto s = strokes[i];
                     const int d = larger(s.top - row, row - s.bottom);
                     if (d <= 3) dst[i] = d <= 0 ? color : d == 1 ? edge : glow;
                     else if (!inside) dst[i] = g_pal.bg_ink;
+                    else if (isThreshRow && ((i & 15) < 9)) dst[i] = dashCol;
                     else {
                         const auto &shade = shades[grid[i]];
                         dst[i] = row > s.bottom ? shade.fill : shade.background;
@@ -266,6 +370,8 @@ void drawGraph(Trace &trace, int x, int y, int span, uint16_t color, bool full) 
         bm_fill_circle(x + span, y + marker, 2, g_pal.text_primary);
     }
     trace.marker = marker;
+    trace.paintedThreshY = int16_t(threshY);
+    trace.paintedMuted = muted;
     memcpy(trace.painted, strokes, (span + 1) * sizeof(Stroke));
 }
 
@@ -336,15 +442,29 @@ void ui_plots_frame(const UiRect &area, bool full, bool armed) {
         const int top = area.y + Header + (area.h - Header) * id / Count;
         const int center = top + (area.h - Header) / (2 * Count);
         const auto &signal = signals[id];
-        const auto color = ui_is_night_red() ? g_pal.primary : signal.color;
+        const auto &ch = latestSnap.ch[id];
+        const auto color = ch.muted ? g_pal.text_muted : (ui_is_night_red() ? g_pal.primary : signal.color);
         if (full) {
             bm_hline(area.x, top, area.w, g_pal.line);
-            drawIcon(id, area.x + 13, center - 19, color);
-            bm_draw_string(area.x + 37, center - 19, signal.name, g_pal.text_muted,
+            drawIcon(id, area.x + 13, center - 24, color);
+            bm_draw_string(area.x + 31, center - 24, signal.name, g_pal.text_muted,
                            g_pal.bg_ink, BM_FONT_18, BM_ALIGN_MID_LEFT);
         }
-        drawReading(id, area.x + 2, center + 31, full, armed);
-        project(traces[id], signal, span);
-        drawGraph(traces[id], area.x + Label, center - Height / 2, span, color, full);
+        drawReading(id, area.x + 2, center, full, armed);
+        project(traces[id], signal, id, span, ch.effectiveLimit);
+        drawGraph(traces[id], area.x + Label, center - Height / 2, span, color, full, ch.muted);
     }
+}
+
+bool ui_plots_touch(const UiRect &area, const tab5_touch_state_t *touch, bool armed) {
+    if (armed || !touch) return false;
+    const int rowH = (area.h - Header) / Count;
+    const int motionTop = area.y + Header + (area.h - Header) * Motion / Count;
+    const UiRect motionRow = {area.x, int16_t(motionTop), area.w, int16_t(rowH)};
+    if (ui_rect_tapped(motionRow, touch, 0)) {
+        capture::requestCameraPreview(true);
+        tab5_audio_play_sfx(TAB5_SFX_CLICK);
+        return true;
+    }
+    return false;
 }

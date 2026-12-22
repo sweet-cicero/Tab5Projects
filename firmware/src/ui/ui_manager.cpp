@@ -68,6 +68,7 @@ void ui_request_full_redraw(void) {
 
 static bool nav_locked(void) {
     return accessories::busy() || capture::active() || capture::status().loading ||
+           capture::learnStatus().phase != capture::LearnPhase::Idle ||
            (ui_trace_panel() == TracePanel::Review && ui_review_busy());
 }
 
@@ -308,12 +309,14 @@ static void header(bool full) {
     bool port = ui_is_portrait(), locked = tab5_display_is_orientation_locked();
     int count = capture::sessionCount();
     auto bg = g_pal.bg_topbar, fg = g_pal.text_primary, accent = g_pal.primary;
+    const bool learning = capture::learnStatus().phase != capture::LearnPhase::Idle;
+    const bool busyMode = capture::active() || learning;
     if (full) {
         bm_fill_rect(0, 0, g_fb_w, UI_TOPBAR_H, bg);
         bm_hline(0, UI_TOPBAR_H - 1, g_fb_w, g_pal.line);
         if (main_screen()) {
             const bool armed = capture::active();
-            const bool showGuide = !armed && !s_help;
+            const bool showGuide = !busyMode && !s_help;
             ui_trace_icon(TraceIcon::Home, 32, 38, accent, bg);
             if (showGuide) {
                 ui_draw_pill(key(Key::Guide), "How to use", accent, false, port ? BM_FONT_18 : BM_FONT_24);
@@ -321,11 +324,11 @@ static void header(bool full) {
             if (!port || !showGuide) {
                 bm_draw_string(56, 38, port ? "TRAP" : "GHOST TRAP", accent, bg, BM_FONT_24, BM_ALIGN_MID_LEFT);
             }
-            if (!port || armed) {
+            if (!port || busyMode) {
                 int x = port ? 150 : 264;
-                auto c = armed ? g_pal.amber : g_pal.secondary;
+                auto c = busyMode ? g_pal.amber : g_pal.secondary;
                 bm_fill_circle(x, 38, 5, c);
-                bm_draw_string(x + 16, 38, armed ? "ARMED" : "READY", c, bg, BM_FONT_18,
+                bm_draw_string(x + 16, 38, armed ? "ARMED" : learning ? "LEARNING" : "READY", c, bg, BM_FONT_18,
                                BM_ALIGN_MID_LEFT);
             }
         } else if (s_active_screen == TAB5_SCREEN_TRACE || port) {
@@ -333,6 +336,7 @@ static void header(bool full) {
             bm_draw_string(54, 38, "HOME", accent, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
             auto panel = ui_trace_panel();
             const char* title = s_active_screen != TAB5_SCREEN_TRACE ? short_names[s_active_screen + 1]
+                                : learning                           ? "LEARN ROOM"
                                 : panel == TracePanel::Review        ? "REVIEW"
                                 : panel == TracePanel::Timer         ? "TIMER"
                                 : panel == TracePanel::Accessories   ? "USB-A"
@@ -344,12 +348,12 @@ static void header(bool full) {
         ui_trace_icon(TraceIcon::Help, h.x + 18, 38, accent, bg);
         bm_draw_string(h.x + 42, 38, "HELP", fg, bg, BM_FONT_18, BM_ALIGN_MID_LEFT);
         ui_trace_icon(TraceIcon::Night, key(Key::Night).x + 36, 38, fg, bg);
-        if (!capture::active() && (main_screen() || s_active_screen != TAB5_SCREEN_TRACE) &&
+        if (!busyMode && (main_screen() || s_active_screen != TAB5_SCREEN_TRACE) &&
             (!s_help || (!main_screen() && !port))) {
             draw_tabs();
         }
     }
-    if ((full || last_count != count) && main_screen() && !capture::active()) {
+    if ((full || last_count != count) && main_screen() && !busyMode) {
         const auto r = key(Key::Review);
         bm_fill_rect(r.x, 8, r.w, 60, bg);
         ui_trace_icon(TraceIcon::Folder, r.x + 17, 38, fg, bg);
@@ -432,7 +436,9 @@ static void draw_frame(bool prepare) {
     float dt_sec = (float)dt_ms * 0.001f;
 
     static bool was_active;
+    static capture::LearnPhase was_learn = capture::LearnPhase::Idle;
     bool armed = capture::active();
+    const capture::LearnPhase learnPhase = capture::learnStatus().phase;
     const uint32_t now = tab5_hal_millis();
     if (was_active != armed) {
         s_last_touch = now;
@@ -441,16 +447,22 @@ static void draw_frame(bool prepare) {
         if (!armed && capture::status().phase == capture::Phase::Done) ui_trace_review(true);
         was_active = armed;
     }
+    if ((was_learn == capture::LearnPhase::Idle) != (learnPhase == capture::LearnPhase::Idle)) {
+        s_help = false;
+        s_full_redraw_pending.store(true, std::memory_order_release);
+    }
+    was_learn = learnPhase;
     if (touch && (touch->primary_down || touch->primary_just_pressed)) s_last_touch = now;
     static const tab5_touch_state_t empty{};
     const bool dim = armed && !s_help && now - s_last_touch >= 30000;
     if (dim != s_dim) {
         s_dim = dim;
+        if (dim) capture::notifyScreenDim();
         tab5_display_set_brightness(dim ? 5 : (s_night_red_mode ? 65 : 235));
         // The first tap restores the backlight. It must not stop Capture.
         if (!dim) touch = &empty;
     }
-    const bool on_main = main_screen() && !s_help;
+    const bool on_main = main_screen() && !s_help && learnPhase == capture::LearnPhase::Idle;
     /* The USB delete modal must see real finger state (to know when every finger has lifted)
      * even on frames where the wake tap was swallowed; strip presses so nothing fires. */
     const tab5_touch_state_t* banner_touch = touch;

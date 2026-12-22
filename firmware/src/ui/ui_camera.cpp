@@ -5,7 +5,6 @@
 #include "ui_common.h"
 #include "tab5_capture.h"
 
-static constexpr int kMotionLimit = 20;
 static constexpr int16_t kViewX = 40;
 static constexpr int16_t kViewY = 146;
 static constexpr UiRect kPreview = {16, 94, 688, 610};
@@ -51,6 +50,7 @@ static float s_flash;
 static uint32_t s_frame;
 static uint32_t s_photos;
 static int s_motion;
+static int s_limit = -1;
 static bool s_live;
 static bool s_busy;
 static int s_thermal;
@@ -102,16 +102,18 @@ static void draw_preview(const tab5_camera_state_t* cam, bool live, bool motion,
     if (!direct) tab5_fb_mark_dirty(kViewX, kViewY, w, h);
 }
 
-static void draw_motion(int score, bool armed) {
+static void draw_motion(int score, bool armed, int limit) {
     char text[24];
     if (score < 0) snprintf(text, sizeof(text), "Motion  --");
     else snprintf(text, sizeof(text), "Motion  %d%%", score);
-    const uint16_t color = score >= kMotionLimit ? g_pal.amber : g_pal.primary;
+    const uint16_t color = score >= limit ? g_pal.amber : g_pal.primary;
     bm_fill_rect(kMotion.x, kMotion.y, kMotion.w, kMotion.h, g_pal.bg_panel);
     bm_draw_string(40, 530, text, color, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
     ui_draw_gauge_bar(194, 525, 324, 10, score / 100.0f, color);
-    bm_vline(194 + 324 * kMotionLimit / 100, 518, 24, g_pal.amber);
-    bm_draw_string(680, 530, armed ? "Armed at 20%" : "Manual",
+    bm_vline(194 + 324 * ui_clampi(limit, 1, 99) / 100, 518, 24, g_pal.amber);
+    char right[24];
+    snprintf(right, sizeof(right), "Armed at %d%%", limit);
+    bm_draw_string(680, 530, armed ? right : "Manual",
                    armed ? g_pal.amber : g_pal.text_muted, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     ui_mark_rect_dirty(kMotion);
 }
@@ -326,12 +328,13 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
         tab5_audio_play_tone(s_armed ? 880 : 440, 65);
     }
 
+    const int motionLimit = ui_clampi(capture::thresholds().motion, capture::MinThresholds.motion, capture::MaxThresholds.motion);
     const bool flashing = s_flash > 0;
     s_flash = fmaxf(0, s_flash - dt_sec);
     s_cooldown = fmaxf(0, s_cooldown - dt_sec);
     const int score = live ? (int)ui_clampf(tab5_camera_get_motion_score(), 0, 100) : -1;
     const bool manual = ui_rect_tapped(layout.snap, touch, 5);
-    const bool trigger = s_armed && score >= kMotionLimit && s_cooldown <= 0;
+    const bool trigger = s_armed && score >= motionLimit && s_cooldown <= 0;
     if (live && !busy && (manual || trigger)) {
         const uint32_t before = cam->snapshot_count;
         if (tab5_camera_trigger_evidence_snap(manual ? "MANUAL_TRAP" : "MOTION_SPIKE") != before) {
@@ -345,10 +348,16 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
         ui_draw_panel(layout.controls, g_pal.primary);
         bm_draw_string(layout.controls.x + 24, layout.controls.y + 30, "Camera filter",
                        g_pal.text_primary, g_pal.bg_panel, BM_FONT_24, BM_ALIGN_MID_LEFT);
-        bm_draw_string(layout.controls.x + 24, layout.arm.y + layout.arm.h + 32,
-                       "The trap takes a photo at 20% motion.",
-                       g_pal.text_muted, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
         bm_draw_rect(kViewX - 1, kViewY - 1, TAB5_CAM_PREVIEW_W + 2, TAB5_CAM_PREVIEW_H + 2, g_pal.line);
+    }
+    if (full_redraw || motionLimit != s_limit) {
+        char hint[56];
+        snprintf(hint, sizeof(hint), "The trap takes a photo at %d%% motion.", motionLimit);
+        const int16_t hy = (int16_t)(layout.arm.y + layout.arm.h + 16);
+        bm_fill_rect(layout.controls.x + 20, hy, layout.controls.w - 40, 32, g_pal.bg_panel);
+        bm_draw_string(layout.controls.x + 24, hy + 16, hint,
+                       g_pal.text_muted, g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
+        tab5_fb_mark_dirty(layout.controls.x + 20, hy, layout.controls.w - 40, 32);
     }
     if (full_redraw || live != s_live || busy != s_busy || toggle) {
         bm_fill_rect(40, 104, 240, 36, g_pal.bg_panel);
@@ -369,18 +378,21 @@ void ui_camera_update(const tab5_touch_state_t* touch, float dt_sec, bool full_r
     if (full_redraw || filter != s_filter || thermal != s_thermal || overlay != s_overlay) {
         draw_filters(layout, portrait, filter, thermal, overlay);
     }
-    if (full_redraw || score != s_motion || toggle) draw_motion(score, s_armed);
+    if (full_redraw || score != s_motion || motionLimit != s_limit || toggle) {
+        draw_motion(score, s_armed, motionLimit);
+    }
     const uint32_t frame = cam ? cam->frame_count : 0;
     const uint32_t photos = cam ? cam->snapshot_count : 0;
     const uint8_t evid_count = tab5_camera_get_evidence_count();
     static uint8_t s_evid_count;
     if (full_redraw || photos != s_photos || evid_count != s_evid_count) draw_photos();
     if (full_redraw || frame != s_frame || live != s_live || filter != s_filter || flashing != (s_flash > 0)) {
-        draw_preview(cam, live, score >= kMotionLimit, full_redraw);
+        draw_preview(cam, live, score >= motionLimit, full_redraw);
     }
     s_live = live;
     s_busy = busy;
     s_motion = score;
+    s_limit = motionLimit;
     s_frame = frame;
     s_photos = photos;
     s_evid_count = evid_count;

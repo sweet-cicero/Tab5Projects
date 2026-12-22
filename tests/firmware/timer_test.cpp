@@ -12,6 +12,8 @@
 
 static uint32_t now;
 static int brightness, stops, sfxCount, dimNotified;
+static uint8_t mockVolume = 204;
+static int volumeSetCount;
 static int startLearnCount, skipStepBackCount, skipVerdictCount, cancelLearnCount, testSensorsCount;
 static bool lastLearnArmAfter;
 static uint32_t lastLearnSecs;
@@ -69,6 +71,8 @@ const tab5_grove_ghost_state_t *tab5_grove_ghost_get_state() {
 void tab5_grove_ghost_arm_tripwire(bool) {}
 void tab5_audio_play_sfx(tab5_sfx_t) { ++sfxCount; }
 void tab5_audio_play_tone(uint16_t, uint16_t) {}
+uint8_t tab5_audio_get_volume() { return mockVolume; }
+void tab5_audio_set_volume(uint8_t v) { mockVolume = v; ++volumeSetCount; }
 // Only a transfer that covers the timer can change its visible value.
 void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
     if (x <= 1045 && x + w > 1045 && y <= 308 && y + h > 308)
@@ -475,11 +479,24 @@ static void checkLimits(bool portrait) {
     g_fb_h = portrait ? 1280 : 720;
     ui_set_night_red(portrait);
     tab5_ui_update();
-    const int x = g_fb_w / 2, y = g_fb_h / 2;
     const int optionsY = portrait ? 1012 : 467;
     const int limitsX = portrait ? 522 : 1140;
+    const int optX = g_fb_w / 2 - 328;
+    const int optY = (g_fb_h + UI_TOPBAR_H - 616) / 2;
+    assert(optX >= 0 && optX + 656 <= g_fb_w && optY >= UI_TOPBAR_H && optY + 616 <= g_fb_h);
+    const int optCancelX = optX + 24 + 148;
+    const int optApplyX = optX + 336 + 148;
+    const int optBtnY = optY + 520 + 38;
+    const int optRowX = optX + 24 + 304;
+    const int optRow1Y = optY + 180 + 35;
+    const int optRow2Y = optY + 256 + 35;
+    const int volMinusX = optX + 24 + 286 + 35;
+    const int volPlusX = optX + 24 + 526 + 35;
+    const int volBtnY = optY + 334 + 8 + 30;
+    mockVolume = 204;
     tap(portrait ? 198 : 950, optionsY);
     assert(ui_trace_panel() == TracePanel::Options);
+    assert(labels.count("Speaker volume") && labels.count("80%"));
     tapLabel("USB accessories");
     assert(ui_trace_panel() == TracePanel::Accessories);
     assert(labels.count("USB-A power") && labels.count("Copy latest session"));
@@ -487,22 +504,78 @@ static void checkLimits(bool portrait) {
     tapLabel("Back");
     assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("Save motion frames"));
+    assert(labels.count("Speaker volume") && labels.count("80%"));
     assert(labels.count("15 fps") && labels.count("30 fps"));
     assert(!savedChoices.bright30 && !savedChoices.fahrenheit);
     assert(labels.count("Celsius") && labels.count("Fahrenheit"));
     tapLabel("Fahrenheit");
-    tap(x - 156, y + 247);
+    tap(optCancelX, optBtnY);
     assert(!savedChoices.fahrenheit);
     tap(portrait ? 198 : 950, optionsY);
     tapLabel("Fahrenheit");
     tapLabel("30 fps");
-    tap(x + 156, y + 247);
+    tap(optApplyX, optBtnY);
     assert(savedChoices.fahrenheit && savedChoices.bright30 && labels.count("Motion at 30 fps + photos + sound"));
     tap(portrait ? 198 : 950, optionsY);
     tapLabel("Celsius");
     tapLabel("15 fps");
     assert(savedChoices.photos && savedChoices.soundClips && savedChoices.motionFrames);
-    tap(x + 156, y + 247);
+    tap(optApplyX, optBtnY);
+
+    // Speaker volume control inside Options modal: step +, clamp at 100%, Cancel rollback.
+    mockVolume = 204;
+    tap(portrait ? 198 : 950, optionsY);
+    assert(ui_trace_panel() == TracePanel::Options && labels.count("80%"));
+    const int sfxBeforeVol = sfxCount;
+    tap(volPlusX, volBtnY);
+    assert(mockVolume == 230 && labels.count("90%") && sfxCount == sfxBeforeVol + 1);
+    tap(volPlusX, volBtnY);
+    assert(mockVolume == 255 && labels.count("100%") && sfxCount == sfxBeforeVol + 2);
+    const int setsAtMax = volumeSetCount;
+    tap(volPlusX, volBtnY);
+    assert(mockVolume == 255 && volumeSetCount == setsAtMax);
+    tap(optCancelX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && mockVolume == 204);
+
+    // Step all the way down to Muted (0%), verify clamping, survive Accessories round-trip, Cancel rollback.
+    tap(portrait ? 198 : 950, optionsY);
+    const uint8_t expectedDown[] = {179, 153, 128, 102, 77, 51, 26, 0};
+    for (uint8_t exp : expectedDown) {
+        tap(volMinusX, volBtnY);
+        assert(mockVolume == exp);
+    }
+    assert(labels.count("Muted"));
+    const int setsAtZero = volumeSetCount;
+    tap(volMinusX, volBtnY);
+    assert(mockVolume == 0 && volumeSetCount == setsAtZero);
+    tap(volPlusX, volBtnY);
+    assert(mockVolume == 26 && labels.count("10%"));
+    tap(optX + 353 + 100, optY + 14 + 29); // USB accessories
+    assert(ui_trace_panel() == TracePanel::Accessories);
+    tapLabel("Back");
+    assert(ui_trace_panel() == TracePanel::Options && labels.count("10%"));
+    tap(optCancelX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && mockVolume == 204);
+
+    // Apply commits new volume cleanly (even after a failed save retry), and ui_trace_home rolls back uncommitted edits.
+    tap(portrait ? 198 : 950, optionsY);
+    tap(volMinusX, volBtnY); // 70% (179)
+    tap(volMinusX, volBtnY); // 60% (153)
+    assert(mockVolume == 153 && labels.count("60%"));
+    failSave = true;
+    tap(optApplyX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Options && mockVolume == 153);
+    failSave = false;
+    tap(optApplyX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && mockVolume == 153);
+    tap(portrait ? 198 : 950, optionsY);
+    assert(labels.count("60%"));
+    tap(volPlusX, volBtnY); // 70% (179)
+    assert(mockVolume == 179);
+    ui_trace_home();
+    assert(ui_trace_panel() == TracePanel::Main && mockVolume == 153);
+    mockVolume = 204;
+    tab5_ui_update();
 
     assert(!savedChoices.fahrenheit);
     // Setup live mock snapshot: Sound noisy (triggers), Motion in LP-11 standby.
@@ -600,24 +673,24 @@ static void checkLimits(bool portrait) {
     const int optionsX = portrait ? 198 : 950;
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
-    tap(x - 156, y + 247);
+    tap(optCancelX, optBtnY);
     assert(labels.count("Motion at 15 fps + photos + sound"));
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
     failSave = true;
-    tap(x + 156, y + 247);
+    tap(optApplyX, optBtnY);
     assert(ui_trace_panel() == TracePanel::Options);
     assert(labels.count("The tablet could not save these choices."));
     assert(savedChoices.motionFrames);
     failSave = false;
-    tap(x + 156, y + 247);
+    tap(optApplyX, optBtnY);
     assert(labels.count("Motion frames OFF + photos + sound"));
     tap(armX, optionsY + 90);
     assert(photos && clips && !frames);
     tap(optionsX, optionsY);
     tapLabel("Save photos");
-    tap(x, y + 96);
-    tap(x + 156, y + 247);
+    tap(optRowX, optRow2Y);
+    tap(optApplyX, optBtnY);
     assert(labels.count("Motion frames OFF"));
     for (int i = 0; i < 2; ++i) {
         tap(armX, optionsY + 90);
@@ -625,9 +698,9 @@ static void checkLimits(bool portrait) {
     }
     tap(optionsX, optionsY);
     tapLabel("Save motion frames");
-    tap(x, y + 10);
-    tap(x, y + 96);
-    tap(x + 156, y + 247);
+    tap(optRowX, optRow1Y);
+    tap(optRowX, optRow2Y);
+    tap(optApplyX, optBtnY);
     assert(labels.count("Motion at 15 fps + photos + sound"));
 
     // Verify guided Step Back -> Sampling -> Verdict arming flow, Room check, 1 min test with SD, and Armed culprit.

@@ -9,28 +9,43 @@
 static uint16_t s_spectrum[256];
 static int16_t s_wf_wiper_x;
 
+static constexpr uint8_t kVolSteps[11] = {0, 26, 51, 77, 102, 128, 153, 179, 204, 230, 255};
+
+static int volume_step(uint8_t vol) {
+    return ui_clampi((int(vol) * 10 + 127) / 255, 0, 10);
+}
+
+static void format_volume(char* out, size_t cap, int step) {
+    if (step <= 0) snprintf(out, cap, "Muted");
+    else snprintf(out, cap, "%d%%", step * 10);
+}
+
 struct EvpLayout {
     UiRect display, plot, recorder;
     UiRect clip_box, prev_clip, next_clip;
-    UiRect record, play[3], boost;
+    UiRect record, play[3];
+    UiRect vol_row, vol_minus, vol_box, vol_plus;
+    UiRect boost;
 };
 
 static EvpLayout get_evp_layout() {
     if (ui_is_portrait()) {
         return {
-            {16, 96, 688, 524}, {36, 158, 648, 280}, {16, 636, 688, 540},
-            {36, 696, 648, 130}, {36, 836, 318, 58}, {366, 836, 318, 58},
-            {36, 904, 648, 82},
-            {{36, 996, 208, 76}, {256, 996, 208, 76}, {476, 996, 208, 76}},
-            {36, 1082, 648, 74}
+            {16, 96, 688, 494}, {36, 156, 648, 250}, {16, 606, 688, 570},
+            {36, 660, 648, 122}, {36, 792, 318, 52}, {366, 792, 318, 52},
+            {36, 854, 648, 72},
+            {{36, 936, 208, 70}, {256, 936, 208, 70}, {476, 936, 208, 70}},
+            {36, 1016, 648, 68}, {166, 1022, 92, 56}, {268, 1022, 304, 56}, {582, 1022, 92, 56},
+            {36, 1094, 648, 66}
         };
     }
     return {
         {18, 96, 772, 606}, {38, 158, 732, 362}, {806, 96, 456, 606},
-        {826, 156, 416, 146}, {826, 312, 202, 58}, {1040, 312, 202, 58},
-        {826, 382, 416, 92},
-        {{826, 486, 130, 88}, {968, 486, 132, 88}, {1112, 486, 130, 88}},
-        {826, 586, 416, 86}
+        {826, 150, 416, 128}, {826, 288, 202, 54}, {1040, 288, 202, 54},
+        {826, 352, 416, 76},
+        {{826, 438, 130, 76}, {968, 438, 132, 76}, {1112, 438, 130, 76}},
+        {826, 524, 416, 70}, {894, 531, 72, 56}, {974, 531, 180, 56}, {1162, 531, 72, 56},
+        {826, 604, 416, 78}
     };
 }
 
@@ -230,6 +245,25 @@ static void draw_sound(const UiRect& p, int db, int rise, bool output) {
     tab5_fb_mark_dirty(x, y - 30, 386, 60);
 }
 
+static void draw_volume(const EvpLayout& l, int step) {
+    char vol_str[12];
+    format_volume(vol_str, sizeof(vol_str), step);
+    const uint16_t fill_col = step > 0 ? g_pal.primary : g_pal.text_muted;
+    ui_draw_inset(l.vol_row, 6);
+    bm_draw_string(l.vol_row.x + (ui_is_portrait() ? 18 : 14), l.vol_row.y + l.vol_row.h / 2,
+                   ui_is_portrait() ? "Volume" : "Vol", g_pal.text_primary, g_pal.bg_inset,
+                   BM_FONT_24, BM_ALIGN_MID_LEFT);
+    if (step > 0) ui_draw_pill(l.vol_minus, "-", g_pal.primary, false, BM_FONT_40);
+    else ui_draw_button(l.vol_minus, "-", g_pal.bg_track, g_pal.text_muted, BM_FONT_40);
+    if (step < 10) ui_draw_pill(l.vol_plus, "+", g_pal.primary, false, BM_FONT_40);
+    else ui_draw_button(l.vol_plus, "+", g_pal.bg_track, g_pal.text_muted, BM_FONT_40);
+    bm_draw_string(l.vol_box.x + l.vol_box.w / 2, l.vol_box.y + 16, vol_str,
+                   fill_col, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_MID_CENTER);
+    ui_draw_gauge_bar(l.vol_box.x + 12, l.vol_box.y + l.vol_box.h - 16, l.vol_box.w - 24, 12,
+                      step / 10.0f, fill_col);
+    ui_mark_rect_dirty(l.vol_row);
+}
+
 static void draw_panels(const EvpLayout& l) {
     const auto& p = l.display;
     const auto& r = l.recorder;
@@ -275,7 +309,21 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     int selected_idx = tab5_evp_selected_index();
     bool can_browse = saved_count > 0 && !recording && !sd_busy;
 
-    if (ui_rect_tapped(l.boost, touch) && (boost || jack)) {
+    if (ui_rect_tapped(l.vol_minus, touch, 0)) {
+        const int cur = volume_step(tab5_audio_get_volume());
+        if (cur > 0) {
+            const uint8_t next = kVolSteps[cur - 1];
+            tab5_audio_set_volume(next);
+            if (mode == TAB5_EVP_IDLE && next > 0 && !capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+        }
+    } else if (ui_rect_tapped(l.vol_plus, touch, 0)) {
+        const int cur = volume_step(tab5_audio_get_volume());
+        if (cur < 10) {
+            const uint8_t next = kVolSteps[cur + 1];
+            tab5_audio_set_volume(next);
+            if (mode == TAB5_EVP_IDLE && !capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+        }
+    } else if (ui_rect_tapped(l.boost, touch) && (boost || jack)) {
         boost = !boost;
         tab5_evp_set_hp_monitor(boost);
     } else if (can_browse && ui_rect_tapped(l.prev_clip, touch)) {
@@ -321,7 +369,10 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     int progress = evp ? (int)(100 * ui_clampf(evp->progress_0_1, 0, 1)) : 0;
     unsigned saved = saved_count > 0 ? (unsigned)saved_count : (evp ? evp->saved_wav_count : 0u);
 
+    int vol_step = volume_step(tab5_audio_get_volume());
+
     static int last_db, last_rise, last_balance, last_progress, last_saved_count = -1, last_selected_idx = -2;
+    static int last_vol_step = -1;
     static bool last_output, last_jack, last_boost, last_mic, last_clip, last_sd_busy, last_can_browse;
     static tab5_evp_mode_t last_mode;
     static unsigned last_saved;
@@ -333,6 +384,9 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     if (full_redraw) draw_panels(l);
     if (changed || mic != last_mic || can_browse != last_can_browse) {
         draw_transport(l, mode, clip, mic, sd_busy, can_browse);
+    }
+    if (full_redraw || vol_step != last_vol_step) {
+        draw_volume(l, vol_step);
     }
     if (changed) {
         draw_clip(l.clip_box, evp, mode, saved_count, selected_idx, selected_name, progress);
@@ -379,6 +433,7 @@ void ui_evp_update(const tab5_touch_state_t* touch, float, bool full_redraw) {
     last_saved = saved;
     last_saved_count = saved_count;
     last_selected_idx = selected_idx;
+    last_vol_step = vol_step;
     last_sd_busy = sd_busy;
     last_can_browse = can_browse;
     strcpy(last_name, selected_name);

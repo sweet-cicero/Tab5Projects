@@ -13,6 +13,19 @@ capture::RoomConfig draftRoom;
 bool saveFailed;
 bool learnFromLimits;
 uint32_t lastDraw;
+constexpr uint8_t kVolSteps[11] = {0, 26, 51, 77, 102, 128, 153, 179, 204, 230, 255};
+uint8_t origVol = 204;
+uint8_t draftVol = 204;
+bool volEditing;
+
+int volumeStep(uint8_t vol) {
+    return ui_clampi((int(vol) * 10 + 127) / 255, 0, 10);
+}
+
+void formatVolume(char* out, size_t cap, int step) {
+    if (step <= 0) snprintf(out, cap, "Muted");
+    else snprintf(out, cap, "%d%%", step * 10);
+}
 
 uint16_t channelMuteBit(int idx) {
     switch (idx) {
@@ -143,9 +156,11 @@ void usbAccessories(const tab5_touch_state_t* t, bool full) {
 
 void settings(const tab5_touch_state_t* t, bool full) {
     const bool timer = panel == TracePanel::Timer;
-    const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H) / 2 - 272;
-    const UiRect cancel = rect(x + 24, y + 442, 296, 76), apply = rect(x + 336, y + 442, 296, 76);
-    const UiRect usb = rect(x + 353, y + 16, 279, 64);
+    const int cardH = timer ? 544 : 616;
+    const int x = g_fb_w / 2 - 328, y = (g_fb_h + UI_TOPBAR_H - cardH) / 2;
+    const int footerY = y + (timer ? 442 : 520);
+    const UiRect cancel = rect(x + 24, footerY, 296, 76), apply = rect(x + 336, footerY, 296, 76);
+    const UiRect usb = rect(x + 353, y + 14, 279, 58);
     const UiRect quickTest = rect(x + 412, y + 16, 220, 64);
     if (!timer && ui_rect_tapped(usb, t)) { open_panel(TracePanel::Accessories); return; }
     if (timer && ui_rect_tapped(quickTest, t) && !capture::status().loading) {
@@ -156,20 +171,39 @@ void settings(const tab5_touch_state_t* t, bool full) {
         open_panel(TracePanel::Main, false);
         return;
     }
-    const bool save = ui_rect_tapped(apply, t);
-    if (ui_rect_tapped(cancel, t) || (save && (timer || capture::setOptions(draftOptions)))) {
-        if (save && timer) minutes = draft;
+    const bool cancelled = ui_rect_tapped(cancel, t);
+    const bool save = !cancelled && ui_rect_tapped(apply, t);
+    if (cancelled) {
+        if (!timer && volEditing) {
+            volEditing = false;
+            tab5_audio_set_volume(origVol);
+        }
         open_panel(TracePanel::Main);
         return;
     }
-    if (save) saveFailed = true;
+    if (save) {
+        if (timer) {
+            minutes = draft;
+            open_panel(TracePanel::Main);
+            return;
+        }
+        if (capture::setOptions(draftOptions)) {
+            if (volEditing) {
+                volEditing = false;
+                tab5_audio_set_volume(draftVol);
+            }
+            open_panel(TracePanel::Main);
+            return;
+        }
+        saveFailed = true;
+    }
     if (full) {
-        bm_fill_rect(x, y, 656, 544, g_pal.bg_panel);
+        bm_fill_rect(x, y, 656, cardH, g_pal.bg_panel);
         bm_fill_rect(x, y, 656, 3, g_pal.primary);
-        text(x + 24, y + 50, timer ? "SET TIMER" : "CAPTURE OPTIONS", g_pal.text_primary, BM_FONT_24);
+        text(x + 24, y + (timer ? 50 : 44), timer ? "SET TIMER" : "CAPTURE OPTIONS", g_pal.text_primary, BM_FONT_24);
         if (!timer) button(usb, "USB accessories", false, TraceIcon::Port);
         else button(quickTest, "1 min test", false, TraceIcon::Timer);
-        text(x + 24, y + 95,
+        text(x + 24, y + (timer ? 95 : 86),
              timer ? "Choose a time from 1 minute to 24 hours." : "Ask everyone before you save photos or sound.",
              g_pal.text_muted);
         ui_draw_pill(cancel, "Cancel", g_pal.primary, false, BM_FONT_24);
@@ -218,24 +252,59 @@ void settings(const tab5_touch_state_t* t, bool full) {
             {"Save sound clips", "Listen with Play sound in Review.", TraceIcon::Mic, draftOptions.soundClips},
         };
         for (int i = 0; i < 3; i++) {
-            const auto r = rect(x + 24, y + 114 + 81 * i, 608, 74);
+            const auto r = rect(x + 24, y + 104 + 76 * i, 608, 70);
             const Option& option = settings[i];
             bool& on = option.enabled;
             const bool tap = ui_rect_tapped(r, t, 0);
             if (tap) on = !on;
             if (full || tap) {
                 bm_fill_rect(r.x, r.y, r.w, r.h, g_pal.bg_inset);
-                ui_trace_icon(option.icon, r.x + 38, r.y + 39, g_pal.primary, g_pal.bg_inset);
-                text(r.x + 74, r.y + 24, option.name, g_pal.text_primary, BM_FONT_24);
-                text(r.x + 74, r.y + 56, option.hint, g_pal.text_muted);
-                ui_draw_pill(rect(r.x + 472, r.y + 6, 118, 62), on ? "ON" : "OFF", g_pal.primary, on);
+                ui_trace_icon(option.icon, r.x + 38, r.y + 35, g_pal.primary, g_pal.bg_inset);
+                text(r.x + 74, r.y + 22, option.name, g_pal.text_primary, BM_FONT_24);
+                text(r.x + 74, r.y + 52, option.hint, g_pal.text_muted);
+                ui_draw_pill(rect(r.x + 472, r.y + 6, 118, 58), on ? "ON" : "OFF", g_pal.primary, on);
                 ui_mark_rect_dirty(r);
             }
         }
-        const auto celsius = rect(x + 24, y + 380, 138, 54);
-        const auto fahrenheit = rect(x + 172, y + 380, 138, 54);
-        const auto slow = rect(x + 350, y + 380, 132, 54);
-        const auto fast = rect(x + 492, y + 380, 140, 54);
+        const UiRect volRow = rect(x + 24, y + 334, 608, 76);
+        const UiRect volMinus = rect(volRow.x + 286, volRow.y + 8, 70, 60);
+        const UiRect volReadout = rect(volRow.x + 364, volRow.y + 8, 154, 60);
+        const UiRect volPlus = rect(volRow.x + 526, volRow.y + 8, 70, 60);
+        const int oldVolStep = volumeStep(draftVol);
+        bool volChanged = false;
+        if (ui_rect_tapped(volMinus, t, 0) && oldVolStep > 0) {
+            draftVol = kVolSteps[oldVolStep - 1];
+            tab5_audio_set_volume(draftVol);
+            if (draftVol > 0 && !capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+            volChanged = true;
+        } else if (ui_rect_tapped(volPlus, t, 0) && oldVolStep < 10) {
+            draftVol = kVolSteps[oldVolStep + 1];
+            tab5_audio_set_volume(draftVol);
+            if (!capture::active()) tab5_audio_play_sfx(TAB5_SFX_CLICK);
+            volChanged = true;
+        }
+        if (full || volChanged) {
+            const int step = volumeStep(draftVol);
+            char volStr[12];
+            formatVolume(volStr, sizeof(volStr), step);
+            bm_fill_rect(volRow.x, volRow.y, volRow.w, volRow.h, g_pal.bg_inset);
+            ui_trace_icon(TraceIcon::Note, volRow.x + 38, volRow.y + 38, g_pal.primary, g_pal.bg_inset);
+            text(volRow.x + 74, volRow.y + 24, "Speaker volume", g_pal.text_primary, BM_FONT_24);
+            text(volRow.x + 74, volRow.y + 54, "Clips & alerts", g_pal.text_muted);
+            if (step > 0) ui_draw_pill(volMinus, "-", g_pal.primary, false, BM_FONT_40);
+            else ui_draw_button(volMinus, "-", g_pal.bg_track, g_pal.text_muted, BM_FONT_40);
+            if (step < 10) ui_draw_pill(volPlus, "+", g_pal.primary, false, BM_FONT_40);
+            else ui_draw_button(volPlus, "+", g_pal.bg_track, g_pal.text_muted, BM_FONT_40);
+            text(volReadout.x + volReadout.w / 2, volRow.y + 24, volStr,
+                 step > 0 ? g_pal.primary : g_pal.text_muted, BM_FONT_24, BM_ALIGN_MID_CENTER);
+            ui_draw_gauge_bar(volReadout.x + 10, volRow.y + 48, volReadout.w - 20, 12,
+                              step / 10.0f, step > 0 ? g_pal.primary : g_pal.text_muted);
+            ui_mark_rect_dirty(volRow);
+        }
+        const auto celsius = rect(x + 24, y + 448, 138, 54);
+        const auto fahrenheit = rect(x + 172, y + 448, 138, 54);
+        const auto slow = rect(x + 350, y + 448, 132, 54);
+        const auto fast = rect(x + 492, y + 448, 140, 54);
         const bool chooseC = !saveFailed && ui_rect_tapped(celsius, t, 0);
         const bool chooseF = !saveFailed && ui_rect_tapped(fahrenheit, t, 0);
         if (chooseC || chooseF) draftOptions.fahrenheit = chooseF;
@@ -243,18 +312,18 @@ void settings(const tab5_touch_state_t* t, bool full) {
         const bool chooseFast = !saveFailed && ui_rect_tapped(fast, t, 0);
         if (chooseSlow || chooseFast) draftOptions.bright30 = chooseFast;
         if (full || save || chooseSlow || chooseFast || chooseC || chooseF) {
-            bm_fill_rect(x + 24, y + 351, 608, 90, g_pal.bg_panel);
+            bm_fill_rect(x + 24, y + 418, 608, 88, g_pal.bg_panel);
             if (saveFailed) {
-                text(x + 24, y + 406, "The tablet could not save these choices.", g_pal.amber);
+                text(x + 24, y + 468, "The tablet could not save these choices.", g_pal.amber);
             } else {
-                text(x + 24, y + 365, "Temperature", g_pal.text_primary);
-                text(x + 350, y + 365, "Motion video", g_pal.text_primary);
+                text(x + 24, y + 432, "Temperature", g_pal.text_primary);
+                text(x + 350, y + 432, "Motion video", g_pal.text_primary);
                 ui_draw_pill(celsius, "Celsius", g_pal.primary, !draftOptions.fahrenheit);
                 ui_draw_pill(fahrenheit, "Fahrenheit", g_pal.primary, draftOptions.fahrenheit);
                 ui_draw_pill(slow, "15 fps", g_pal.primary, !draftOptions.bright30);
                 ui_draw_pill(fast, "30 fps", g_pal.primary, draftOptions.bright30);
             }
-            tab5_fb_mark_dirty(x + 24, y + 351, 608, 90);
+            tab5_fb_mark_dirty(x + 24, y + 418, 608, 88);
         }
     }
 }
@@ -830,6 +899,9 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
         }
         if (ui_rect_tapped(options, t, 0)) {
             draftOptions = selected;
+            origVol = tab5_audio_get_volume();
+            draftVol = origVol;
+            volEditing = true;
             saveFailed = false;
             open_panel(TracePanel::Options);
             return;
@@ -1095,6 +1167,10 @@ TracePanel ui_trace_panel() {
 
 void ui_trace_home() {
     if (panel == TracePanel::Review) ui_review_close();
+    if (volEditing) {
+        volEditing = false;
+        tab5_audio_set_volume(origVol);
+    }
     panel = TracePanel::Main;
     ui_request_full_redraw();
 }

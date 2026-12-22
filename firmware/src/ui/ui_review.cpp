@@ -20,7 +20,7 @@ enum class View {
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
+    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Volume, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
     Delete, DeleteFinding, DeleteHunt, Cancel, Confirm, DeleteAll, DeleteAllCancel, Retune
 };
 enum class Mode { Trails, Camera, Grid };
@@ -76,7 +76,7 @@ static int firstSession, sessionIndex, sessions;
 static uint32_t second;
 static bool latest, redraw, playing;
 static char error[96];
-static Target targets[32];
+static Target targets[40];
 static int targetCount;
 static UiRect grid, seekBar;
 static Mode mode;
@@ -239,6 +239,82 @@ void startCachedPlayback(tab5_evp_mode_t clipMode) {
         playback = Playback::Playing;
     }
     redraw = true;
+}
+
+constexpr uint8_t kVolSteps[11] = {0, 26, 51, 77, 102, 128, 153, 179, 204, 230, 255};
+
+int volumeStep(uint8_t vol) {
+    return ui_clampi((int(vol) * 10 + 127) / 255, 0, 10);
+}
+
+void formatVolume(char* out, size_t cap, int step) {
+    if (step <= 0) snprintf(out, cap, "Muted");
+    else snprintf(out, cap, "%d%%", step * 10);
+}
+
+void drawVolStepButton(UiRect r, const char* sym, int delta, bool enabled) {
+    const uint16_t bg = g_pal.bg_panel;
+    const uint16_t fg = enabled ? g_pal.text_primary : g_pal.line;
+    fill(r, bg);
+    bm_draw_rect(r.x, r.y, r.w, r.h, enabled ? g_pal.primary : g_pal.line);
+    const BmFontId font = r.h >= 60 ? BM_FONT_40 : BM_FONT_24;
+    bm_draw_string(r.x + r.w / 2, r.y + r.h / 2, sym, fg, bg, font, BM_ALIGN_MID_CENTER);
+    if (enabled) target(r, Action::Volume, delta);
+}
+
+void drawVolumeControl(UiRect r) {
+    const int step = volumeStep(tab5_audio_get_volume());
+    char volStr[12];
+    formatVolume(volStr, sizeof(volStr), step);
+    const uint16_t fillCol = step > 0 ? g_pal.primary : g_pal.text_muted;
+
+    if (r.w >= 460) {
+        fill(r, g_pal.bg_panel);
+        bm_draw_rect(r.x, r.y, r.w, r.h, g_pal.line);
+        bm_draw_string(r.x + 18, r.y + r.h / 2, "Vol", g_pal.text_primary, g_pal.bg_panel,
+                       BM_FONT_24, BM_ALIGN_MID_LEFT);
+        const int btnW = 76;
+        const int readW = 112;
+        const int gap = 8;
+        const int pad = 6;
+        const int rightEdge = r.x + r.w - 8;
+        const UiRect plusR = box(rightEdge - btnW, r.y + pad, btnW, r.h - 2 * pad);
+        const UiRect readR = box(plusR.x - gap - readW, r.y + pad, readW, r.h - 2 * pad);
+        const UiRect minusR = box(readR.x - gap - btnW, r.y + pad, btnW, r.h - 2 * pad);
+        const int barX = r.x + 76;
+        const int barW = minusR.x - barX - 16;
+        if (barW >= 40) {
+            ui_draw_gauge_bar(barX, r.y + r.h / 2 - 7, barW, 14, step / 10.0f, fillCol);
+        }
+        drawVolStepButton(minusR, "-", -1, step > 0);
+        fill(readR, g_pal.bg_inset);
+        bm_draw_rect(readR.x, readR.y, readR.w, readR.h, g_pal.line);
+        bm_draw_string(readR.x + readR.w / 2, readR.y + readR.h / 2, volStr,
+                       fillCol, g_pal.bg_inset, BM_FONT_24, BM_ALIGN_MID_CENTER);
+        drawVolStepButton(plusR, "+", 1, step < 10);
+        return;
+    }
+
+    label(r.x, r.y + r.h / 2, "Vol", g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_LEFT);
+    const int left = r.x + 42;
+    const int rw = r.w - 42;
+    const int gap = 6;
+    const int btnW = rw >= 256 ? 68 : 64;
+    const int readW = rw - 2 * btnW - 2 * gap;
+    const UiRect minusR = box(left, r.y, btnW, r.h);
+    const UiRect readR = box(minusR.x + btnW + gap, r.y, readW, r.h);
+    const UiRect plusR = box(readR.x + readW + gap, r.y, btnW, r.h);
+    drawVolStepButton(minusR, "-", -1, step > 0);
+    fill(readR, g_pal.bg_inset);
+    bm_draw_rect(readR.x, readR.y, readR.w, readR.h, g_pal.line);
+    const BmFontId vf = (readR.h >= 60 && bm_text_width(volStr, BM_FONT_24) <= readR.w - 10)
+                      ? BM_FONT_24 : BM_FONT_18;
+    const int barH = readR.h >= 60 ? 10 : (readR.h >= 50 ? 8 : 6);
+    const int barY = readR.y + readR.h - barH - (readR.h >= 60 ? 8 : 5);
+    const int txtY = readR.y + (barY - readR.y) / 2;
+    bm_draw_string(readR.x + readR.w / 2, txtY, volStr, fillCol, g_pal.bg_inset, vf, BM_ALIGN_MID_CENTER);
+    ui_draw_gauge_bar(readR.x + 8, barY, readR.w - 16, barH, step / 10.0f, fillCol);
+    drawVolStepButton(plusR, "+", 1, step < 10);
 }
 
 void drawSoundControls(UiRect r, uint32_t at, bool primary) {
@@ -1082,17 +1158,25 @@ void drawEvent(UiRect r) {
     button(box(r.x + r.w - 142, r.y, 142, selected.readings.any() ? 38 : 74), saved ? "Starred" : "Star", Action::Star, 0, saved ? Active : Plain);
     bm_hline(r.x, r.y + 88, r.w, g_pal.line);
     const TemperatureTrace trace(8);
-    drawLevels(box(r.x, r.y + 92, r.w, trace.available() ? 84 : 90));
-    if (trace.available()) {
-        const UiRect plot = box(r.x, r.y + 182, r.w, 82);
+    const bool hasTrace = trace.available();
+    drawLevels(box(r.x, r.y + (hasTrace ? 90 : 92), r.w, hasTrace ? 84 : 90));
+    if (hasTrace) {
+        const UiRect plot = box(r.x, r.y + 178, r.w, 80);
         trace.draw(plot, true);
         target(plot, Action::Temperature, 8);
     }
-    const int top = r.y + (trace.available() ? 298 : 218);
-    const int h = (r.y + r.h - top - 12) / 2;
+    const int volY = r.y + (hasTrace ? 264 : 190);
+    const int volH = hasTrace ? 44 : 52;
+    const UiRect volArea = box(r.x + r.w - 288, volY, 288, volH);
+    const int top = selected.audio ? (volY + volH + (hasTrace ? 6 : 10))
+                                   : (r.y + (hasTrace ? 298 : 218));
+    const int avail = r.y + r.h - top;
+    const int rowGap = avail < 100 ? 6 : 12;
+    const int h = (avail - rowGap) / 2;
     const UiRect first = box(r.x, top, r.w, h);
-    const UiRect last = box(r.x, top + h + 12, r.w, h);
+    const UiRect last = box(r.x, top + h + rowGap, r.w, h);
     if (selected.audio) {
+        drawVolumeControl(volArea);
         drawSoundControls(box(first.x, first.y, first.w - 204, h), selected.at, true);
         button(box(first.x + first.w - 192, first.y, 192, h), "Spectrogram", Action::Spectrum);
     } else if (selected.available & capture::Sound) {
@@ -1110,7 +1194,10 @@ void drawEvent(UiRect r) {
         drawSession(r.x, last.y + h / 2);
     }
     if (const char* message = soundStatus()) {
-        label(r.x, first.y - 22, message, mediaError ? g_pal.alert : g_pal.primary);
+        const int statusY = selected.audio ? (volY + volH / 2) : (first.y - 22);
+        const int maxW = selected.audio ? (volArea.x - r.x - 10) : r.w;
+        const BmFontId sf = bm_text_width(message, BM_FONT_18) <= maxW ? BM_FONT_18 : BM_FONT_14;
+        label(r.x, statusY, message, mediaError ? g_pal.alert : g_pal.primary, sf);
     }
 }
 
@@ -1366,7 +1453,7 @@ void drawSpectrum() {
     if (!s.length || s.offset != spectrumPage)
         s.analyze(cachedSound.samples.get(), cachedSound.count, spectrumPage);
     const int top = portrait ? 346 : 221;
-    s.plot = box(bar.x + 88, top, bar.w - 100, bar.y - top - 111);
+    s.plot = box(bar.x + 88, top, bar.w - 100, bar.y - top - (portrait ? 182 : 111));
     s.cursorX = -1;
     const uint16_t colors[] = {g_pal.bg_panel, BM_RGB565(39, 62, 146), BM_RGB565(18, 188, 192),
                                BM_RGB565(255, 189, 64), BM_RGB565(255, 252, 232)};
@@ -1395,7 +1482,7 @@ void drawSpectrum() {
         label(s.plot.x + s.plot.w * i / 4, top + s.plot.h + 22, text, g_pal.text_primary,
               BM_FONT_18, i == 0 ? BM_ALIGN_MID_LEFT : i == 4 ? BM_ALIGN_MID_RIGHT : BM_ALIGN_MID_CENTER);
     }
-    const int y = bar.y - 43;
+    const int y = bar.y - (portrait ? 114 : 43);
     const bool idle = playback == Playback::Idle;
     if (cachedSound.count > Spectrogram::Page) {
         button(box(bar.x, y - 26, 146, 52), "Earlier", Action::SoundPage, -1,
@@ -1408,7 +1495,13 @@ void drawSpectrum() {
         snprintf(text, sizeof text, "Clip length    %.2f s", cachedSound.count / 16000.);
         center(y, text, g_pal.text_muted, BM_FONT_18);
     }
-    drawSoundControls(bar, selected.at, true);
+    if (portrait) {
+        drawVolumeControl(box(bar.x, bar.y - 76, bar.w, 64));
+        drawSoundControls(bar, selected.at, true);
+    } else {
+        drawSoundControls(box(bar.x, bar.y, bar.w - 316, bar.h), selected.at, true);
+        drawVolumeControl(box(bar.x + bar.w - 304, bar.y, 304, bar.h));
+    }
 }
 
 void updateSpectrumCursor() {
@@ -1563,18 +1656,18 @@ void drawReadings() {
     span(values[9], second);
     int columns = port ? 2 : 5;
     for (int i = 0; i < 10; ++i) {
-        UiRect row = box(bar.x, (port ? 282 : 207) + (i / columns) * (port ? 138 : 127),
-                         bar.w, port ? 125 : 114);
+        UiRect row = box(bar.x, (port ? 278 : 207) + (i / columns) * (port ? 128 : 127),
+                         bar.w, port ? 116 : 114);
         UiRect cell = column(row, i % columns, columns);
         fill(cell, g_pal.bg_panel);
         bm_hline(cell.x, cell.y, cell.w, g_pal.line);
-        bm_draw_string(cell.x + 20, cell.y + 30, names[i], g_pal.text_muted,
+        bm_draw_string(cell.x + 20, cell.y + (port ? 28 : 30), names[i], g_pal.text_muted,
                        g_pal.bg_panel, BM_FONT_18, BM_ALIGN_MID_LEFT);
         BmFontId font = bm_text_width(values[i], BM_FONT_40) <= cell.w - 38 ? BM_FONT_40 : BM_FONT_24;
-        bm_draw_string(cell.x + 20, cell.y + cell.h - 39, values[i], g_pal.text_primary,
+        bm_draw_string(cell.x + 20, cell.y + cell.h - (port ? 36 : 39), values[i], g_pal.text_primary,
                        g_pal.bg_panel, font, BM_ALIGN_MID_LEFT);
     }
-    const int y = port ? 1005 : 486;
+    const int y = port ? ((valid && f.audio) ? 932 : 980) : 486;
     if (const char* message = soundStatus()) {
         center(y, message, mediaError ? g_pal.alert : g_pal.primary, BM_FONT_18);
     } else if (valid && f.audio) {
@@ -1588,8 +1681,20 @@ void drawReadings() {
                g_pal.text_muted, BM_FONT_18);
     }
     if (valid) {
-        const auto row = box(bar.x, port ? 1050 : 520, bar.w, port ? 92 : 78);
-        if (f.audio && f.photo && port && soundExpanded && soundTargetAt == second) {
+        const auto row = box(bar.x, port ? 1044 : 520, bar.w, port ? 100 : 78);
+        if (port && f.audio) {
+            drawVolumeControl(box(bar.x, 956, bar.w, 68));
+        }
+        if (!port && f.audio) {
+            if (f.photo) {
+                drawSoundControls(box(row.x, row.y, 570, row.h), second, true);
+                drawVolumeControl(box(row.x + 582, row.y, 296, row.h));
+                mediaButton(box(row.x + 890, row.y, row.w - 890, row.h), Action::Photo, second, false);
+            } else {
+                drawSoundControls(box(row.x, row.y, row.w - 316, row.h), second, true);
+                drawVolumeControl(box(row.x + row.w - 304, row.y, 304, row.h));
+            }
+        } else if (f.audio && f.photo && port && soundExpanded && soundTargetAt == second) {
             const int soundW = row.w * 63 / 100;
             drawSoundControls(box(row.x, row.y, soundW, row.h), second, true);
             mediaButton(box(row.x + soundW + 10, row.y, row.w - soundW - 10, row.h), Action::Photo, second, false);
@@ -1976,7 +2081,7 @@ bool activate(const Target& item, int x) {
     const bool replayControl = item.action == Action::Mode || item.action == Action::Seek ||
                                item.action == Action::Position || item.action == Action::Pause;
     const bool soundControl = item.action == Action::Play || item.action == Action::PlayMode ||
-                              item.action == Action::SoundPage;
+                              item.action == Action::Volume || item.action == Action::SoundPage;
     if (!replayControl && !soundControl && (item.action != Action::Star || filter == Starred)) stopMedia();
     switch (item.action) {
         case Action::Delete:
@@ -2081,6 +2186,12 @@ bool activate(const Target& item, int x) {
                 activeClipMode = chosen;
                 requestMedia(soundTargetAt, true);
             }
+            break;
+        }
+        case Action::Volume: {
+            const int cur = volumeStep(tab5_audio_get_volume());
+            const int next = ui_clampi(cur + value, 0, 10);
+            tab5_audio_set_volume(kVolSteps[next]);
             break;
         }
         case Action::Photo:

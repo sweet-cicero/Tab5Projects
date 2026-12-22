@@ -305,6 +305,8 @@ ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
 static bool requestPending, requestAudio, rejectRequest, emptyPhoto, rejectClip, speakerActive, speakerFailed;
 static ReplayState cardResult;
 static int clipRequests, photoDraws, mediaRequests;
+static uint8_t mockVolume = 204;
+static int volumeSets;
 static tab5_evp_mode_t lastClipMode = TAB5_EVP_IDLE;
 static bool holdStop;
 constexpr uint32_t SampleCount = 16000;
@@ -362,6 +364,8 @@ uint32_t tab5_audio_clip_elapsed_ms(void) { return 200; }
 bool tab5_audio_clip_playing() { return speakerActive; }
 bool tab5_audio_clip_failed() { return speakerFailed; }
 void tab5_audio_stop_clip() { if (!holdStop) speakerActive = false; }
+uint8_t tab5_audio_get_volume() { return mockVolume; }
+void tab5_audio_set_volume(uint8_t v) { mockVolume = v; ++volumeSets; }
 
 static void tick(uint32_t ms = 10, int x = -1, int y = -1, bool drag = false, bool full = false) {
     labels.clear();
@@ -381,6 +385,12 @@ static void tick(uint32_t ms = 10, int x = -1, int y = -1, bool drag = false, bo
         const auto &r = targets[i].area;
         assert(r.x >= 0 && r.y >= 0 && r.w > 0 && r.h > 0);
         assert(r.x + r.w <= g_fb_w && r.y + r.h <= g_fb_h);
+        for (int j = i + 1; j < targetCount; ++j) {
+            const auto &o = targets[j].area;
+            const bool overlap = r.x < o.x + o.w && o.x < r.x + r.w &&
+                                 r.y < o.y + o.h && o.y < r.y + r.h;
+            assert(!overlap);
+        }
     }
 }
 
@@ -745,6 +755,24 @@ static void checkSound() {
     assert(findTarget(Action::Timeline).w && contains("63.5 dB") && contains("41.5 mg"));
     tap(Action::Findings);
 
+    // Volume control in Findings BEFORE playback: stepping, 0..255 clamping, and Muted/100% labels.
+    mockVolume = 204;
+    redraw = true;
+    tick();
+    assert(contains("80%") && findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
+    tap(Action::Volume, 1);
+    assert(mockVolume == 230 && contains("90%"));
+    tap(Action::Volume, 1);
+    assert(mockVolume == 255 && contains("100%") && !findTarget(Action::Volume, 1).w);
+    const uint8_t downSteps[] = {230, 204, 179, 153, 128, 102, 77, 51, 26, 0};
+    for (uint8_t exp : downSteps) {
+        tap(Action::Volume, -1);
+        assert(mockVolume == exp);
+    }
+    assert(contains("Muted") && !findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
+    for (int i = 0; i < 8; ++i) tap(Action::Volume, 1);
+    assert(mockVolume == 204 && contains("80%"));
+
     const int before = clipRequests;
     cardResult = ReplayState::Loading;
     tap(Action::Play);
@@ -761,8 +789,10 @@ static void checkSound() {
     tick();
     assert(!requestPending && clipRequests == before);
     assert(!findTarget(Action::Play).w && !findTarget(Action::PlayMode).w && !findTarget(Action::Photo).w);
+    assert(!findTarget(Action::Volume, -1).w && !findTarget(Action::Volume, 1).w);
     tap(Action::Select, 3);
     assert(findTarget(Action::Play).w && !findTarget(Action::PlayMode).w);
+    assert(findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
 
     // Card busy & card read error handling.
     rejectRequest = true;
@@ -792,10 +822,20 @@ static void checkSound() {
     assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_NORMAL && clipRequests == before + 2);
     assert(mediaRequests == readsBeforeModes && contains("Playing at 1x...") && contains("Stop 1x"));
 
+    // LIVE volume adjustment while playing 1x must NOT stop or restart playback!
+    tap(Action::Volume, 1);
+    assert(mockVolume == 230 && contains("90%") && speakerActive && clipRequests == before + 2);
+    tap(Action::Volume, -1);
+    assert(mockVolume == 204 && contains("80%") && speakerActive && clipRequests == before + 2);
+
     // Switch directly from 1x to 0.5x while playing (synchronous stop).
     tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
     assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_HALF_SPEED && clipRequests == before + 3);
     assert(mediaRequests == readsBeforeModes && contains("Playing at 0.5x...") && contains("Stop 0.5x"));
+    tap(Action::Volume, -1);
+    assert(mockVolume == 179 && contains("70%") && speakerActive && clipRequests == before + 3);
+    tap(Action::Volume, 1);
+    assert(mockVolume == 204 && contains("80%") && speakerActive && clipRequests == before + 3);
 
     // Switch from 0.5x to Reverse while Core-0 worker takes a frame to finish Stopping -> Idle!
     holdStop = true;
@@ -859,10 +899,17 @@ static void checkPhoto() {
     assert(view == View::Readings && second == 24);
     finishRequest(Action::Play, ReplayState::Ready);
     assert(findTarget(Action::PlayMode, TAB5_EVP_PLAY_REVERSE).w && findTarget(Action::Photo).w);
+    assert(findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
     tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
     assert(speakerActive && lastClipMode == TAB5_EVP_PLAY_REVERSE);
+    // Live volume adjustment in All Readings view while playing Reverse.
+    const int clipsInReadings = clipRequests;
+    tap(Action::Volume, 1);
+    assert(mockVolume == 230 && contains("90%") && speakerActive && clipRequests == clipsInReadings);
+    tap(Action::Volume, -1);
+    assert(mockVolume == 204 && contains("80%") && speakerActive && clipRequests == clipsInReadings);
     tap(Action::Shift, 1);
-    assert(!speakerActive);
+    assert(!speakerActive && !findTarget(Action::Volume, -1).w && !findTarget(Action::Volume, 1).w);
     tap(Action::Shift, -1);
     assert(findTarget(Action::Play).w && !findTarget(Action::PlayMode).w);
     finishRequest(Action::Play, ReplayState::Ready);
@@ -1011,6 +1058,12 @@ static void checkSpectrum() {
     tap(Action::PlayMode, TAB5_EVP_PLAY_NORMAL);
     const int normal = spectrum->cursorX;
     assert(normal > 0 && contains("Finding at 0.25 s"));
+    // Live volume adjustment in Spectrogram view while playing!
+    const int clipsInSpectrum = clipRequests;
+    tap(Action::Volume, 1);
+    assert(mockVolume == 230 && contains("90%") && speakerActive && clipRequests == clipsInSpectrum);
+    tap(Action::Volume, -1);
+    assert(mockVolume == 204 && contains("80%") && speakerActive && clipRequests == clipsInSpectrum);
     tap(Action::PlayMode, TAB5_EVP_PLAY_HALF_SPEED);
     assert(abs(normal - spectrum->cursorX * 2) <= 1);
     tap(Action::PlayMode, TAB5_EVP_PLAY_REVERSE);
@@ -1032,6 +1085,9 @@ static void checkRetuneAndSessionNote() {
     openLatest(false);
     assert(view == View::Findings);
     assert(contains("5901 alerts") && contains("Raise limit"));
+    // Also exercise tightest Findings layout: banner + U028 trace + audio clip + volume control.
+    tap(Action::Select, 3);
+    assert(selected.at == 24 && findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
     tap(Action::Retune);
     assert(card.limits.radio == 19 && contains("Radio limit raised to 19 dB"));
     // Exercise count == 0 with banner active (e.g. empty Starred filter on flooded session).

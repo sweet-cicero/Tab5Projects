@@ -15,6 +15,7 @@ enum class SimMode {
     DimBlank,
     FanWavCheck,
     FloodSoloWifi,
+    NoDoubleCountNote,
 };
 
 SimMode simMode = SimMode::Idle;
@@ -422,7 +423,9 @@ void checkLearnRoomFlowAndStallGate() {
     assert(needsCameraActive() && needsFastRadio() && !silenceAudio());
     nowUs += 4100000LL; // last second of StepBack silences audio!
     assert(silenceAudio());
+    const unsigned taresBeforeSkip = g_emf_tare_calls;
     skipStepBack();
+    assert(g_emf_tare_calls == taresBeforeSkip + 1);
     assert(learnStatus().phase == LearnPhase::Sampling && silenceAudio());
     assert(liveSnapshot().wifiFreshScans >= 5); // restored!
     cancelLearn();
@@ -484,12 +487,14 @@ void checkLearnRoomFlowAndStallGate() {
     // 5. Learn + Arm (armAfter=true) with noisy Vibration -> Auto-Quiet raises session margin without editing NVS limits!
     const Thresholds limitsBefore = thresholds();
     assert(startLearn(true, 6));
-    // StepBack 5 s -> Sampling
+    // StepBack 5 s -> Sampling (must re-tare EMF once resting on table!)
+    const unsigned taresBeforeTable = g_emf_tare_calls;
     for (int s = 0; s < 5; ++s) {
         nowUs += 1000000LL;
         update();
     }
     assert(learnStatus().phase == LearnPhase::Sampling);
+    assert(g_emf_tare_calls == taresBeforeTable + 1);
     // Feed 10 s with calm RF (5 scans), bright calm camera, quiet sound, and noisy vibration bursts!
     uint8_t brightLevels[24 * 14];
     memset(brightLevels, 128, sizeof(brightLevels));
@@ -579,6 +584,20 @@ void checkFloodGuardLiveSessionAndNotes() {
     assert(analyzeOpenSession(analyzed) && analyzed.valid && analyzed.id == 9999);
     assert(analyzed.totalFindings == 40u && analyzed.dominantSource == Wifi && analyzed.dominantCount == 36u);
     assert(analyzed.recommendedLimit >= 12);
+
+    // 3. Regression: simultaneous Wifi|Ble findings must NOT double-count into false >75% Radio dominance!
+    // 34 total findings: 17 Wifi|Ble + 17 Sound (50% Radio, 50% Sound) -> dominantSource MUST be 0!
+    auto fastLim = thresholds();
+    fastLim.interval = 1;
+    assert(setThresholds(fastLim));
+    simMode = SimMode::NoDoubleCountNote;
+    assert(start(115, false, false, false));
+    waitWorker();
+    const uint32_t idMix = status().id;
+    SessionNote mixNote{};
+    assert(sessionNote(idMix, mixNote) && mixNote.valid);
+    assert(mixNote.totalFindings > 30u && mixNote.dominantSource == 0u);
+    assert(setThresholds(presetThresholds(RoomPreset::Normal)));
 }
 
 } // namespace
@@ -638,6 +657,23 @@ void vTaskDelay(int ms) {
             const RadioSample w[] = {{0xF100DULL, spike ? int8_t(-15) : int8_t(-55), true}};
             radioSamples(false, true, 1, w, 1);
         }
+        update();
+        return;
+    }
+
+    if (simMode == SimMode::NoDoubleCountNote) {
+        // Every 6 s (from s=6..113): s%6==0,1 simultaneous Wifi|Ble spike (multi-sensor, bypasses FG),
+        // s%6==3 solo Sound clap -> ~18 Wifi|Ble findings + ~18 Sound findings (50% each, NOT 100% Radio!).
+        if (subMs == 0 || subMs == 500) {
+            const bool rfSpike = (s >= 6) && ((s % 6) == 0 || (s % 6) == 1);
+            const RadioSample w[] = {{0xD00B1ULL, rfSpike ? int8_t(-15) : int8_t(-55), true}};
+            const RadioSample b[] = {{0xD00B2ULL, rfSpike ? int8_t(-15) : int8_t(-60), true}};
+            radioSamples(false, true, 1, w, 1);
+            radioSamples(true, true, 1, b, 1);
+        }
+        const bool soundSpike = (s >= 6) && ((s % 6) == 3) && (subMs == 0);
+        makeToneBlock(block, 256, soundSpike ? 25000 : 15);
+        microphone(block, 256);
         update();
         return;
     }

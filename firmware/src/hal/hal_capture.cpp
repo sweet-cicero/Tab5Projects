@@ -416,7 +416,7 @@ void clearSensors(bool preserveLearned = false) {
             sessionRoomMargin[i] = pendingLearnMargin[i];
         }
         sessionAutoAdjustedMask = pendingLearnAdjustedMask;
-        soundTracker.dwell = 0;
+        soundTracker.startDiscard(millis(), baseline::SoundTracker::kDefaultDiscardMs);
         vibTracker.recentMask = 0;
         motionTracker.dwell = 0;
     }
@@ -913,9 +913,11 @@ bool startLearn(bool armAfter, uint32_t armSeconds) {
 void skipStepBack() {
     const uint32_t now = millis();
     bool triggerScan = false;
+    bool didEnterSampling = false;
     {
         Guard lock;
         if (learnState.phase != LearnPhase::StepBack) return;
+        didEnterSampling = true;
         if (canRestoreHomeRf) {
             rfTracker[0] = savedHomeRf[0];
             rfTracker[1] = savedHomeRf[1];
@@ -932,6 +934,7 @@ void skipStepBack() {
         learnState.waitingForRadio = false;
         learnPhaseStartMs = now;
     }
+    if (didEnterSampling) tab5_grove_ghost_tare_emf();
     if (triggerScan) tab5_wireless_trigger_full_scan();
 }
 
@@ -1172,6 +1175,7 @@ void update() {
     }
 
     // Drive Tier 2 Learn Room state machine on Core 1 outside spinlock.
+    bool doTareEmf = false;
     bool doFinishSampling = false;
     bool doAutoArm = false;
     uint32_t autoArmSeconds = 0;
@@ -1194,6 +1198,7 @@ void update() {
                 learnState.phaseDurationMs = 10000u;
                 learnState.waitingForRadio = false;
                 learnPhaseStartMs = now;
+                doTareEmf = true;
             }
         } else if (learnState.phase == LearnPhase::Sampling) {
             const uint32_t el = now - learnPhaseStartMs;
@@ -1222,7 +1227,9 @@ void update() {
         }
     }
 
-    if (doFinishSampling) {
+    if (doTareEmf) {
+        tab5_grove_ghost_tare_emf();
+    } else if (doFinishSampling) {
         computeLearnVerdict();
     } else if (doAutoArm) {
         const auto opt = options();
@@ -2800,6 +2807,7 @@ const char *record(uint32_t highest) {
         part.id = ++highest;
         part.duration = duration ? std::min(logSeconds(), duration - second) : 0;
         uint32_t partSourceCount[9]{};
+        uint32_t partGroupCount[6]{};
         FILE *file = nullptr;
         if (temporary) {
             part.id = UINT32_MAX;
@@ -2927,6 +2935,12 @@ const char *record(uint32_t highest) {
                             }
                         }
                     }
+                    if (row.sources & Sound) ++partGroupCount[0];
+                    if (row.sources & Vibration) ++partGroupCount[1];
+                    if (row.sources & Motion) ++partGroupCount[2];
+                    if (row.sources & (Wifi | Ble)) ++partGroupCount[3];
+                    if (row.sources & (Thermal | Ncir)) ++partGroupCount[4];
+                    if (row.sources & (Distance | Emf)) ++partGroupCount[5];
                 }
                 if (temporary) {
                     if (row.sources & Motion) saveGrid(part.id, second, row);
@@ -3005,24 +3019,16 @@ const char *record(uint32_t highest) {
                 note.autoAdjustedMask = sessionAutoAdjustedMask;
             }
             if (part.findings > 30u) {
-                uint32_t groups[6] = {
-                    partSourceCount[0],
-                    partSourceCount[1],
-                    partSourceCount[2],
-                    partSourceCount[3] + partSourceCount[4],
-                    partSourceCount[5] + partSourceCount[6],
-                    partSourceCount[7] + partSourceCount[8]
-                };
                 int best = -1;
                 uint32_t bestCnt = 0;
                 for (int i = 0; i < 6; ++i) {
-                    if (groups[i] > bestCnt) {
-                        bestCnt = groups[i];
+                    if (partGroupCount[i] > bestCnt) {
+                        bestCnt = partGroupCount[i];
                         best = i;
                     }
                 }
                 if (best >= 0 && bestCnt * 4u > part.findings * 3u) {
-                    note.dominantCount = std::min(bestCnt, part.findings);
+                    note.dominantCount = bestCnt;
                     switch (best) {
                         case 0: note.dominantSource = Sound; break;
                         case 1: note.dominantSource = Vibration; break;
@@ -4169,11 +4175,8 @@ void processDeleteAll() {
     deleteAllState.lastOutcome = lastOutcome;
     deleteAllState.running = false;
     deleteAllState.done = true;
-    if (failed > 0) {
-        snprintf(state.error, sizeof(state.error),
-                 lastOutcome == DeleteOutcome::NoSd
-                     ? "Card disconnected during Delete All."
-                     : "Some hunts had unexpected files and were kept.");
+    if (lastOutcome == DeleteOutcome::NoSd || !mounted()) {
+        snprintf(state.error, sizeof(state.error), "Card disconnected during Delete All.");
     }
 }
 

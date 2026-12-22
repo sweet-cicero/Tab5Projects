@@ -181,7 +181,8 @@ int main() {
     assert(sessionCount() == 3);
 
     assert(startDeleteAllSessions());
-    waitWorker(true);
+    waitWorker(false);
+    assert(status().error[0] == '\0'); // Partial BadReq skip must NOT poison Home/Review SD status!
     ds = deleteAllStatus();
     assert(!ds.running && ds.done && ds.totalCount == 3 && ds.deletedCount == 2 &&
            ds.failedCount == 1 && ds.lastOutcome == DeleteOutcome::BadReq);

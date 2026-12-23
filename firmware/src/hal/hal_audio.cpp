@@ -50,6 +50,7 @@ static constexpr uint32_t VOLUME_SAVE_DEBOUNCE_MS = 350u;
 #ifdef ARDUINO
 static constexpr char     AUDIO_NVS_NAMESPACE[]   = "ghosttrap";
 static constexpr char     AUDIO_NVS_KEY[]         = "audio1";
+static constexpr char     MOTION_SOUND_NVS_KEY[]  = "msnd1";
 #endif
 
 // PlatformIO links the mono samples from generate_boot_audio.js into flash.
@@ -80,6 +81,7 @@ typedef struct {
     tab5_evp_mode_t  evp_mode;
     int16_t*         samples;
     uint32_t         count;
+    float            clip_gain;
 } audio_cmd_t;
 
 static tab5_audio_state_t s_audio;
@@ -112,6 +114,9 @@ static std::atomic<bool>     s_volume_dirty{false};
 static std::atomic<bool>     s_volume_save_pending{false};
 static std::atomic<uint32_t> s_volume_changed_ms{0};
 static uint8_t               s_persisted_volume = audio_gain::kDefaultUserVolume;
+static std::atomic<bool>     s_motion_sound_enabled{true};
+static std::atomic<bool>     s_motion_sound_save_pending{false};
+static bool                  s_persisted_motion_sound = true;
 static volatile bool      s_evp_abort        = false;
 static volatile bool      s_geiger_queued    = false;
 static volatile bool      s_spk_hw_active    = false;
@@ -169,6 +174,45 @@ static void save_persisted_volume(uint8_t vol) {
 #endif
 }
 
+static bool load_persisted_motion_sound(void) {
+#ifdef ARDUINO
+    Preferences prefs;
+    if (prefs.begin(AUDIO_NVS_NAMESPACE, true)) {
+        const uint8_t saved = prefs.getUChar(MOTION_SOUND_NVS_KEY, 1u);
+        prefs.end();
+        return saved != 0u;
+    }
+#elif defined(TAB5_AUDIO_TEST_NVS)
+    bool saved = true;
+    if (tab5_test_nvs_load_motion_sound(&saved)) return saved;
+#endif
+    return true;
+}
+
+static void save_persisted_motion_sound(bool enabled) {
+#ifdef ARDUINO
+    Preferences prefs;
+    if (prefs.begin(AUDIO_NVS_NAMESPACE, false)) {
+        prefs.putUChar(MOTION_SOUND_NVS_KEY, enabled ? 1u : 0u);
+        prefs.end();
+    }
+#elif defined(TAB5_AUDIO_TEST_NVS)
+    tab5_test_nvs_save_motion_sound(enabled);
+#else
+    (void)enabled;
+#endif
+}
+
+static void maybe_flush_persisted_motion_sound(void) {
+    if (capture::active()) return;
+    if (!s_motion_sound_save_pending.exchange(false)) return;
+    const bool enabled = s_motion_sound_enabled.load();
+    if (enabled != s_persisted_motion_sound) {
+        save_persisted_motion_sound(enabled);
+        s_persisted_motion_sound = enabled;
+    }
+}
+
 static void maybe_flush_persisted_volume(void) {
     if (capture::active() || !s_volume_save_pending.load()) return;
     const uint32_t changed_ms = s_volume_changed_ms.load();
@@ -224,6 +268,7 @@ static void apply_pending_volume_if_dirty(bool spk_running, bool clip_playback) 
         }
     }
     maybe_flush_persisted_volume();
+    maybe_flush_persisted_motion_sound();
 }
 
 static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_SAMPLES], bool is_mic_input) {
@@ -941,9 +986,11 @@ static uint32_t stream_microphone(bool* io_mic_running, uint32_t target_samples)
     }
 
     for (;;) {
-        const bool save_due = !capture::active() && s_volume_save_pending.load() &&
-                              (static_cast<int32_t>(millis() - s_volume_changed_ms.load()) >=
-                               static_cast<int32_t>(VOLUME_SAVE_DEBOUNCE_MS));
+        const bool save_due = !capture::active() && (
+            s_motion_sound_save_pending.load() ||
+            (s_volume_save_pending.load() &&
+             (static_cast<int32_t>(millis() - s_volume_changed_ms.load()) >=
+              static_cast<int32_t>(VOLUME_SAVE_DEBOUNCE_MS))));
         const bool more = manual ? (!audio_cancelled() && written + frames < target_samples)
                                  : (!s_volume_dirty.load() && !save_due && uxQueueMessagesWaiting(s_audio_queue) == 0);
         const bool queued = more && M5.Mic.record(s_rec_pp[slot ^ 1], frames * 2, EVP_SAMPLE_RATE, true);
@@ -1118,7 +1165,9 @@ static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk
         s_audio.playing_tone = true;
         const tab5_evp_mode_t play_mode = cmd.evp_mode;
         const uint32_t total = cmd.count;
-        const float clip_gain = audio_gain::computeClipPlaybackGain(cmd.samples, total);
+        const float clip_gain = (cmd.clip_gain >= audio_gain::kClipMinGain)
+            ? cmd.clip_gain
+            : audio_gain::computeClipPlaybackGain(cmd.samples, total);
         uint32_t src_pos = 0;
         int slot = 0;
         int last_out_samples = 0;
@@ -1352,6 +1401,10 @@ void hal_audio_init(void) {
     s_volume_dirty.store(false);
     s_volume_save_pending.store(false);
     s_volume_changed_ms.store(0);
+    const bool initial_motion_sound = load_persisted_motion_sound();
+    s_motion_sound_enabled.store(initial_motion_sound);
+    s_persisted_motion_sound = initial_motion_sound;
+    s_motion_sound_save_pending.store(false);
     s_audio.volume            = initial_vol;
     s_audio.mic_db            = 32.0f;
 
@@ -1404,9 +1457,13 @@ extern "C" const tab5_audio_state_t* tab5_audio_get_state(void) {
     return &s_audio;
 }
 
-extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode) {
-    if (!samples || !count || count > REVIEW_CLIP_MAX_SAMPLES || !s_audio_queue ||
-        capture::active() || s_evp.mode != TAB5_EVP_IDLE) return false;
+static bool play_clip_internal(const int16_t* full_samples, uint32_t full_count,
+                               uint32_t start_sample, tab5_evp_mode_t mode) {
+    if (!full_samples || !full_count || full_count > REVIEW_CLIP_MAX_SAMPLES ||
+        start_sample >= full_count || !s_audio_queue ||
+        capture::active() || s_evp.mode != TAB5_EVP_IDLE) {
+        return false;
+    }
     if (mode != TAB5_EVP_PLAY_NORMAL &&
         mode != TAB5_EVP_PLAY_HALF_SPEED &&
         mode != TAB5_EVP_PLAY_REVERSE) {
@@ -1414,17 +1471,25 @@ extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count
     }
     ClipState state = s_clip_state.load();
     if (state == ClipState::Playing || state == ClipState::Stopping ||
-        !s_clip_state.compare_exchange_strong(state, ClipState::Playing)) return false;
+        !s_clip_state.compare_exchange_strong(state, ClipState::Playing)) {
+        return false;
+    }
+
+    const uint32_t slice_count = full_count - start_sample;
+    const float clip_gain = (start_sample > 0u)
+        ? audio_gain::computeClipPlaybackGain(full_samples, full_count)
+        : 0.0f;
 
     audio_cmd_t cmd = {};
     s_clip_started_ms.store(0);
     cmd.type = ACMD_REVIEW_CLIP;
     cmd.evp_mode = mode;
-    cmd.count = count;
-    const size_t bytes = count * sizeof(*samples);
+    cmd.count = slice_count;
+    cmd.clip_gain = clip_gain;
+    const size_t bytes = static_cast<size_t>(slice_count) * sizeof(*full_samples);
     cmd.samples = static_cast<int16_t*>(heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (cmd.samples) {
-        memcpy(cmd.samples, samples, bytes);
+        memcpy(cmd.samples, full_samples + start_sample, bytes);
         if (xQueueSend(s_audio_queue, &cmd, 0) == pdTRUE) return true;
         free(cmd.samples);
     }
@@ -1432,8 +1497,25 @@ extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count
     return false;
 }
 
+extern "C" bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode) {
+    return play_clip_internal(samples, count, 0u, mode);
+}
+
 extern "C" bool tab5_audio_play_clip(const int16_t* samples, uint32_t count) {
-    return tab5_audio_play_clip_mode(samples, count, TAB5_EVP_PLAY_NORMAL);
+    return play_clip_internal(samples, count, 0u, TAB5_EVP_PLAY_NORMAL);
+}
+
+extern "C" bool tab5_audio_play_clip_slice(const int16_t* full_samples, uint32_t full_count, uint32_t start_sample) {
+    return play_clip_internal(full_samples, full_count, start_sample, TAB5_EVP_PLAY_NORMAL);
+}
+
+extern "C" bool tab5_audio_get_motion_sound(void) {
+    return s_motion_sound_enabled.load();
+}
+
+extern "C" void tab5_audio_set_motion_sound(bool enabled) {
+    s_motion_sound_enabled.store(enabled);
+    s_motion_sound_save_pending.store(true);
 }
 
 extern "C" void tab5_audio_stop_clip(void) {

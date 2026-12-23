@@ -144,6 +144,9 @@ static int xTaskCreatePinnedToCore(void (*)(void*), const char*, int, void*, int
 static bool nvsHasVolume = false;
 static uint8_t nvsStoredVolume = 0;
 static int nvsSaveCount = 0;
+static bool nvsHasMotionSound = false;
+static bool nvsStoredMotionSound = true;
+static int nvsMotionSoundSaveCount = 0;
 static bool tab5_test_nvs_load_volume(uint8_t* out) {
     if (!nvsHasVolume) return false;
     *out = nvsStoredVolume;
@@ -153,6 +156,16 @@ static void tab5_test_nvs_save_volume(uint8_t vol) {
     nvsHasVolume = true;
     nvsStoredVolume = vol;
     ++nvsSaveCount;
+}
+static bool tab5_test_nvs_load_motion_sound(bool* out) {
+    if (!nvsHasMotionSound) return false;
+    *out = nvsStoredMotionSound;
+    return true;
+}
+static void tab5_test_nvs_save_motion_sound(bool enabled) {
+    nvsHasMotionSound = true;
+    nvsStoredMotionSound = enabled;
+    ++nvsMotionSoundSaveCount;
 }
 #define TAB5_AUDIO_TEST_NVS 1
 
@@ -522,6 +535,94 @@ int main() {
     // Verify speaker SFX volume scales cleanly to 112 at 80% (204).
     assert(compute_output_volume(false) == 112);
     assert(compute_output_volume(true) == 204);
+
+    // 9. Sliced playback: invalid bounds rejected cleanly without touching state.
+    assert(!tab5_audio_play_clip_slice(nullptr, 100, 0));
+    assert(!tab5_audio_play_clip_slice(data.data(), 0, 0));
+    assert(!tab5_audio_play_clip_slice(data.data(), REVIEW_CLIP_MAX_SAMPLES + 1, 0));
+    assert(!tab5_audio_play_clip_slice(data.data(), 100, 100));
+    assert(!tab5_audio_play_clip_slice(data.data(), 100, 101));
+    capturing = true;
+    assert(!tab5_audio_play_clip_slice(data.data(), 100, 10));
+    capturing = false;
+    assert(!tab5_audio_clip_playing() && !tab5_audio_clip_failed());
+
+    // 10. Sliced playback computes clipGain over the ENTIRE clip so seeking to a quiet tail
+    //     matches the exact same per-sample loudness as playing from sample 0!
+    constexpr uint32_t SliceClipLen = 16000;
+    std::vector<int16_t> loudHeadQuietTail(SliceClipLen, 0);
+    for (uint32_t i = 0; i < SliceClipLen; ++i) {
+        const int16_t amp = (i < 8000) ? 16000 : 800; // Loud first half, quiet second half!
+        loudHeadQuietTail[i] = static_cast<int16_t>(((i & 16) ? 1 : -1) * amp);
+    }
+    const std::vector<int16_t> sliceClipSnap = loudHeadQuietTail;
+    const float fullGain = audio_gain::computeClipPlaybackGain(loudHeadQuietTail.data(), SliceClipLen);
+    const float tailOnlyGain = audio_gain::computeClipPlaybackGain(loudHeadQuietTail.data() + 8000, 8000);
+    assert(tailOnlyGain > fullGain * 3.0f); // Proves tail-only normalization WOULD jump loudly!
+
+    // Full playback from sample 0:
+    assert(tab5_audio_play_clip_slice(loudHeadQuietTail.data(), SliceClipLen, 0));
+    play();
+    const std::vector<int16_t> fullOut = M5.Speaker.output;
+    assert(fullOut.size() == SliceClipLen);
+
+    // Sliced playback starting halfway into the quiet tail (sample 10000):
+    constexpr uint32_t startOff = 10000;
+    assert(tab5_audio_play_clip_slice(loudHeadQuietTail.data(), SliceClipLen, startOff));
+    loudHeadQuietTail[startOff] = 0; // Caller mutation after return must not affect worker copy!
+    play();
+    loudHeadQuietTail[startOff] = sliceClipSnap[startOff];
+    assert(loudHeadQuietTail == sliceClipSnap);
+    assert(M5.Speaker.output.size() == SliceClipLen - startOff);
+    for (uint32_t i = 0; i < SliceClipLen - startOff; ++i) {
+        assert(M5.Speaker.output[i] == fullOut[startOff + i]);
+    }
+
+    // 1-sample tail boundary slice (start_sample == full_count - 1) works cleanly!
+    assert(tab5_audio_play_clip_slice(loudHeadQuietTail.data(), SliceClipLen, SliceClipLen - 1));
+    play();
+    assert(M5.Speaker.output.size() == 1 && M5.Speaker.output[0] == fullOut[SliceClipLen - 1]);
+
+    // Live mid-playback volume update during sliced playback!
+    tab5_audio_set_volume(204);
+    volChangeAt = now + 100;
+    volChangeTarget = 255;
+    assert(tab5_audio_play_clip_slice(loudHeadQuietTail.data(), SliceClipLen, 8000)); // 500 ms tail
+    play();
+    assert(volChangeAt == 0 && M5.Speaker.lastVol == 255 && tab5_audio_get_volume() == 255);
+    tab5_audio_set_volume(204);
+
+    // 11. Motion sound ON/OFF NVS persistence (default ON, save OFF, reload OFF, save ON, reload ON,
+    //     and capture::active() defers NVS write until capture ends!).
+    assert(tab5_audio_get_motion_sound() == true);
+    assert(nvsMotionSoundSaveCount == 0);
+    tab5_audio_set_motion_sound(false);
+    assert(tab5_audio_get_motion_sound() == false);
+    capturing = true;
+    maybe_flush_persisted_motion_sound();
+    assert(nvsMotionSoundSaveCount == 0); // Deferred during active capture!
+    capturing = false;
+    maybe_flush_persisted_motion_sound();
+    assert(nvsMotionSoundSaveCount == 1 && nvsHasMotionSound && nvsStoredMotionSound == false);
+    // Repeated flush with unchanged value does not rewrite NVS.
+    maybe_flush_persisted_motion_sound();
+    assert(nvsMotionSoundSaveCount == 1);
+
+    // Re-init reloads OFF from NVS!
+    free(s_evp_pcm);
+    free(s_evp_latest_pcm);
+    hal_audio_init();
+    assert(tab5_audio_get_motion_sound() == false);
+
+    // Toggle back ON, flush, re-init reloads ON!
+    tab5_audio_set_motion_sound(true);
+    maybe_flush_persisted_motion_sound();
+    assert(nvsMotionSoundSaveCount == 2 && nvsStoredMotionSound == true);
+    free(s_evp_pcm);
+    free(s_evp_latest_pcm);
+    hal_audio_init();
+    assert(tab5_audio_get_motion_sound() == true);
+
     free(s_evp_pcm);
     free(s_evp_latest_pcm);
     puts("Review audio checks passed");

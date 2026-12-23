@@ -14,6 +14,8 @@ static uint32_t now;
 static int brightness, stops, sfxCount, dimNotified;
 static uint8_t mockVolume = 204;
 static int volumeSetCount;
+static bool mockMotionSound = true;
+static int motionSoundSetCount;
 static int startLearnCount, skipStepBackCount, skipVerdictCount, cancelLearnCount, testSensorsCount;
 static bool lastLearnArmAfter;
 static uint32_t lastLearnSecs;
@@ -73,6 +75,8 @@ void tab5_audio_play_sfx(tab5_sfx_t) { ++sfxCount; }
 void tab5_audio_play_tone(uint16_t, uint16_t) {}
 uint8_t tab5_audio_get_volume() { return mockVolume; }
 void tab5_audio_set_volume(uint8_t v) { mockVolume = v; ++volumeSetCount; }
+bool tab5_audio_get_motion_sound() { return mockMotionSound; }
+void tab5_audio_set_motion_sound(bool enabled) { mockMotionSound = enabled; ++motionSoundSetCount; }
 // Only a transfer that covers the timer can change its visible value.
 void tab5_fb_mark_dirty(int16_t x, int16_t y, int16_t w, int16_t h) {
     if (x <= 1045 && x + w > 1045 && y <= 308 && y + h > 308)
@@ -521,6 +525,73 @@ static void checkLimits(bool portrait) {
     tapLabel("15 fps");
     assert(savedChoices.photos && savedChoices.soundClips && savedChoices.motionFrames);
     tap(optApplyX, optBtnY);
+
+    // Replay sound toggle inside Options modal: default ON, Cancel leaves untouched, Apply persists,
+    // survives USB Accessories round-trip, and respects save failure retry in BOTH orientations!
+    // Also verify all Options modal interactive rects stay inside the screen with zero pairwise overlap.
+    {
+        const UiRect optRects[] = {
+            {int16_t(optX + 353), int16_t(optY + 14),  279, 58}, // USB accessories
+            {int16_t(optX + 24),  int16_t(optY + 104), 608, 70}, // Save motion frames
+            {int16_t(optX + 24),  int16_t(optY + 180), 608, 70}, // Save photos
+            {int16_t(optX + 24),  int16_t(optY + 256), 608, 70}, // Save sound clips
+            {int16_t(optX + 24),  int16_t(optY + 334), 608, 76}, // Speaker volume row
+            {int16_t(optX + 24),  int16_t(optY + 448),  94, 54}, // Celsius
+            {int16_t(optX + 126), int16_t(optY + 448), 116, 54}, // Fahrenheit
+            {int16_t(optX + 258), int16_t(optY + 448),  89, 54}, // 15 fps
+            {int16_t(optX + 355), int16_t(optY + 448),  89, 54}, // 30 fps
+            {int16_t(optX + 460), int16_t(optY + 448), 172, 54}, // Replay sound
+            {int16_t(optX + 24),  int16_t(optY + 520), 296, 76}, // Cancel
+            {int16_t(optX + 336), int16_t(optY + 520), 296, 76}, // Apply
+        };
+        for (size_t i = 0; i < std::size(optRects); ++i) {
+            const auto &a = optRects[i];
+            assert(a.x >= optX && a.x + a.w <= optX + 656);
+            assert(a.y >= optY && a.y + a.h <= optY + 616);
+            assert(a.x >= 0 && a.x + a.w <= g_fb_w && a.y >= UI_TOPBAR_H && a.y + a.h <= g_fb_h);
+            for (size_t j = i + 1; j < std::size(optRects); ++j) {
+                const auto &b = optRects[j];
+                const bool ov = a.x < b.x + b.w && b.x < a.x + a.w &&
+                                a.y < b.y + b.h && b.y < a.y + a.h;
+                assert(!ov);
+            }
+        }
+    }
+    mockMotionSound = true;
+    const int msndSets0 = motionSoundSetCount;
+    tap(portrait ? 198 : 950, optionsY);
+    assert(ui_trace_panel() == TracePanel::Options);
+    assert(labels.count("Replay sound") && labels.count("Sound: ON"));
+    tapLabel("Sound: ON");
+    assert(labels.count("Sound: OFF") && mockMotionSound && motionSoundSetCount == msndSets0);
+    // Survives Accessories round-trip while uncommitted.
+    tap(optX + 353 + 100, optY + 14 + 29); // USB accessories
+    assert(ui_trace_panel() == TracePanel::Accessories);
+    tapLabel("Back");
+    assert(ui_trace_panel() == TracePanel::Options && labels.count("Sound: OFF"));
+    // Cancel leaves original ON untouched.
+    tap(optCancelX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && mockMotionSound && motionSoundSetCount == msndSets0);
+
+    // Toggle OFF + Apply saves false (even after a failed options save retry).
+    tap(portrait ? 198 : 950, optionsY);
+    assert(labels.count("Sound: ON"));
+    tapLabel("Sound: ON");
+    assert(labels.count("Sound: OFF"));
+    failSave = true;
+    tap(optApplyX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Options && mockMotionSound);
+    failSave = false;
+    tap(optApplyX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && !mockMotionSound && motionSoundSetCount == msndSets0 + 1);
+
+    // Reopen shows OFF, toggle back ON + Apply saves true cleanly.
+    tap(portrait ? 198 : 950, optionsY);
+    assert(labels.count("Sound: OFF"));
+    tapLabel("Sound: OFF");
+    assert(labels.count("Sound: ON"));
+    tap(optApplyX, optBtnY);
+    assert(ui_trace_panel() == TracePanel::Main && mockMotionSound && motionSoundSetCount == msndSets0 + 2);
 
     // Speaker volume control inside Options modal: step +, clamp at 100%, Cancel rollback.
     mockVolume = 204;

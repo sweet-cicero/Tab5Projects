@@ -17,6 +17,8 @@ constexpr uint8_t kVolSteps[11] = {0, 26, 51, 77, 102, 128, 153, 179, 204, 230, 
 uint8_t origVol = 204;
 uint8_t draftVol = 204;
 bool volEditing;
+bool origMotionSound = true;
+bool draftMotionSound = true;
 
 int volumeStep(uint8_t vol) {
     return ui_clampi((int(vol) * 10 + 127) / 255, 0, 10);
@@ -192,6 +194,9 @@ void settings(const tab5_touch_state_t* t, bool full) {
                 volEditing = false;
                 tab5_audio_set_volume(draftVol);
             }
+            if (draftMotionSound != origMotionSound) {
+                tab5_audio_set_motion_sound(draftMotionSound);
+            }
             open_panel(TracePanel::Main);
             return;
         }
@@ -301,27 +306,33 @@ void settings(const tab5_touch_state_t* t, bool full) {
                               step / 10.0f, step > 0 ? g_pal.primary : g_pal.text_muted);
             ui_mark_rect_dirty(volRow);
         }
-        const auto celsius = rect(x + 24, y + 448, 138, 54);
-        const auto fahrenheit = rect(x + 172, y + 448, 138, 54);
-        const auto slow = rect(x + 350, y + 448, 132, 54);
-        const auto fast = rect(x + 492, y + 448, 140, 54);
+        const auto celsius = rect(x + 24, y + 448, 94, 54);
+        const auto fahrenheit = rect(x + 126, y + 448, 116, 54);
+        const auto slow = rect(x + 258, y + 448, 89, 54);
+        const auto fast = rect(x + 355, y + 448, 89, 54);
+        const auto replaySound = rect(x + 460, y + 448, 172, 54);
         const bool chooseC = !saveFailed && ui_rect_tapped(celsius, t, 0);
         const bool chooseF = !saveFailed && ui_rect_tapped(fahrenheit, t, 0);
         if (chooseC || chooseF) draftOptions.fahrenheit = chooseF;
         const bool chooseSlow = !saveFailed && ui_rect_tapped(slow, t, 0);
         const bool chooseFast = !saveFailed && ui_rect_tapped(fast, t, 0);
         if (chooseSlow || chooseFast) draftOptions.bright30 = chooseFast;
-        if (full || save || chooseSlow || chooseFast || chooseC || chooseF) {
+        const bool toggleReplaySound = !saveFailed && ui_rect_tapped(replaySound, t, 0);
+        if (toggleReplaySound) draftMotionSound = !draftMotionSound;
+        if (full || save || chooseSlow || chooseFast || chooseC || chooseF || toggleReplaySound) {
             bm_fill_rect(x + 24, y + 418, 608, 88, g_pal.bg_panel);
             if (saveFailed) {
                 text(x + 24, y + 468, "The tablet could not save these choices.", g_pal.amber);
             } else {
                 text(x + 24, y + 432, "Temperature", g_pal.text_primary);
-                text(x + 350, y + 432, "Motion video", g_pal.text_primary);
+                text(x + 258, y + 432, "Motion video", g_pal.text_primary);
+                text(x + 460, y + 432, "Replay sound", g_pal.text_primary);
                 ui_draw_pill(celsius, "Celsius", g_pal.primary, !draftOptions.fahrenheit);
                 ui_draw_pill(fahrenheit, "Fahrenheit", g_pal.primary, draftOptions.fahrenheit);
                 ui_draw_pill(slow, "15 fps", g_pal.primary, !draftOptions.bright30);
                 ui_draw_pill(fast, "30 fps", g_pal.primary, draftOptions.bright30);
+                ui_draw_pill(replaySound, draftMotionSound ? "Sound: ON" : "Sound: OFF",
+                             g_pal.primary, draftMotionSound);
             }
             tab5_fb_mark_dirty(x + 24, y + 418, 608, 88);
         }
@@ -902,6 +913,8 @@ void dashboard(const tab5_touch_state_t* t, bool full) {
             origVol = tab5_audio_get_volume();
             draftVol = origVol;
             volEditing = true;
+            origMotionSound = tab5_audio_get_motion_sound();
+            draftMotionSound = origMotionSound;
             saveFailed = false;
             open_panel(TracePanel::Options);
             return;

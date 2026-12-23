@@ -390,6 +390,10 @@ typedef enum {
 // A true result means the audio worker accepted the clip.
 bool tab5_audio_play_clip(const int16_t* samples, uint32_t count);
 bool tab5_audio_play_clip_mode(const int16_t* samples, uint32_t count, tab5_evp_mode_t mode);
+// Plays [start_sample .. full_count) at 1x while computing clip normalization gain over [0 .. full_count).
+bool tab5_audio_play_clip_slice(const int16_t* full_samples, uint32_t full_count, uint32_t start_sample);
+bool tab5_audio_get_motion_sound(void);
+void tab5_audio_set_motion_sound(bool enabled);
 void tab5_audio_stop_clip(void);
 // Playback includes the time in the queue and the return to microphone input.
 uint32_t tab5_audio_clip_elapsed_ms(void);

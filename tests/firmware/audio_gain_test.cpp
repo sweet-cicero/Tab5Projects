@@ -265,10 +265,116 @@ static void testSoftKneeLimiterAndBlockProcessing() {
     }
 }
 
+static void testMotionAudioSync() {
+    // 1. Empty / invalid sample counts or sampleRate always report AfterAudio cleanly.
+    {
+        const auto s0 = computeMotionAudioSync(0, 2000, 0, 16000u);
+        assert(s0.state == MotionAudioSyncState::AfterAudio && s0.startSample == 0u);
+        assert(s0.tStartMs == -2000 && s0.tEndMs == -2000);
+
+        const auto sZeroRate = computeMotionAudioSync(0, 2000, 32000u, 0u);
+        assert(sZeroRate.state == MotionAudioSyncState::AfterAudio && sZeroRate.startSample == 0u);
+    }
+
+    // 2. Typical 4.000 s clip (64,000 samples @ 16 kHz) with 2000 ms pre-roll: spans [-2000, +2000).
+    {
+        constexpr uint32_t total = 64000u;
+        const auto before = computeMotionAudioSync(-2001, 2000, total);
+        assert(before.state == MotionAudioSyncState::BeforeAudio && before.startSample == 0u);
+        assert(before.tStartMs == -2000 && before.tEndMs == 2000);
+
+        const auto exactStart = computeMotionAudioSync(-2000, 2000, total);
+        assert(exactStart.state == MotionAudioSyncState::InAudio && exactStart.startSample == 0u);
+
+        const auto atTrigger = computeMotionAudioSync(0, 2000, total);
+        assert(atTrigger.state == MotionAudioSyncState::InAudio && atTrigger.startSample == 32000u);
+
+        const auto nearEnd = computeMotionAudioSync(1999, 2000, total);
+        assert(nearEnd.state == MotionAudioSyncState::InAudio && nearEnd.startSample == 63984u);
+        assert(nearEnd.startSample < total);
+
+        const auto exactEnd = computeMotionAudioSync(2000, 2000, total);
+        assert(exactEnd.state == MotionAudioSyncState::AfterAudio && exactEnd.startSample == 0u);
+
+        const auto pastEnd = computeMotionAudioSync(5000, 2000, total);
+        assert(pastEnd.state == MotionAudioSyncState::AfterAudio && pastEnd.startSample == 0u);
+    }
+
+    // 3. Partial pre-roll (audioLeadMs = 250 ms, 1.000 s WAV -> spans [-250, +750)).
+    {
+        constexpr uint32_t total = 16000u;
+        assert(computeMotionAudioSync(-2000, 250, total).state == MotionAudioSyncState::BeforeAudio);
+        assert(computeMotionAudioSync(-251,  250, total).state == MotionAudioSyncState::BeforeAudio);
+
+        const auto start = computeMotionAudioSync(-250, 250, total);
+        assert(start.state == MotionAudioSyncState::InAudio && start.startSample == 0u);
+
+        const auto midPre = computeMotionAudioSync(-200, 250, total);
+        assert(midPre.state == MotionAudioSyncState::InAudio && midPre.startSample == 800u);
+
+        const auto trig = computeMotionAudioSync(0, 250, total);
+        assert(trig.state == MotionAudioSyncState::InAudio && trig.startSample == 4000u);
+
+        const auto lastMs = computeMotionAudioSync(749, 250, total);
+        assert(lastMs.state == MotionAudioSyncState::InAudio && lastMs.startSample == 15984u);
+
+        assert(computeMotionAudioSync(750, 250, total).state == MotionAudioSyncState::AfterAudio);
+    }
+
+    // 4. Negative audioLeadMs (including capture::MissingValue = INT16_MIN and INT32_MIN) clamps lead to 0.
+    {
+        for (int32_t negLead : {-1, -250, -32768, std::numeric_limits<int32_t>::min()}) {
+            const auto b = computeMotionAudioSync(-1, negLead, 16000u);
+            assert(b.state == MotionAudioSyncState::BeforeAudio && b.tStartMs == 0 && b.tEndMs == 1000);
+            const auto s = computeMotionAudioSync(0, negLead, 16000u);
+            assert(s.state == MotionAudioSyncState::InAudio && s.startSample == 0u);
+            const auto e = computeMotionAudioSync(1000, negLead, 16000u);
+            assert(e.state == MotionAudioSyncState::AfterAudio);
+        }
+    }
+
+    // 5. Huge / extreme audioLeadMs, motionTimeMs, and sampleRate without signed/unsigned overflow or UB.
+    {
+        constexpr int32_t maxI32 = std::numeric_limits<int32_t>::max();
+        constexpr int32_t minI32 = std::numeric_limits<int32_t>::min();
+
+        const auto minT = computeMotionAudioSync(minI32, maxI32, 16000u);
+        assert(minT.state == MotionAudioSyncState::BeforeAudio);
+        assert(minT.tStartMs == -static_cast<int64_t>(maxI32));
+
+        const auto maxT = computeMotionAudioSync(maxI32, maxI32, 16000u);
+        assert(maxT.state == MotionAudioSyncState::AfterAudio);
+
+        const auto exactMinStart = computeMotionAudioSync(-maxI32, maxI32, 16000u);
+        assert(exactMinStart.state == MotionAudioSyncState::InAudio && exactMinStart.startSample == 0u);
+
+        const auto hugeRate = computeMotionAudioSync(maxI32, maxI32, 16000u, std::numeric_limits<uint32_t>::max());
+        assert(hugeRate.state == MotionAudioSyncState::AfterAudio);
+    }
+
+    // 6. Sub-millisecond and non-16kHz boundary rounding checks (no out-of-bounds startSample!).
+    {
+        // 1-sample clip at 16 kHz: valid only at t == tStartMs (sample 0), AfterAudio at tStartMs + 1.
+        const auto tiny0 = computeMotionAudioSync(0, 0, 1u, 16000u);
+        assert(tiny0.state == MotionAudioSyncState::InAudio && tiny0.startSample == 0u);
+        const auto tiny1 = computeMotionAudioSync(1, 0, 1u, 16000u);
+        assert(tiny1.state == MotionAudioSyncState::AfterAudio);
+
+        // Non-multiple sample rate (44100 Hz): nearest-sample rounding & exact end check.
+        const auto r44Mid = computeMotionAudioSync(0, 500, 44100u, 44100u);
+        assert(r44Mid.state == MotionAudioSyncState::InAudio && r44Mid.startSample == 22050u);
+        const auto r44Frac = computeMotionAudioSync(333, 0, 44100u, 44100u);
+        assert(r44Frac.state == MotionAudioSyncState::InAudio && r44Frac.startSample == 14685u);
+        const auto r44End = computeMotionAudioSync(1000, 0, 44100u, 44100u);
+        assert(r44End.state == MotionAudioSyncState::AfterAudio);
+    }
+}
+
 int main() {
     testVolumeScalingAndDbParity();
     testClipPlaybackGain();
     testSoftKneeLimiterAndBlockProcessing();
-    std::puts("Audio gain, dB parity, quiet-clip normalization, and soft-knee limiter checks passed");
+    testMotionAudioSync();
+    std::puts("Audio gain, dB parity, quiet-clip normalization, soft-knee limiter, and motion sync checks passed");
     return 0;
 }

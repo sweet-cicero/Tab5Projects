@@ -171,4 +171,54 @@ inline void processClipBlock(const int16_t* in, int16_t* out, size_t count, floa
     }
 }
 
+enum class MotionAudioSyncState : uint8_t {
+    BeforeAudio = 0,
+    InAudio,
+    AfterAudio
+};
+
+struct MotionAudioSync {
+    MotionAudioSyncState state = MotionAudioSyncState::AfterAudio;
+    uint32_t startSample = 0u;
+    int64_t  tStartMs    = 0;
+    int64_t  tEndMs      = 0;
+};
+
+// Maps a motion replay timestamp relative to trigger (0 ms) onto a 16 kHz mono WAV clip
+// whose samples start at tStartMs = -max(0, audioLeadMs) and span totalSamples / sampleRate.
+inline MotionAudioSync computeMotionAudioSync(int32_t motionTimeMs,
+                                              int32_t audioLeadMs,
+                                              uint32_t totalSamples,
+                                              uint32_t sampleRate = 16000u) noexcept {
+    const int64_t lead = (audioLeadMs > 0) ? static_cast<int64_t>(audioLeadMs) : 0;
+    const int64_t tStart = -lead;
+    if (totalSamples == 0u || sampleRate == 0u) {
+        return {MotionAudioSyncState::AfterAudio, 0u, tStart, tStart};
+    }
+
+    const uint64_t durMs = (static_cast<uint64_t>(totalSamples) * 1000ull) / static_cast<uint64_t>(sampleRate);
+    const int64_t tEnd = tStart + static_cast<int64_t>(durMs);
+    const int64_t offsetMs = static_cast<int64_t>(motionTimeMs) - tStart;
+    if (offsetMs < 0) {
+        return {MotionAudioSyncState::BeforeAudio, 0u, tStart, tEnd};
+    }
+
+    // Split offsetMs into whole seconds + remainder ms to avoid uint64 overflow for any sampleRate/offset.
+    const uint64_t uOffsetMs = static_cast<uint64_t>(offsetMs);
+    const uint64_t wholeSec = uOffsetMs / 1000ull;
+    const uint64_t remMs = uOffsetMs % 1000ull;
+    const uint64_t maxSec = static_cast<uint64_t>(totalSamples) / static_cast<uint64_t>(sampleRate);
+    if (wholeSec > maxSec) {
+        return {MotionAudioSyncState::AfterAudio, 0u, tStart, tEnd};
+    }
+
+    const uint64_t sampleIdx = wholeSec * static_cast<uint64_t>(sampleRate) +
+                               (remMs * static_cast<uint64_t>(sampleRate) + 500ull) / 1000ull;
+    if (sampleIdx >= static_cast<uint64_t>(totalSamples)) {
+        return {MotionAudioSyncState::AfterAudio, 0u, tStart, tEnd};
+    }
+
+    return {MotionAudioSyncState::InAudio, static_cast<uint32_t>(sampleIdx), tStart, tEnd};
+}
+
 } // namespace audio_gain

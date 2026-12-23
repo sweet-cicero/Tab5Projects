@@ -2,6 +2,7 @@
 #include "ui_trace.h"
 #include "ui_temperature.h"
 #include "ui_usb_banner.h"
+#include "tab5_audio_gain.h"
 #include "tab5_fft.h"
 #include <atomic>
 #include <math.h>
@@ -20,11 +21,12 @@ enum class View {
 };
 enum class Action {
     Home, Refresh, Page, Open, Sessions, Filter, Timeline, Select, Star,
-    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Volume, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
+    Readings, Findings, Shift, Motion, Position, Pause, Play, PlayMode, Volume, MotionSound, Photo, Back, Trends, Temperature, Spectrum, Sensors, SoundPage, Mode, Seek,
     Delete, DeleteFinding, DeleteHunt, Cancel, Confirm, DeleteAll, DeleteAllCancel, Retune
 };
 enum class Mode { Trails, Camera, Grid };
 enum class Playback { Idle, LoadSound, LoadPhoto, Playing, Switching };
+enum class MotionAudioLoad : uint8_t { Idle, Loading, Ready, Failed };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
@@ -92,6 +94,9 @@ static tab5_evp_mode_t pendingSwitchMode = TAB5_EVP_IDLE;
 static Playback playback;
 static View photoSource;
 static const char* mediaError;
+static MotionAudioLoad motionAudioLoad;
+static bool motionAudioDispatched;
+static const char* motionAudioError;
 static int step, imageStep;
 static ReplayState frameState;
 static uint32_t lastFrame, frameRemainder;
@@ -193,6 +198,11 @@ void mediaButton(UiRect r, Action action, uint32_t at, bool primary) {
     target(r, action, at);
 }
 
+void stopMotionAudio() {
+    if (motionAudioDispatched || tab5_audio_clip_playing()) tab5_audio_stop_clip();
+    motionAudioDispatched = false;
+}
+
 void stopSoundPlaybackOnly() {
     if (playback == Playback::Playing || playback == Playback::Switching) tab5_audio_stop_clip();
     activeClipMode = TAB5_EVP_IDLE;
@@ -201,7 +211,7 @@ void stopSoundPlaybackOnly() {
 }
 
 void stopMedia() {
-    if (playback == Playback::Playing || playback == Playback::Switching) tab5_audio_stop_clip();
+    if (playback == Playback::Playing || playback == Playback::Switching || motionAudioDispatched) tab5_audio_stop_clip();
     if (playback == Playback::LoadSound || playback == Playback::LoadPhoto) capture::cancelMedia();
     media = {};
     cachedSound = {};
@@ -211,6 +221,9 @@ void stopMedia() {
     pendingSwitchMode = TAB5_EVP_IDLE;
     mediaError = nullptr;
     playback = Playback::Idle;
+    motionAudioLoad = MotionAudioLoad::Idle;
+    motionAudioDispatched = false;
+    motionAudioError = nullptr;
 }
 
 void requestMedia(uint32_t at, bool sound) {
@@ -354,24 +367,41 @@ void pollMedia() {
         if (tab5_audio_clip_playing()) return;
         if (tab5_audio_clip_failed()) mediaError = "The speaker stopped. Try again.";
         activeClipMode = TAB5_EVP_IDLE;
-    } else {
+    } else if (playback == Playback::LoadPhoto) {
         const ReplayState state = capture::pollMedia(media);
         if (state == ReplayState::Loading) return;
-        if (playback == Playback::LoadPhoto) {
-            if (state != ReplayState::Ready || !media.pixels) {
-                media = {};
-                mediaError = "Cannot read the photo. Check the card.";
-            } else if (view == View::Motion) {
-                mode = Mode::Trails;
-            }
-        } else if (state != ReplayState::Ready || !media.samples) {
+        if (state != ReplayState::Ready || !media.pixels) {
             media = {};
+            mediaError = "Cannot read the photo. Check the card.";
+        } else if (view == View::Motion) {
+            mode = Mode::Trails;
+        }
+    } else {
+        capture::Media loaded{};
+        const ReplayState state = capture::pollMedia(loaded);
+        if (state == ReplayState::Loading) return;
+        if (state != ReplayState::Ready || !loaded.samples || !loaded.count) {
             activeClipMode = TAB5_EVP_IDLE;
-            mediaError = "Cannot read the sound clip. Check the card.";
+            if (view == View::Motion) {
+                motionAudioLoad = MotionAudioLoad::Failed;
+                motionAudioError = "Sound clip unavailable";
+                lastFrame = tab5_hal_millis();
+                frameRemainder = 0;
+            } else {
+                mediaError = "Cannot read the sound clip. Check the card.";
+            }
         } else {
-            cachedSound = std::move(media);
-            media = {};
+            cachedSound = std::move(loaded);
             playback = Playback::Idle;
+            if (view == View::Motion) {
+                motionAudioLoad = MotionAudioLoad::Ready;
+                motionAudioError = nullptr;
+                motionAudioDispatched = false;
+                lastFrame = tab5_hal_millis();
+                frameRemainder = 0;
+                redraw = true;
+                return;
+            }
             if (activeClipMode != TAB5_EVP_IDLE) {
                 const auto chosen = activeClipMode;
                 activeClipMode = TAB5_EVP_IDLE;
@@ -384,6 +414,54 @@ void pollMedia() {
     }
     playback = Playback::Idle;
     redraw = true;
+}
+
+bool motionVisualReady() {
+    return view == View::Motion &&
+           replayState == ReplayState::Ready &&
+           playback != Playback::LoadPhoto &&
+           (!replay.motionFrames || imageStep >= 0);
+}
+
+void pollMotionAudioLoad() {
+    if (!motionVisualReady()) return;
+    if (!selected.audio || !tab5_audio_get_motion_sound()) return;
+    if (cachedSound.samples && cachedSound.count > 0 && soundTargetAt == selected.at) {
+        if (motionAudioLoad != MotionAudioLoad::Ready) {
+            motionAudioLoad = MotionAudioLoad::Ready;
+            motionAudioError = nullptr;
+        }
+        return;
+    }
+    if (motionAudioLoad != MotionAudioLoad::Idle) return;
+    if (frameState == ReplayState::Loading || playback != Playback::Idle) return;
+    if (capture::requestMedia(selected.at, true)) {
+        playback = Playback::LoadSound;
+        soundTargetAt = selected.at;
+        motionAudioLoad = MotionAudioLoad::Loading;
+        motionAudioError = nullptr;
+        redraw = true;
+    } else {
+        motionAudioLoad = MotionAudioLoad::Failed;
+        motionAudioError = "Sound clip unavailable";
+        redraw = true;
+    }
+}
+
+int32_t motionTimeMs() {
+    if (replay.fps <= 0) return 0;
+    const int64_t diff = static_cast<int64_t>(step) - static_cast<int64_t>(replay.trigger);
+    const int64_t num = diff * 1000LL;
+    const int64_t ms = (num >= 0) ? (num + replay.fps / 2) / replay.fps
+                                  : (num - replay.fps / 2) / replay.fps;
+    if (ms > INT32_MAX) return INT32_MAX;
+    if (ms < INT32_MIN) return INT32_MIN;
+    return static_cast<int32_t>(ms);
+}
+
+int32_t motionAudioLeadMs() {
+    const int16_t raw = selected.readings.data[capture::AudioLead];
+    return (raw == capture::MissingValue || raw < 0) ? 0 : static_cast<int32_t>(raw);
 }
 
 void pollMotion() {
@@ -1741,7 +1819,52 @@ constexpr uint16_t TrailPast = BM_RGB565(0, 222, 255);
 constexpr uint16_t TrailNow = BM_RGB565(255, 162, 20);
 
 int motionValueY(int row) {
-    return ui_is_portrait() ? 915 + row * 55 : 351 + row * 58;
+    return ui_is_portrait() ? 920 + row * 44 : 362 + row * 46;
+}
+
+void drawMotionSoundStatus() {
+    const bool port = ui_is_portrait();
+    const int x = port ? 24 : 737;
+    const int y = motionValueY(2) + (port ? 74 : 78);
+    const auto area = box(x, y - 12, g_fb_w - x - footer().x, 24);
+    fill(area, g_pal.bg_ink);
+    if (selected.audio && tab5_audio_get_motion_sound()) {
+        if (motionAudioLoad == MotionAudioLoad::Loading) {
+            label(x, y, "Loading sound...", g_pal.primary);
+        } else if (motionAudioLoad == MotionAudioLoad::Failed || motionAudioError) {
+            label(x, y, motionAudioError ? motionAudioError : "Sound clip unavailable", g_pal.text_muted);
+        }
+    }
+    ui_mark_rect_dirty(area);
+}
+
+void syncMotionAudio() {
+    if (!motionVisualReady() || !selected.audio) return;
+    if (!tab5_audio_get_motion_sound() || !playing) return;
+    if (motionAudioLoad != MotionAudioLoad::Ready || !cachedSound.samples || !cachedSound.count) return;
+    if (frameState == ReplayState::Loading) return;
+    if (motionAudioDispatched) {
+        if (!tab5_audio_clip_playing() && tab5_audio_clip_failed() && !motionAudioError) {
+            motionAudioError = "Sound clip unavailable";
+            drawMotionSoundStatus();
+        }
+        return;
+    }
+    // Wait cleanly if a prior clip is still finishing Stopping on Core 0.
+    if (tab5_audio_clip_playing()) return;
+
+    const auto sync = audio_gain::computeMotionAudioSync(
+        motionTimeMs(), motionAudioLeadMs(), cachedSound.count);
+    if (sync.state == audio_gain::MotionAudioSyncState::BeforeAudio) return;
+    if (sync.state == audio_gain::MotionAudioSyncState::AfterAudio) {
+        motionAudioDispatched = true;
+        return;
+    }
+    motionAudioDispatched = true;
+    if (!tab5_audio_play_clip_slice(cachedSound.samples.get(), cachedSound.count, sync.startSample)) {
+        motionAudioError = "Sound clip unavailable";
+        drawMotionSoundStatus();
+    }
 }
 
 void drawMotion() {
@@ -1757,41 +1880,60 @@ void drawMotion() {
         }
         return;
     }
-    grid = port ? box(24, 276, 672, 392) : box(33, 158, 672, 392);
+    grid = port ? box(24, 260, 672, 392) : box(33, 158, 672, 392);
     seekBar = box(grid.x, grid.y + grid.h + 4, grid.w, 54);
     target(seekBar, Action::Seek);
     const int x = port ? 24 : 737;
-    const int y = port ? 757 : 179;
+    const int y = port ? 724 : 166;
     const int width = g_fb_w - footer().x - x;
     const bool still = media.pixels && !replay.motionFrames;
     label(x, y, !media.pixels ? "GRID ONLY" : still ? "STILL PHOTO" : "CAMERA FRAMES", g_pal.primary, BM_FONT_24);
     const char* info = !media.pixels ? (mediaError ? mediaError : "No camera image for this finding.") :
                        still ? "The photo stays fixed as the trails move." : "Drag the time bar to inspect a frame.";
-    label(x, y + 34, info, g_pal.text_muted);
-    const UiRect modes = box(x, y + 62, width, 68);
+    label(x, y + (port ? 26 : 28), info, g_pal.text_muted);
+    const int modeY = port ? 768 : 212;
+    const int modeH = port ? 56 : 54;
+    const UiRect modes = box(x, modeY, width, modeH);
     const char* names[] = {"Trails", still ? "Photo" : "Camera", "Grid"};
     for (int i = 0; i < 3; ++i) {
         button(column(modes, i, 3), names[i], Action::Mode, i,
                i == int(mode) ? Active : media.pixels ? Plain : Disabled);
     }
+    const int audioY = port ? 834 : 276;
+    const int audioH = port ? 56 : 54;
+    const int soundW = port ? 224 : 196;
+    const int audioGap = port ? 14 : 12;
+    const UiRect soundBtn = box(x, audioY, soundW, audioH);
+    const UiRect volArea = box(x + soundW + audioGap, audioY, width - soundW - audioGap, audioH);
+    if (selected.audio) {
+        const bool soundOn = tab5_audio_get_motion_sound();
+        button(soundBtn, soundOn ? "Sound: ON" : "Sound: OFF", Action::MotionSound, 0,
+               soundOn ? Active : Plain);
+        drawVolumeControl(volArea);
+    } else {
+        drawButton(soundBtn, "No sound", Disabled);
+        label(volArea.x, audioY + audioH / 2, "No sound clip saved", g_pal.text_muted);
+    }
     const char* fields[] = {"Time from trigger", "Motion", "Brightness"};
     for (int i = 0; i < 3; ++i) {
         label(x, motionValueY(i), fields[i], g_pal.text_muted, BM_FONT_24);
-        bm_hline(x, motionValueY(i) + 26, width, g_pal.line);
+        bm_hline(x, motionValueY(i) + 22, width, g_pal.line);
     }
     if (mode == Mode::Trails) {
-        const int legend = motionValueY(2) + 57;
+        const int legend = motionValueY(2) + (port ? 46 : 48);
         bm_fill_circle(x + 7, legend, 7, ui_is_night_red() ? g_pal.primary : TrailNow);
         label(x + 24, legend, "Current changes", g_pal.text_primary);
         bm_fill_circle(x + 232, legend, 7, ui_is_night_red() ? g_pal.amber : TrailPast);
         label(x + 249, legend, "Earlier changes", g_pal.text_primary);
     }
+    drawMotionSoundStatus();
     char rate[48];
     snprintf(rate, sizeof(rate), "Replay rate    %d frames per second", replay.fps);
-    label(x, motionValueY(2) + 123, rate, g_pal.text_muted);
+    const int metaY = motionValueY(2) + (port ? 134 : 140);
+    label(x, metaY, rate, g_pal.text_muted);
     char length[24] = "Length  ";
     span(length + 8, (replay.last - replay.first + replay.fps) / replay.fps);
-    label(x + width, motionValueY(2) + 123, length, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
+    label(x + width, metaY, length, g_pal.text_muted, BM_FONT_18, BM_ALIGN_MID_RIGHT);
     drawMotionControls(true);
 }
 
@@ -1973,8 +2115,9 @@ void frameTime(char (&text)[20], int position) {
 }
 
 void drawFrameStatus(bool valid) {
-    const int x = ui_is_portrait() ? 24 : 737;
-    const int y = motionValueY(2) + 90;
+    const bool port = ui_is_portrait();
+    const int x = port ? 24 : 737;
+    const int y = motionValueY(2) + (port ? 104 : 108);
     const auto area = box(x, y - 14, g_fb_w - x - footer().x, 28);
     fill(area, g_pal.bg_ink);
     char held[64];
@@ -2048,6 +2191,7 @@ void seek(int x) {
     if (!playing && next == step) return;
     step = next;
     playing = false;
+    stopMotionAudio();
     drawFrame(false);
     drawMotionControls(false);
 }
@@ -2079,7 +2223,8 @@ bool activate(const Target& item, int x) {
     redraw = true;
     int value = item.value;
     const bool replayControl = item.action == Action::Mode || item.action == Action::Seek ||
-                               item.action == Action::Position || item.action == Action::Pause;
+                               item.action == Action::Position || item.action == Action::Pause ||
+                               item.action == Action::MotionSound;
     const bool soundControl = item.action == Action::Play || item.action == Action::PlayMode ||
                               item.action == Action::Volume || item.action == Action::SoundPage;
     if (!replayControl && !soundControl && (item.action != Action::Star || filter == Starred)) stopMedia();
@@ -2194,6 +2339,28 @@ bool activate(const Target& item, int x) {
             tab5_audio_set_volume(kVolSteps[next]);
             break;
         }
+        case Action::MotionSound: {
+            const bool next = !tab5_audio_get_motion_sound();
+            tab5_audio_set_motion_sound(next);
+            motionAudioError = nullptr;
+            if (!next) {
+                stopMotionAudio();
+                if (motionAudioLoad == MotionAudioLoad::Loading) {
+                    capture::cancelMedia();
+                    playback = Playback::Idle;
+                    motionAudioLoad = MotionAudioLoad::Idle;
+                    lastFrame = tab5_hal_millis();
+                    frameRemainder = 0;
+                }
+            } else if (cachedSound.samples && cachedSound.count > 0 && soundTargetAt == selected.at) {
+                motionAudioLoad = MotionAudioLoad::Ready;
+                motionAudioDispatched = false;
+            } else {
+                motionAudioLoad = MotionAudioLoad::Idle;
+                motionAudioDispatched = false;
+            }
+            break;
+        }
         case Action::Photo:
             if (view != View::Photo) photoSource = view;
             view = View::Photo;
@@ -2264,13 +2431,16 @@ bool activate(const Target& item, int x) {
             if (item.action == Action::Position) {
                 step = value;
                 playing = false;
+                stopMotionAudio();
                 drawFrame(false);
             } else if (!playing && step == replay.last) {
                 step = replay.first;
                 playing = replay.first < replay.last;
+                stopMotionAudio();
                 drawFrame(false);
             } else {
                 playing = !playing;
+                if (!playing) stopMotionAudio();
             }
             drawMotionControls(false);
             lastFrame = tab5_hal_millis();
@@ -2437,6 +2607,7 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
     pollMotion();
     loadFirstImage();
     pollMedia();
+    pollMotionAudioLoad();
 
     const bool bodyChanged = redraw || full;
     if (bodyChanged) {
@@ -2476,10 +2647,10 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
         lastFrame = now;
         frameRemainder = 0;
         drawFrame(true);
-    } else if (frameState == ReplayState::Loading) {
-        // Card latency must not advance the playback clock or skip past a paused seek.
+    } else if (frameState == ReplayState::Loading || motionAudioLoad == MotionAudioLoad::Loading) {
+        // Card latency or initial WAV load must not advance the playback clock or skip past a paused seek.
         lastFrame = now;
-        drawFrame(false);
+        if (frameState == ReplayState::Loading) drawFrame(false);
     } else if (playing) {
         // Keep the fraction of a frame. At 15 fps, a frame lasts 66 2/3 ms.
         frameRemainder += (now - lastFrame) * replay.fps;
@@ -2491,10 +2662,13 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
             drawFrame(false);
         }
     }
-    if (playing && step == replay.last && frameState != ReplayState::Loading) {
+    if (playing && step == replay.last && frameState != ReplayState::Loading &&
+        motionAudioLoad != MotionAudioLoad::Loading) {
         playing = false;
+        stopMotionAudio();
         drawMotionControls(false);
     }
+    syncMotionAudio();
     return false;
 }
 

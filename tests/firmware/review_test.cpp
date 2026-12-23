@@ -31,6 +31,7 @@ static struct {
 
 static uint32_t nowMs;
 static bool holdReplay, legacyLog, cameraFrames;
+static int16_t audioLeadOverride = 250;
 static capture::Replay recording;
 static int loadingStep = -1, fetchedStep = -1, firstImage;
 static int requestedStep, currentIndex, frameDraws;
@@ -230,7 +231,7 @@ bool reading(uint32_t at, Finding &out) {
             out.readings.data[Ambient] = 245;
             out.readings.data[Humidity] = 475;
             out.readings.data[ImuTemp] = 320;
-            out.readings.data[AudioLead] = 250;
+            out.readings.data[AudioLead] = audioLeadOverride;
             break;
         case 4: break;
     }
@@ -304,9 +305,12 @@ ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
 
 static bool requestPending, requestAudio, rejectRequest, emptyPhoto, rejectClip, speakerActive, speakerFailed;
 static ReplayState cardResult;
-static int clipRequests, photoDraws, mediaRequests;
+static int clipRequests, sliceRequests, photoDraws, mediaRequests;
+static uint32_t lastSliceStartSample, lastSliceFullCount;
 static uint8_t mockVolume = 204;
 static int volumeSets;
+static bool mockMotionSound = true;
+static int motionSoundSets;
 static tab5_evp_mode_t lastClipMode = TAB5_EVP_IDLE;
 static bool holdStop;
 constexpr uint32_t SampleCount = 16000;
@@ -360,6 +364,17 @@ bool tab5_audio_play_clip_mode(const int16_t *samples, uint32_t n, tab5_evp_mode
 bool tab5_audio_play_clip(const int16_t *samples, uint32_t n) {
     return tab5_audio_play_clip_mode(samples, n, TAB5_EVP_PLAY_NORMAL);
 }
+bool tab5_audio_play_clip_slice(const int16_t *full_samples, uint32_t full_count, uint32_t start_sample) {
+    assert(full_samples && full_count == SampleCount && start_sample < full_count);
+    assert(full_samples[0] == -130 && full_samples[full_count - 1] == 72);
+    ++sliceRequests;
+    lastSliceFullCount = full_count;
+    lastSliceStartSample = start_sample;
+    speakerActive = !rejectClip;
+    return speakerActive;
+}
+bool tab5_audio_get_motion_sound() { return mockMotionSound; }
+void tab5_audio_set_motion_sound(bool enabled) { mockMotionSound = enabled; ++motionSoundSets; }
 uint32_t tab5_audio_clip_elapsed_ms(void) { return 200; }
 bool tab5_audio_clip_playing() { return speakerActive; }
 bool tab5_audio_clip_failed() { return speakerFailed; }
@@ -568,10 +583,14 @@ static void checkReadings() {
     assert(view == View::Motion && !findTarget(Action::Pause).w);
     tap(Action::Findings);
     tap(Action::Select, 3);
+    // Exercise visual-only replay timing with Motion Sound OFF first (verifies zero WAV requests when OFF).
+    mockMotionSound = false;
     checkMotion();
+    mockMotionSound = true;
 }
 
 static void checkReplayRange() {
+    mockMotionSound = false;
     // The first and last usable images can be inside a fixed-length recording.
     recording = {60, 15, 30, true, false, 5, 39};
     tap(Action::Motion);
@@ -636,9 +655,11 @@ static void checkReplayRange() {
     assert(step == 0 && imageStep == 0);
     tap(Action::Findings);
     recording = {};
+    mockMotionSound = true;
 }
 
 static void checkStream() {
+    mockMotionSound = false;
     recording = {432030, 15, 20, true, true, 0, 432029};
     loadingStep = 0;
     tap(Action::Motion);
@@ -690,6 +711,7 @@ static void checkStream() {
     assert(!playing && contains("+0.00 s"));
     tap(Action::Findings);
     recording = {};
+    mockMotionSound = true;
 }
 
 static void finishRequest(Action action, ReplayState result) {
@@ -702,6 +724,7 @@ static void finishRequest(Action action, ReplayState result) {
 }
 
 static void checkStillReplay() {
+    mockMotionSound = false;
     // If the camera frame does not fit, try the saved photo. Cancel before the read completes.
     failAllocation = true;
     cardResult = ReplayState::Loading;
@@ -747,6 +770,204 @@ static void checkStillReplay() {
     assert(step == 50 && triggerPixel() == PhotoColor);
     tap(Action::Findings);
     assert(!media.pixels);
+    mockMotionSound = true;
+}
+
+static void checkMotionSound() {
+    // Thoroughly verify Motion Replay + Synchronized Sound in both orientations!
+    card = {};
+    recording = {};
+    mockVolume = 204;
+    mockMotionSound = true;
+    audioLeadOverride = 250;
+    openLatest(false);
+    tap(Action::Select, 3); // Finding 3 has trail=true, photo=true, audio=true, AudioLead=250.
+
+    // 1. Clean SD loading sequence: NO WAV request during replay load or frame-0 load!
+    holdReplay = true;
+    loadingStep = 0;
+    cardResult = ReplayState::Loading;
+    const int slices0 = sliceRequests;
+    tap(Action::Motion);
+    tick();
+    assert(view == View::Motion && !requestPending && !speakerActive);
+    holdReplay = false;
+    tick(); // replay Ready, frame 0 still Loading -> still NO WAV request!
+    assert(imageStep < 0 && !requestPending && !speakerActive);
+    loadingStep = -1;
+    tick(); // frame 0 Ready -> NOW WAV load starts, playback holds cleanly at step 0!
+    assert(imageStep == 0 && requestPending && requestAudio && !speakerActive);
+    assert(contains("Sound: ON") && contains("80%") && contains("Loading sound..."));
+    assert(findTarget(Action::MotionSound).w && findTarget(Action::Volume, -1).w && findTarget(Action::Volume, 1).w);
+    tick(200); // Holding during WAV read must NOT advance step!
+    assert(step == 0 && playing && !speakerActive);
+
+    // Finish WAV load: AudioLead = 250 ms, step 0 is -2000 ms -> BeforeAudio (stays silent during pre-roll!).
+    cardResult = ReplayState::Ready;
+    tick();
+    assert(!requestPending && step == 0 && playing && !speakerActive && sliceRequests == slices0);
+
+    // Advance through pre-roll steps 0..26 (-2000 ms .. -267 ms): MUST stay silent!
+    for (int s = 1; s <= 26; ++s) {
+        tick(67);
+        assert(step == s && !speakerActive && sliceRequests == slices0);
+    }
+    // Step 27 (-200 ms >= -250 ms): enters InAudio at startSample = 50 * 16 = 800!
+    tick(67);
+    assert(step == 27 && speakerActive && sliceRequests == slices0 + 1 && lastSliceStartSample == 800u);
+
+    // Normal subsequent ticks must NOT micro-restart audio!
+    tick(67);
+    tick(67);
+    assert(step == 29 && speakerActive && sliceRequests == slices0 + 1);
+
+    // Live Vol -/+ during Motion Replay adjusts volume without stopping/restarting motion or sound!
+    tap(Action::Volume, 1);
+    assert(mockVolume == 230 && contains("90%") && playing && speakerActive && sliceRequests == slices0 + 1);
+    tap(Action::Volume, -1);
+    assert(mockVolume == 204 && contains("80%") && playing && speakerActive && sliceRequests == slices0 + 1);
+
+    // Switching Camera/Grid/Trails mode while playing MUST NOT disrupt synchronized audio!
+    tap(Action::Mode, int(Mode::Camera));
+    assert(mode == Mode::Camera && playing && speakerActive && sliceRequests == slices0 + 1);
+    tap(Action::Mode, int(Mode::Grid));
+    assert(mode == Mode::Grid && playing && speakerActive && sliceRequests == slices0 + 1);
+    tap(Action::Mode, int(Mode::Trails));
+    assert(mode == Mode::Trails && playing && speakerActive && sliceRequests == slices0 + 1);
+
+    // Rotation during Motion Replay with sound keeps layout overlap-free and audio playing!
+    std::swap(g_fb_w, g_fb_h);
+    tick(10, -1, -1, false, true);
+    assert(playing && speakerActive && sliceRequests == slices0 + 1);
+    std::swap(g_fb_w, g_fb_h);
+    tick(10, -1, -1, false, true);
+    assert(playing && speakerActive && sliceRequests == slices0 + 1);
+
+    // Pause stops audio immediately; Resume restarts cleanly from paused step (including async Core-0 stop!).
+    holdStop = true;
+    tap(Action::Pause);
+    assert(!playing && speakerActive); // Still in Stopping state on Core 0
+    tap(Action::Pause);                // Fast Resume while still Stopping!
+    assert(playing && sliceRequests == slices0 + 1); // Waits cleanly for Core 0 to finish Stopping!
+    holdStop = false;
+    speakerActive = false;
+    tick(1);
+    assert(playing && speakerActive && sliceRequests == slices0 + 2);
+    const uint32_t expectedResumedSample = audio_gain::computeMotionAudioSync(
+        motionTimeMs(), 250, SampleCount).startSample;
+    assert(lastSliceStartSample == expectedResumedSample);
+
+    // Jump At trigger (step = 30, 0 ms) stops audio; Resume starts at 250 ms * 16 = 4000!
+    tap(Action::Position, 30);
+    assert(!playing && !speakerActive && step == 30);
+    tap(Action::Pause);
+    assert(playing && speakerActive && sliceRequests == slices0 + 3 && lastSliceStartSample == 4000u);
+
+    // Jump After (step = 50, +1333 ms > +750 ms WAV end) stops audio; Resume stays silent (AfterAudio)!
+    tap(Action::Position, 50);
+    assert(!playing && !speakerActive && step == 50);
+    tap(Action::Pause);
+    assert(playing && !speakerActive && sliceRequests == slices0 + 3);
+
+    // Drag/tap Seek bar stops audio cleanly; reaching replay.last stops audio; Replay restarts both!
+    tap(Action::Position, 30);
+    tap(Action::Pause);
+    assert(speakerActive && sliceRequests == slices0 + 4);
+    const auto seekRect = findTarget(Action::Seek);
+    tick(1, seekRect.x + seekRect.w / 2, seekRect.y + seekRect.h / 2);
+    assert(!playing && !speakerActive);
+    // Resume and advance to replay.last (step 59): audio MUST stop at end!
+    tap(Action::Pause);
+    assert(playing && speakerActive);
+    tick(3000);
+    assert(step == 59 && !playing && !speakerActive && contains("Replay"));
+    // Tap Replay: resets to step 0 and waits in BeforeAudio until step 27, then fires cleanly!
+    const int slicesBeforeReplay = sliceRequests;
+    tap(Action::Pause);
+    assert(step == 0 && playing && !speakerActive);
+    tick(1800); // Advances straight to step 27 (-200 ms) -> fires synchronized sound!
+    assert(step == 27 && speakerActive && sliceRequests == slicesBeforeReplay + 1 && lastSliceStartSample == 800u);
+
+    // Toggle Sound: ON -> OFF while playing stops audio cleanly while video keeps playing!
+    const int readsBeforeToggle = mediaRequests;
+    tap(Action::MotionSound);
+    assert(!mockMotionSound && !speakerActive && playing && contains("Sound: OFF"));
+    // Toggle Sound: OFF -> ON reuses cached WAV with ZERO extra SD reads and resumes audio live!
+    tap(Action::MotionSound);
+    assert(mockMotionSound && speakerActive && playing && contains("Sound: ON"));
+    assert(mediaRequests == readsBeforeToggle);
+
+    // Leaving View::Motion stops audio immediately!
+    tap(Action::Findings);
+    assert(view == View::Findings && !speakerActive);
+
+    // 2. Full 2000 ms pre-roll (AudioLead = 2000) starts immediately on frame 0 at startSample == 0!
+    audioLeadOverride = 2000;
+    tap(Action::Select, 3); // Refresh selected finding with AudioLead = 2000
+    cardResult = ReplayState::Ready;
+    const int slices2000 = sliceRequests;
+    tap(Action::Motion);
+    tick(); // WAV loads
+    assert(step == 0 && playing && speakerActive && sliceRequests == slices2000 + 1 && lastSliceStartSample == 0u);
+    tap(Action::Findings);
+    assert(!speakerActive);
+
+    // 3. Toggle Sound OFF while WAV is loading cancels SD read and lets visual replay advance!
+    cardResult = ReplayState::Loading;
+    tap(Action::Motion);
+    assert(requestPending && requestAudio && step == 0);
+    tap(Action::MotionSound);
+    assert(!mockMotionSound && !requestPending && contains("Sound: OFF"));
+    tick(200);
+    assert(step == 3 && playing && !speakerActive);
+    // Toggle back ON while playing -> loads WAV cleanly and starts synced audio!
+    cardResult = ReplayState::Ready;
+    const int slicesToggleOn = sliceRequests;
+    tap(Action::MotionSound);
+    assert(mockMotionSound && requestPending && requestAudio);
+    tick();
+    assert(!requestPending && speakerActive && sliceRequests == slicesToggleOn + 1);
+    tap(Action::Findings);
+    assert(!speakerActive);
+
+    // 4. Missing WAV fallback: shows subtle muted note, does NOT break visual Motion Replay!
+    cardResult = ReplayState::Missing;
+    const int slicesBeforeMissing = sliceRequests;
+    tap(Action::Motion);
+    tick();
+    assert(!requestPending && !speakerActive && sliceRequests == slicesBeforeMissing);
+    assert(contains("Sound clip unavailable") && playing);
+    tick(500);
+    assert(step > 0 && playing && !speakerActive); // Visual replay runs smoothly!
+    tap(Action::Findings);
+
+    // 5. Still photo + sound replay: loads photo FIRST, then WAV WITHOUT clobbering media.pixels!
+    cameraFrames = false;
+    cardResult = ReplayState::Loading;
+    tap(Action::Motion);
+    assert(requestPending && !requestAudio); // Photo requested FIRST!
+    cardResult = ReplayState::Ready;
+    tick(); // Photo finishes -> WAV requested NEXT!
+    assert(media.pixels && mode == Mode::Trails && requestPending && requestAudio);
+    const int slicesStill = sliceRequests;
+    tick(); // WAV finishes -> media.pixels MUST STILL BE INTACT and audio plays!
+    assert(media.pixels && !requestPending && speakerActive && sliceRequests == slicesStill + 1);
+    checkImage(PhotoColor, PhotoColor);
+    tap(Action::Findings);
+    assert(!speakerActive && !media.pixels);
+
+    // 6. Finding without audio shows disabled "No sound" with no Volume/MotionSound targets and no WAV reads!
+    cameraFrames = true;
+    openLatest(true); // Legacy finding has audio=false
+    const int readsLegacy = mediaRequests;
+    tap(Action::Motion);
+    assert(contains("No sound") && !findTarget(Action::MotionSound).w && !findTarget(Action::Volume, -1).w);
+    assert(mediaRequests == readsLegacy && !speakerActive);
+    ui_review_close();
+    audioLeadOverride = 250;
+    mockMotionSound = true;
+    openLatest(false);
+    tap(Action::Select, 3);
 }
 
 static void checkSound() {
@@ -1217,6 +1438,7 @@ int main() {
         checkReplayRange();
         checkStream();
         checkStillReplay();
+        checkMotionSound();
         checkSound();
         checkPhoto();
         checkSpectrum();

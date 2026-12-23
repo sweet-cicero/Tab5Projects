@@ -296,11 +296,6 @@ bool motionFrame(int index, int frameStep, uint16_t *out) {
     std::fill_n(out + half, half, 0x3400 + (frameStep & 255));
     return true;
 }
-ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
-    if (frameStep == loadingStep) return ReplayState::Loading;
-    fetchedStep = frameStep;
-    return motionFrame(index, frameStep, out) ? ReplayState::Ready : ReplayState::Missing;
-}
 } // namespace capture
 
 static bool requestPending, requestAudio, rejectRequest, emptyPhoto, rejectClip, speakerActive, speakerFailed;
@@ -315,6 +310,16 @@ static tab5_evp_mode_t lastClipMode = TAB5_EVP_IDLE;
 static bool holdStop;
 constexpr uint32_t SampleCount = 16000;
 constexpr uint16_t PhotoColor = 0x294d;
+
+namespace capture {
+ReplayState fetchMotionFrame(int index, int frameStep, uint16_t *out) {
+    // Enforce zero simultaneous SD card fetches: never fetch a motion frame while media/WAV is in flight!
+    assert(!requestPending);
+    if (frameStep == loadingStep) return ReplayState::Loading;
+    fetchedStep = frameStep;
+    return motionFrame(index, frameStep, out) ? ReplayState::Ready : ReplayState::Missing;
+}
+} // namespace capture
 void bm_blit_rgb565(int16_t x, int16_t y, int16_t w, int16_t h, const uint16_t *src) {
     assert(w == TAB5_CAM_PREVIEW_W && h == TAB5_CAM_PREVIEW_H);
     assert(x >= 0 && y >= UI_TOPBAR_H && x + w <= g_fb_w && y + h <= g_fb_h);
@@ -930,6 +935,79 @@ static void checkMotionSound() {
     tap(Action::Findings);
     assert(!speakerActive);
 
+    // 3b. Seeking / jumping while WAV is still loading MUST NOT invoke fetchMotionFrame (assert(!requestPending)),
+    //     and MUST fetch + render the deferred frame once WAV finishes loading!
+    cardResult = ReplayState::Loading;
+    tap(Action::Motion);
+    assert(requestPending && requestAudio && step == 0 && imageStep == 0);
+    tap(Action::Position, 30); // Jump At trigger during in-flight WAV read!
+    assert(!playing && step == 30 && imageStep == 0 && requestPending);
+    const auto seekDuringLoad = findTarget(Action::Seek);
+    tick(1, seekDuringLoad.x + seekDuringLoad.w * 2 / 3, seekDuringLoad.y + seekDuringLoad.h / 2);
+    const int soughtStep = step;
+    assert(!playing && soughtStep > 30 && imageStep == 0 && requestPending);
+    cardResult = ReplayState::Ready;
+    tick(); // WAV finishes -> deferred frame is fetched and rendered cleanly!
+    assert(!requestPending && !playing && step == soughtStep && imageStep == soughtStep);
+    tap(Action::Mode, int(Mode::Camera));
+    checkImage(0x1200 + soughtStep, 0x3400 + soughtStep);
+    tap(Action::Findings);
+    assert(!speakerActive);
+
+    // 3c. Toggling Sound OFF -> ON while on a gap step (frameState == Missing, step != imageStep)
+    //     MUST NOT call fetchMotionFrame while WAV is in flight!
+    mockMotionSound = false;
+    tap(Action::Motion);
+    tick(67); // Step 1 is a camera gap (motionFrame returns false -> frameState == Missing, imageStep == 0)!
+    assert(step == 1 && imageStep == 0 && frameState == ReplayState::Missing && !requestPending);
+    cardResult = ReplayState::Loading;
+    tap(Action::MotionSound); // Toggle OFF -> ON on gap step!
+    assert(mockMotionSound && requestPending && requestAudio && imageStep == 0);
+    cardResult = ReplayState::Ready;
+    tick(); // WAV finishes cleanly without SD contention!
+    assert(!requestPending && motionAudioLoad == MotionAudioLoad::Ready);
+    tap(Action::Findings);
+    assert(!speakerActive);
+
+    // 3d. Stale speakerFailed == true in AfterAudio MUST NOT paint false "Sound clip unavailable",
+    //     and transient rejectClip failure MUST clear motionAudioError once a retry succeeds!
+    audioLeadOverride = 250;
+    tap(Action::Select, 3);
+    cardResult = ReplayState::Ready;
+    speakerFailed = true; // Simulate stale failure from an earlier clip!
+    tap(Action::Motion);
+    tick(); // WAV loads
+    tap(Action::Position, 50); // +1333 ms > +750 ms WAV end (AfterAudio)
+    tap(Action::Pause);        // Resume in AfterAudio
+    tick(67);
+    tick(67);
+    assert(playing && !speakerActive && !motionAudioError && !contains("Sound clip unavailable"));
+    speakerFailed = false;
+
+    // Transient rejectClip failure at trigger -> sets motionAudioError; retry with rejectClip=false clears it!
+    rejectClip = true;
+    tap(Action::Position, 30);
+    tap(Action::Pause);
+    assert(!speakerActive && motionAudioError != nullptr && contains("Sound clip unavailable"));
+    rejectClip = false;
+    tap(Action::Position, 30); // Stop/reposition clears transient motionAudioError!
+    assert(motionAudioError == nullptr);
+    // Retry succeeds cleanly, then mid-playback speaker failure sets motionAudioError,
+    // and next reposition/retry clears it!
+    tap(Action::Pause);
+    assert(playing && speakerActive && motionAudioError == nullptr && !contains("Sound clip unavailable"));
+    speakerActive = false;
+    speakerFailed = true;
+    tick(67);
+    assert(playing && motionAudioError != nullptr && contains("Sound clip unavailable"));
+    speakerFailed = false;
+    tap(Action::Position, 30);
+    assert(motionAudioError == nullptr);
+    tap(Action::Pause);
+    assert(playing && speakerActive && motionAudioError == nullptr);
+    tap(Action::Findings);
+    assert(!speakerActive);
+
     // 4. Missing WAV fallback: shows subtle muted note, does NOT break visual Motion Replay!
     cardResult = ReplayState::Missing;
     const int slicesBeforeMissing = sliceRequests;
@@ -942,6 +1020,8 @@ static void checkMotionSound() {
     tap(Action::Findings);
 
     // 5. Still photo + sound replay: loads photo FIRST, then WAV WITHOUT clobbering media.pixels!
+    audioLeadOverride = 2000;
+    tap(Action::Select, 3);
     cameraFrames = false;
     cardResult = ReplayState::Loading;
     tap(Action::Motion);

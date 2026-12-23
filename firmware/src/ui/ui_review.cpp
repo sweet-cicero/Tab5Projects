@@ -27,6 +27,7 @@ enum class Action {
 enum class Mode { Trails, Camera, Grid };
 enum class Playback { Idle, LoadSound, LoadPhoto, Playing, Switching };
 enum class MotionAudioLoad : uint8_t { Idle, Loading, Ready, Failed };
+enum class MotionAudioPlay : uint8_t { Idle, Started, Finished };
 enum Filter { All, Sound, Vibration, Motion, Radio, Linked, Starred, PortA, FilterCount };
 
 constexpr uint16_t RadioMask = capture::Wifi | capture::Ble;
@@ -95,7 +96,7 @@ static Playback playback;
 static View photoSource;
 static const char* mediaError;
 static MotionAudioLoad motionAudioLoad;
-static bool motionAudioDispatched;
+static MotionAudioPlay motionAudioPlay;
 static const char* motionAudioError;
 static int step, imageStep;
 static ReplayState frameState;
@@ -198,9 +199,15 @@ void mediaButton(UiRect r, Action action, uint32_t at, bool primary) {
     target(r, action, at);
 }
 
+void drawMotionSoundStatus();
+
 void stopMotionAudio() {
-    if (motionAudioDispatched || tab5_audio_clip_playing()) tab5_audio_stop_clip();
-    motionAudioDispatched = false;
+    if (motionAudioPlay == MotionAudioPlay::Started || tab5_audio_clip_playing()) tab5_audio_stop_clip();
+    motionAudioPlay = MotionAudioPlay::Idle;
+    if (motionAudioLoad == MotionAudioLoad::Ready && motionAudioError) {
+        motionAudioError = nullptr;
+        if (grid.w) drawMotionSoundStatus();
+    }
 }
 
 void stopSoundPlaybackOnly() {
@@ -211,7 +218,8 @@ void stopSoundPlaybackOnly() {
 }
 
 void stopMedia() {
-    if (playback == Playback::Playing || playback == Playback::Switching || motionAudioDispatched) tab5_audio_stop_clip();
+    if (playback == Playback::Playing || playback == Playback::Switching ||
+        motionAudioPlay == MotionAudioPlay::Started) tab5_audio_stop_clip();
     if (playback == Playback::LoadSound || playback == Playback::LoadPhoto) capture::cancelMedia();
     media = {};
     cachedSound = {};
@@ -222,7 +230,7 @@ void stopMedia() {
     mediaError = nullptr;
     playback = Playback::Idle;
     motionAudioLoad = MotionAudioLoad::Idle;
-    motionAudioDispatched = false;
+    motionAudioPlay = MotionAudioPlay::Idle;
     motionAudioError = nullptr;
 }
 
@@ -396,7 +404,7 @@ void pollMedia() {
             if (view == View::Motion) {
                 motionAudioLoad = MotionAudioLoad::Ready;
                 motionAudioError = nullptr;
-                motionAudioDispatched = false;
+                motionAudioPlay = MotionAudioPlay::Idle;
                 lastFrame = tab5_hal_millis();
                 frameRemainder = 0;
                 redraw = true;
@@ -1843,13 +1851,17 @@ void syncMotionAudio() {
     if (!tab5_audio_get_motion_sound() || !playing) return;
     if (motionAudioLoad != MotionAudioLoad::Ready || !cachedSound.samples || !cachedSound.count) return;
     if (frameState == ReplayState::Loading) return;
-    if (motionAudioDispatched) {
-        if (!tab5_audio_clip_playing() && tab5_audio_clip_failed() && !motionAudioError) {
-            motionAudioError = "Sound clip unavailable";
-            drawMotionSoundStatus();
+    if (motionAudioPlay == MotionAudioPlay::Started) {
+        if (!tab5_audio_clip_playing()) {
+            if (tab5_audio_clip_failed() && !motionAudioError) {
+                motionAudioError = "Sound clip unavailable";
+                drawMotionSoundStatus();
+            }
+            motionAudioPlay = MotionAudioPlay::Finished;
         }
         return;
     }
+    if (motionAudioPlay == MotionAudioPlay::Finished) return;
     // Wait cleanly if a prior clip is still finishing Stopping on Core 0.
     if (tab5_audio_clip_playing()) return;
 
@@ -1857,11 +1869,17 @@ void syncMotionAudio() {
         motionTimeMs(), motionAudioLeadMs(), cachedSound.count);
     if (sync.state == audio_gain::MotionAudioSyncState::BeforeAudio) return;
     if (sync.state == audio_gain::MotionAudioSyncState::AfterAudio) {
-        motionAudioDispatched = true;
+        motionAudioPlay = MotionAudioPlay::Finished;
         return;
     }
-    motionAudioDispatched = true;
-    if (!tab5_audio_play_clip_slice(cachedSound.samples.get(), cachedSound.count, sync.startSample)) {
+    if (tab5_audio_play_clip_slice(cachedSound.samples.get(), cachedSound.count, sync.startSample)) {
+        motionAudioPlay = MotionAudioPlay::Started;
+        if (motionAudioError) {
+            motionAudioError = nullptr;
+            drawMotionSoundStatus();
+        }
+    } else {
+        motionAudioPlay = MotionAudioPlay::Finished;
         motionAudioError = "Sound clip unavailable";
         drawMotionSoundStatus();
     }
@@ -2145,43 +2163,47 @@ void drawFrame(bool full) {
     static int pendingStep;
     const int index = matches[cursor].index;
     const ReplayState prior = frameState;
+    const bool audioLoading = (motionAudioLoad == MotionAudioLoad::Loading || playback == Playback::LoadSound);
+    const bool needFrameFetch = replay.motionFrames && (step != imageStep || prior != ReplayState::Ready);
+    const bool deferredFetch = needFrameFetch && audioLoading;
     // Streaming also loads the grids for the selected frame and its trail.
-    if (replay.motionFrames && (step != imageStep || prior != ReplayState::Ready)) {
+    // Never contend on SD with an in-flight WAV read!
+    if (needFrameFetch && !audioLoading) {
         frameState = capture::fetchMotionFrame(index, step, media.pixels.get());
         if (frameState == ReplayState::Loading && prior == frameState && pendingStep == step && !full) return;
         pendingStep = step;
     }
     capture::Frame frame{};
-    const bool valid = frameState != ReplayState::Loading && capture::frame(index, step, frame);
+    const bool valid = !deferredFetch && frameState != ReplayState::Loading && capture::frame(index, step, frame);
     const bool reset = full || hadFrame != valid || prior != frameState;
-    if (frameState == ReplayState::Ready && media.pixels) {
+    if (!deferredFetch && frameState == ReplayState::Ready && media.pixels) {
         imageStep = step;
         imageHasGrid = valid;
         if (valid) trails.collect(frame);
     }
     if (mode == Mode::Grid) {
-        if (frameState != ReplayState::Loading || full) drawGrid(frame, previous, valid, reset);
-    } else if (full || frameState == ReplayState::Ready) {
+        if ((!deferredFetch && frameState != ReplayState::Loading) || full) drawGrid(frame, previous, valid, reset);
+    } else if (full || (!deferredFetch && frameState == ReplayState::Ready)) {
         // Preserve the last picture and its exact trail through a gap, rotation or mode change.
         if (full) fill(grid, g_pal.bg_panel);
         drawCamera(imageHasGrid);
         if (full) ui_mark_rect_dirty(grid);
     }
-    if (reset) drawFrameStatus(valid);
+    if (reset) drawFrameStatus(deferredFetch && frameState == ReplayState::Ready ? imageHasGrid : valid);
     char text[20];
     frameTime(text, step);
     drawMotionValue(0, text);
-    if (reset || (valid && frame.level != previous.level)) {
+    if (!deferredFetch && (reset || (valid && frame.level != previous.level))) {
         if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.level);
         drawMotionValue(1, valid ? text : "-");
     }
-    if (reset || (valid && frame.light != previous.light)) {
+    if (!deferredFetch && (reset || (valid && frame.light != previous.light))) {
         if (valid) snprintf(text, sizeof(text), "%u %%", (unsigned)frame.light);
         drawMotionValue(2, valid ? text : "-");
     }
     drawSeekBar();
     if (valid) previous = frame;
-    hadFrame = valid;
+    if (!deferredFetch) hadFrame = valid;
 }
 
 void seek(int x) {
@@ -2354,10 +2376,10 @@ bool activate(const Target& item, int x) {
                 }
             } else if (cachedSound.samples && cachedSound.count > 0 && soundTargetAt == selected.at) {
                 motionAudioLoad = MotionAudioLoad::Ready;
-                motionAudioDispatched = false;
+                motionAudioPlay = MotionAudioPlay::Idle;
             } else {
                 motionAudioLoad = MotionAudioLoad::Idle;
-                motionAudioDispatched = false;
+                motionAudioPlay = MotionAudioPlay::Idle;
             }
             break;
         }
@@ -2650,7 +2672,7 @@ bool ui_review_frame(const tab5_touch_state_t* touch, bool full) {
     } else if (frameState == ReplayState::Loading || motionAudioLoad == MotionAudioLoad::Loading) {
         // Card latency or initial WAV load must not advance the playback clock or skip past a paused seek.
         lastFrame = now;
-        if (frameState == ReplayState::Loading) drawFrame(false);
+        if (frameState == ReplayState::Loading && motionAudioLoad != MotionAudioLoad::Loading) drawFrame(false);
     } else if (playing) {
         // Keep the fraction of a frame. At 15 fps, a frame lasts 66 2/3 ms.
         frameRemainder += (now - lastFrame) * replay.fps;

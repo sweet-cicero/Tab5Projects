@@ -5,19 +5,25 @@
 #include <cstring>
 #include <vector>
 
-static uint32_t now, stopAt, captureAt;
+static uint32_t now, stopAt, captureAt, volChangeAt;
+static uint8_t volChangeTarget;
 static bool capturing, outOfMemory, queueFull;
 static uint32_t millis() { return now; }
 static void vTaskDelay(unsigned ms) {
     now += ms;
+    if (volChangeAt && now >= volChangeAt) {
+        volChangeAt = 0;
+        tab5_audio_set_volume(volChangeTarget);
+    }
     if (stopAt && now >= stopAt) tab5_audio_stop_clip();
     if (captureAt && now >= captureAt) capturing = true;
 }
 
 struct AudioDevice {
-    struct Config { int task_pinned_core, task_priority; };
-    Config config() { return {}; }
-    void config(Config) {}
+    struct Config { int task_pinned_core = 0, task_priority = 0; uint8_t magnification = 4; };
+    Config cfg{};
+    Config config() { return cfg; }
+    void config(Config c) { cfg = c; }
     bool running = false, available = true;
     bool begin() { return running = available; }
     void end() { running = false; }
@@ -135,6 +141,21 @@ static size_t uxQueueMessagesWaiting(QueueHandle_t) { return queuedSize > 0; }
 static void vQueueDelete(QueueHandle_t) {}
 static int xTaskCreatePinnedToCore(void (*)(void*), const char*, int, void*, int, void*, int) { return pdPASS; }
 
+static bool nvsHasVolume = false;
+static uint8_t nvsStoredVolume = 0;
+static int nvsSaveCount = 0;
+static bool tab5_test_nvs_load_volume(uint8_t* out) {
+    if (!nvsHasVolume) return false;
+    *out = nvsStoredVolume;
+    return true;
+}
+static void tab5_test_nvs_save_volume(uint8_t vol) {
+    nvsHasVolume = true;
+    nvsStoredVolume = vol;
+    ++nvsSaveCount;
+}
+#define TAB5_AUDIO_TEST_NVS 1
+
 #include "hal_audio.cpp"
 const int16_t boot_pcm[] = {0}, boot_pcm_end[] = {0};
 void hal_i2c_lock() {}
@@ -195,6 +216,10 @@ static void play(bool fail = false) {
 
 int main() {
     hal_audio_init();
+    assert(M5.Speaker.cfg.magnification == audio_gain::kSpeakerMagnification);
+    assert(tab5_audio_get_volume() == audio_gain::kDefaultUserVolume);
+    assert(s_audio.volume == audio_gain::kDefaultUserVolume);
+    assert(nvsSaveCount == 0);
     s_evp.has_clip = true;
     s_evp_clip_len = 1234;
     s_evp_pcm[0] = 42;
@@ -226,8 +251,12 @@ int main() {
     assert(!tab5_audio_play_clip(data.data(), LongCount) && !tab5_audio_clip_playing());
     outOfMemory = false;
 
-    // 1. Play full 10-second (> 5s) clip at 1x normal speed; verify exact samples & timing!
-    std::vector<int16_t> expected = data;
+    // 1. Play full 10-second (> 5s) clip at 1x normal speed; verify exact gain-processed samples,
+    //    direct speaker clip volume (204 @ 80%), and timing!
+    const float loudGain = audio_gain::computeClipPlaybackGain(data.data(), LongCount);
+    assert(loudGain == 1.0f);
+    std::vector<int16_t> expected(LongCount);
+    audio_gain::processClipBlock(data.data(), expected.data(), LongCount, loudGain);
     assert(tab5_audio_play_clip(data.data(), LongCount));
     assert(!tab5_audio_play_clip(data.data(), LongCount));
     tab5_audio_play_tone(440, 40);
@@ -237,11 +266,13 @@ int main() {
     assert(!now && !M5.Speaker.clipsStarted);
     play();
     assert(now >= 10000 && now < 10200 && M5.Speaker.clipsStarted == 1);
+    assert(M5.Speaker.lastVol == audio_gain::kDefaultUserVolume);
     assert(M5.Speaker.output == expected);
     data[0] = 123;
 
     // 2. Verify 0.5x half-speed (2x linear-interpolated slow-mo) on multi-chunk clip (6000 samples -> 12000 samples)!
     constexpr uint32_t ModeCount = 6000;
+    const float modeGain = audio_gain::computeClipPlaybackGain(data.data(), ModeCount);
     uint32_t t0 = now;
     assert(tab5_audio_play_clip_mode(data.data(), ModeCount, TAB5_EVP_PLAY_HALF_SPEED));
     play();
@@ -249,8 +280,9 @@ int main() {
     for (uint32_t i = 0; i < ModeCount; ++i) {
         const int16_t s0 = data[i];
         const int16_t s1 = (i + 1 < ModeCount) ? data[i + 1] : s0;
-        assert(M5.Speaker.output[i * 2] == s0);
-        assert(M5.Speaker.output[i * 2 + 1] == int16_t((int32_t(s0) + int32_t(s1)) >> 1));
+        const int16_t mid = int16_t((int32_t(s0) + int32_t(s1)) >> 1);
+        assert(M5.Speaker.output[i * 2] == audio_gain::applyGainSoftLimit(s0, modeGain));
+        assert(M5.Speaker.output[i * 2 + 1] == audio_gain::applyGainSoftLimit(mid, modeGain));
     }
     assert(now - t0 >= 750 && now - t0 < 850);
 
@@ -260,7 +292,7 @@ int main() {
     play();
     assert(M5.Speaker.output.size() == ModeCount);
     for (uint32_t i = 0; i < ModeCount; ++i) {
-        assert(M5.Speaker.output[i] == data[ModeCount - 1 - i]);
+        assert(M5.Speaker.output[i] == audio_gain::applyGainSoftLimit(data[ModeCount - 1 - i], modeGain));
     }
     assert(now - t0 >= 375 && now - t0 < 475);
 
@@ -304,7 +336,8 @@ int main() {
     assert(M5.sawAmpOnDuringPlay && !M5.ampPin && !M5.In_I2C.spkBit);
 
     // 6. 3.5mm headphone insertion MUST gate NS4150B speaker amp OFF (P1=0, 0x43 reg 0x05 bit 1=0)
-    // and apply 185 normal / 245 boosted headphone volume without inflating mic_db!
+    // and apply ear-safe mag=16 scaled headphone volume (77/99 at 80%, 96/124 at 100%, 0 at mute)
+    // without inflating mic_db!
     M5.hpInserted = true;
     now += 300;
     hal_audio_update();
@@ -312,7 +345,8 @@ int main() {
     M5.sawAmpOnDuringPlay = false;
     assert(tab5_audio_play_clip(data.data(), 256));
     play();
-    assert(!M5.sawAmpOnDuringPlay && !M5.ampPin && !M5.In_I2C.spkBit && M5.Speaker.lastVol == 185);
+    assert(!M5.sawAmpOnDuringPlay && !M5.ampPin && !M5.In_I2C.spkBit &&
+           M5.Speaker.lastVol == audio_gain::computeSpeakerVolume(204, true, false, true));
 
     int16_t stereoFrame[512];
     for (int i = 0; i < 256; ++i) {
@@ -333,13 +367,147 @@ int main() {
     M5.sawAmpOnDuringPlay = false;
     assert(tab5_audio_play_clip(data.data(), 256));
     play();
-    assert(!M5.sawAmpOnDuringPlay && M5.Speaker.lastVol == 245);
+    assert(!M5.sawAmpOnDuringPlay &&
+           M5.Speaker.lastVol == audio_gain::computeSpeakerVolume(204, true, true, true));
+
+    // At 100% (255), headphones hit exact ear-safe ceilings (96 normal, 124 boosted).
+    tab5_audio_set_volume(255);
+    assert(tab5_audio_play_clip(data.data(), 256));
+    play();
+    assert(!M5.sawAmpOnDuringPlay && M5.Speaker.lastVol == audio_gain::kHpBoostMaxVolume);
+    tab5_evp_set_hp_monitor(false);
+    assert(tab5_audio_play_clip(data.data(), 256));
+    play();
+    assert(!M5.sawAmpOnDuringPlay && M5.Speaker.lastVol == audio_gain::kHpNormalMaxVolume);
+
+    // At 0% (Muted), headphones and speaker both apply volume 0 cleanly.
+    tab5_audio_set_volume(0);
+    assert(tab5_audio_play_clip(data.data(), 256));
+    play();
+    assert(M5.Speaker.lastVol == 0);
 
     // Unplugging headphones must auto-reset live_hp_monitor to false.
+    tab5_evp_set_hp_monitor(true);
     M5.hpInserted = false;
     now += 300;
     hal_audio_update();
     assert(!s_audio.headphones_inserted && !s_evp.live_hp_monitor);
+
+    // 7. Quiet whisper auto-normalization in BOTH Review and EVP Lab without mutating source PCM!
+    tab5_audio_set_volume(204);
+    constexpr uint32_t WhisperCount = 4096;
+    std::vector<int16_t> whisper(WhisperCount);
+    for (uint32_t i = 0; i < WhisperCount; ++i) {
+        const int16_t v = static_cast<int16_t>(((i & 16) ? 1 : -1) * 900);
+        whisper[i] = v;
+    }
+    const std::vector<int16_t> whisperOrig = whisper;
+    assert(tab5_audio_play_clip(whisper.data(), WhisperCount));
+    play();
+    assert(whisper == whisperOrig);
+    int32_t revWhisperPeak = 0;
+    for (int16_t s : M5.Speaker.output) {
+        const int32_t a = std::abs(static_cast<int32_t>(s));
+        assert(a <= audio_gain::kLimiterMaxInt16);
+        if (a > revWhisperPeak) revWhisperPeak = a;
+    }
+    assert(revWhisperPeak >= 6000); // Quiet whisper boosted generously in Review!
+
+    // EVP Lab playback (1x, 0.5x, Reverse) normalizes whisper without mutating s_evp_pcm!
+    memcpy(s_evp_pcm, whisper.data(), WhisperCount * sizeof(int16_t));
+    s_evp_clip_len = WhisperCount;
+    s_evp.has_clip = true;
+    for (tab5_evp_mode_t mode : {TAB5_EVP_PLAY_NORMAL, TAB5_EVP_PLAY_HALF_SPEED, TAB5_EVP_PLAY_REVERSE}) {
+        M5.Speaker.output.clear();
+        bool mic = true, spk = false;
+        run_evp_playback_job(mode, &mic, &spk);
+        assert(mic && !spk && s_evp.mode == TAB5_EVP_IDLE);
+        assert(M5.Speaker.lastVol == 204);
+        assert(memcmp(s_evp_pcm, whisperOrig.data(), WhisperCount * sizeof(int16_t)) == 0);
+        int32_t evpPeak = 0;
+        for (int16_t s : M5.Speaker.output) {
+            const int32_t a = std::abs(static_cast<int32_t>(s));
+            assert(a <= audio_gain::kLimiterMaxInt16);
+            if (a > evpPeak) evpPeak = a;
+        }
+        assert(evpPeak >= 6000);
+    }
+
+    // 7b. Live mid-playback volume changes (including mute=0 and max=255) work smoothly
+    //     in BOTH Review clip playback and EVP Lab playback without interrupting the clip!
+    s_evp.has_clip = true;
+    s_evp_clip_len = 1234;
+    s_evp_pcm[0] = 42;
+    tab5_audio_set_volume(204);
+    volChangeAt = now + 180;
+    volChangeTarget = 255;
+    assert(tab5_audio_play_clip(data.data(), ModeCount)); // 375 ms clip
+    play();
+    assert(volChangeAt == 0 && M5.Speaker.lastVol == 255 && tab5_audio_get_volume() == 255);
+
+    volChangeAt = now + 120;
+    volChangeTarget = 0; // Mute mid-clip!
+    assert(tab5_audio_play_clip(data.data(), ModeCount));
+    play();
+    assert(volChangeAt == 0 && M5.Speaker.lastVol == 0 && tab5_audio_get_volume() == 0);
+
+    // Live mid-playback volume change during EVP Lab playback (0 -> 230 mid-clip!)
+    memcpy(s_evp_pcm, whisper.data(), WhisperCount * sizeof(int16_t));
+    s_evp_clip_len = WhisperCount; // 256 ms @ 1x
+    s_evp.has_clip = true;
+    volChangeAt = now + 80;
+    volChangeTarget = 230;
+    {
+        bool mic = true, spk = false;
+        run_evp_playback_job(TAB5_EVP_PLAY_NORMAL, &mic, &spk);
+        assert(mic && !spk && s_evp.mode == TAB5_EVP_IDLE);
+    }
+    assert(volChangeAt == 0 && M5.Speaker.lastVol == 230 && tab5_audio_get_volume() == 230);
+
+    // 8. Debounced NVS volume persistence: rapid taps coalesce and persist ONCE after >= 350 ms,
+    //    and reload on next hal_audio_init() (including mute = 0)!
+    nvsHasVolume = false;
+    nvsSaveCount = 0;
+    s_persisted_volume = 204;
+    tab5_audio_set_volume(179);
+    now += 100;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 0);
+    tab5_audio_set_volume(153);
+    now += 200;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 0); // Still within 350 ms of last tap!
+    tab5_audio_set_volume(128);
+    now += 349;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 0);
+    now += 1;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 1 && nvsHasVolume && nvsStoredVolume == 128);
+    // Calling flush again does not rewrite unchanged volume.
+    now += 500;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 1);
+
+    // Re-init restores persisted volume (128), and mute (0) also persists cleanly!
+    free(s_evp_pcm);
+    free(s_evp_latest_pcm);
+    hal_audio_init();
+    assert(tab5_audio_get_volume() == 128 && s_audio.volume == 128);
+    tab5_audio_set_volume(0);
+    now += 400;
+    maybe_flush_persisted_volume();
+    assert(nvsSaveCount == 2 && nvsStoredVolume == 0);
+    free(s_evp_pcm);
+    free(s_evp_latest_pcm);
+    hal_audio_init();
+    assert(tab5_audio_get_volume() == 0 && s_audio.volume == 0);
+
+    // Restore 80% (204) and preserve s_evp markers before queue-preemption check.
+    tab5_audio_set_volume(204);
+    s_evp.has_clip = true;
+    s_evp_clip_len = 1234;
+    s_evp_pcm[0] = 42;
 
     // A tone can be in the queue when Review requests playback.
     const int before = M5.Speaker.clipsStarted;
@@ -351,6 +519,9 @@ int main() {
         assert(!tab5_audio_clip_playing() && !tab5_audio_clip_failed());
         assert(M5.Speaker.clipsStarted == before + 1);
     }
+    // Verify speaker SFX volume scales cleanly to 112 at 80% (204).
+    assert(compute_output_volume(false) == 112);
+    assert(compute_output_volume(true) == 204);
     free(s_evp_pcm);
     free(s_evp_latest_pcm);
     puts("Review audio checks passed");

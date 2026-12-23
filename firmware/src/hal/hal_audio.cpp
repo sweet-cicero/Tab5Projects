@@ -11,12 +11,16 @@
  */
 
 #include "hal_internal.h"
+#include "tab5_audio_gain.h"
 #include "tab5_capture.h"
 #include "tab5_accessories.h"
 #include "tab5_fft.h"
 #include "tab5_usb_transfer.h"
 #include "ui_common.h"
 #include <Arduino.h>
+#ifdef ARDUINO
+#include <Preferences.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <ctype.h>
@@ -40,10 +44,13 @@ static constexpr uint32_t REVIEW_CLIP_MAX_SAMPLES = EVP_SAMPLE_RATE * 600u;     
 static constexpr int      REC_BLOCK_FRAMES        = 512;  /* 32 ms stereo DMA block */
 static constexpr int      PLAY_CHUNK_LEN          = 1024; /* 64 ms mono playback block */
 static constexpr int      REVIEW_CHUNK_LEN        = 4096; /* 256 ms Review clip double-buffer block */
-static constexpr int      EVP_MAX_SAVED_LIST = 64;
-static constexpr uint8_t  HP_VOL_NORMAL      = 185u;
-static constexpr uint8_t  HP_VOL_BOOSTED     = 245u;
-static constexpr uint8_t  PI4IOE1_I2C_ADDR   = 0x43u;
+static constexpr int      EVP_MAX_SAVED_LIST      = 64;
+static constexpr uint8_t  PI4IOE1_I2C_ADDR        = 0x43u;
+static constexpr uint32_t VOLUME_SAVE_DEBOUNCE_MS = 350u;
+#ifdef ARDUINO
+static constexpr char     AUDIO_NVS_NAMESPACE[]   = "ghosttrap";
+static constexpr char     AUDIO_NVS_KEY[]         = "audio1";
+#endif
 
 // PlatformIO links the mono samples from generate_boot_audio.js into flash.
 extern const int16_t boot_pcm[] asm("_binary_src_hal_boot_pcm_start");
@@ -100,8 +107,11 @@ static int16_t            s_review_pp[2][REVIEW_CHUNK_LEN];
 static int16_t            s_synth_pp[2][2560];
 static float              s_hann_win[TAB5_AUDIO_WAVEFORM_SAMPLES];
 
-static uint8_t            s_target_volume    = 190;
-static volatile bool      s_volume_dirty     = false;
+static std::atomic<uint8_t>  s_target_volume{audio_gain::kDefaultUserVolume};
+static std::atomic<bool>     s_volume_dirty{false};
+static std::atomic<bool>     s_volume_save_pending{false};
+static std::atomic<uint32_t> s_volume_changed_ms{0};
+static uint8_t               s_persisted_volume = audio_gain::kDefaultUserVolume;
 static volatile bool      s_evp_abort        = false;
 static volatile bool      s_geiger_queued    = false;
 static volatile bool      s_spk_hw_active    = false;
@@ -130,14 +140,58 @@ static inline float next_white_noise(void) {
     return ((float)(int32_t)(x & 0xFFFFu) - 32768.0f) / 32768.0f;
 }
 
-static uint8_t compute_output_volume(bool evp_playback) {
-    if (s_audio.headphones_inserted) {
-        return s_evp.live_hp_monitor ? HP_VOL_BOOSTED : HP_VOL_NORMAL;
+static uint8_t load_persisted_volume(void) {
+#ifdef ARDUINO
+    Preferences prefs;
+    if (prefs.begin(AUDIO_NVS_NAMESPACE, true)) {
+        const uint8_t saved = prefs.getUChar(AUDIO_NVS_KEY, audio_gain::kDefaultUserVolume);
+        prefs.end();
+        return saved;
     }
-    if (evp_playback) {
-        return (s_target_volume < 220u) ? 220u : s_target_volume;
+#elif defined(TAB5_AUDIO_TEST_NVS)
+    uint8_t saved = audio_gain::kDefaultUserVolume;
+    if (tab5_test_nvs_load_volume(&saved)) return saved;
+#endif
+    return audio_gain::kDefaultUserVolume;
+}
+
+static void save_persisted_volume(uint8_t vol) {
+#ifdef ARDUINO
+    Preferences prefs;
+    if (prefs.begin(AUDIO_NVS_NAMESPACE, false)) {
+        prefs.putUChar(AUDIO_NVS_KEY, vol);
+        prefs.end();
     }
-    return s_target_volume;
+#elif defined(TAB5_AUDIO_TEST_NVS)
+    tab5_test_nvs_save_volume(vol);
+#else
+    (void)vol;
+#endif
+}
+
+static void maybe_flush_persisted_volume(void) {
+    if (capture::active() || !s_volume_save_pending.load()) return;
+    const uint32_t changed_ms = s_volume_changed_ms.load();
+    if (static_cast<int32_t>(millis() - changed_ms) < static_cast<int32_t>(VOLUME_SAVE_DEBOUNCE_MS)) return;
+    const uint8_t vol = s_target_volume.load();
+    if (s_volume_changed_ms.load() != changed_ms) return;
+    s_volume_save_pending.store(false);
+    if (s_volume_changed_ms.load() != changed_ms) {
+        s_volume_save_pending.store(true);
+        return;
+    }
+    if (vol != s_persisted_volume) {
+        save_persisted_volume(vol);
+        s_persisted_volume = vol;
+    }
+}
+
+static uint8_t compute_output_volume(bool clip_playback) {
+    return audio_gain::computeSpeakerVolume(
+        s_target_volume.load(),
+        s_audio.headphones_inserted,
+        s_evp.live_hp_monitor,
+        clip_playback);
 }
 
 /* Gate PI4IOE1 P1 (NS4150B 1W speaker amp SPK_EN) OFF whenever 3.5mm headphones (PI4IOE1 P7) are inserted.
@@ -147,7 +201,7 @@ static void apply_speaker_amp_gate_locked(bool spk_running) {
     s_audio.headphones_inserted = hp;
     if (!hp && s_evp.live_hp_monitor) {
         s_evp.live_hp_monitor = false;
-        s_volume_dirty = true;
+        s_volume_dirty.store(true);
     }
     const bool amp_on = spk_running && !hp;
     M5.getIOExpander(0).digitalWrite(1, amp_on);
@@ -157,6 +211,19 @@ static void apply_speaker_amp_gate_locked(bool spk_running) {
         M5.In_I2C.bitOff(PI4IOE1_I2C_ADDR, 0x05, 0b00000010, 400000);
     }
     s_audio.speaker_amp_enabled = amp_on;
+}
+
+static void apply_pending_volume_if_dirty(bool spk_running, bool clip_playback) {
+    if (s_volume_dirty.exchange(false)) {
+        s_audio.volume = s_target_volume.load();
+        if (spk_running) {
+            hal_i2c_lock();
+            apply_speaker_amp_gate_locked(true);
+            M5.Speaker.setVolume(compute_output_volume(clip_playback));
+            hal_i2c_unlock();
+        }
+    }
+    maybe_flush_persisted_volume();
 }
 
 static void compute_spectrum_and_levels(const int16_t mono[TAB5_AUDIO_WAVEFORM_SAMPLES], bool is_mic_input) {
@@ -322,7 +389,7 @@ static void ensure_mic_stopped(bool* io_mic_running) {
     }
 }
 
-static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running, bool evp_playback = false) {
+static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running, bool clip_playback = false) {
     ensure_mic_stopped(io_mic_running);
     if (!*io_spk_running) {
         hal_i2c_lock();
@@ -332,7 +399,7 @@ static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running, b
             *io_spk_running = true;
             s_spk_hw_active = true;
             apply_speaker_amp_gate_locked(true);
-            M5.Speaker.setVolume(compute_output_volume(evp_playback));
+            M5.Speaker.setVolume(compute_output_volume(clip_playback));
         } else {
             s_spk_hw_active = false;
             apply_speaker_amp_gate_locked(false);
@@ -341,7 +408,7 @@ static void ensure_speaker_started(bool* io_spk_running, bool* io_mic_running, b
     } else {
         hal_i2c_lock();
         apply_speaker_amp_gate_locked(true);
-        M5.Speaker.setVolume(compute_output_volume(evp_playback));
+        M5.Speaker.setVolume(compute_output_volume(clip_playback));
         hal_i2c_unlock();
     }
 }
@@ -425,6 +492,7 @@ static void execute_sfx(tab5_sfx_t sfx, float* io_phase) {
             const uint32_t start = millis();
             // The speaker can release the PCM buffer while DMA still holds the last samples.
             while (!audio_cancelled() && millis() - start < 3000u) {
+                apply_pending_volume_if_dirty(true, false);
                 vTaskDelay(pdMS_TO_TICKS(4));
             }
             break;
@@ -873,8 +941,11 @@ static uint32_t stream_microphone(bool* io_mic_running, uint32_t target_samples)
     }
 
     for (;;) {
+        const bool save_due = !capture::active() && s_volume_save_pending.load() &&
+                              (static_cast<int32_t>(millis() - s_volume_changed_ms.load()) >=
+                               static_cast<int32_t>(VOLUME_SAVE_DEBOUNCE_MS));
         const bool more = manual ? (!audio_cancelled() && written + frames < target_samples)
-                                 : (!s_volume_dirty && uxQueueMessagesWaiting(s_audio_queue) == 0);
+                                 : (!s_volume_dirty.load() && !save_due && uxQueueMessagesWaiting(s_audio_queue) == 0);
         const bool queued = more && M5.Mic.record(s_rec_pp[slot ^ 1], frames * 2, EVP_SAMPLE_RATE, true);
         const uint32_t started = millis();
         while (M5.Mic.isRecording() > (queued ? 1u : 0u)) {
@@ -955,21 +1026,16 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
     s_audio.playing_tone = true;
 
     const uint32_t total = s_evp_clip_len;
+    const float clip_gain = audio_gain::computeClipPlaybackGain(s_evp_pcm, total);
     uint32_t src_pos = 0;
     int slot = 0;
 
     while (src_pos < total && !audio_cancelled()) {
-        if (s_volume_dirty) {
-            s_volume_dirty = false;
-            s_audio.volume = s_target_volume;
-            hal_i2c_lock();
-            apply_speaker_amp_gate_locked(true);
-            M5.Speaker.setVolume(compute_output_volume(true));
-            hal_i2c_unlock();
-        }
+        apply_pending_volume_if_dirty(true, true);
         // Channel 0 can hold both buffers. Wait until the speaker releases the older buffer.
         const uint32_t started = millis();
         while (M5.Speaker.isPlaying(0) > 1 && !audio_cancelled()) {
+            apply_pending_volume_if_dirty(true, true);
             if (millis() - started >= 140u) s_evp_abort = true;
             vTaskDelay(pdMS_TO_TICKS(3));
         }
@@ -1010,6 +1076,7 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
         if (out_samples <= 0) break;
 
         if (audio_cancelled()) break;
+        audio_gain::processClipBlock(out, out, static_cast<size_t>(out_samples), clip_gain);
         M5.Speaker.playRaw(out, (size_t)out_samples, EVP_SAMPLE_RATE, false, 1, 0, false);
         feed_mono_visualizer(out, out_samples);
         s_evp.progress_0_1 = (float)src_pos / (float)total;
@@ -1024,6 +1091,7 @@ static void run_evp_playback_job(tab5_evp_mode_t play_mode, bool* io_mic_running
     } else {
         uint32_t drain_t0 = millis();
         while (M5.Speaker.isPlaying() && !audio_cancelled() && (millis() - drain_t0) < 140u) {
+            apply_pending_volume_if_dirty(true, true);
             vTaskDelay(pdMS_TO_TICKS(5));
         }
         s_evp.progress_0_1 = 1.0f;
@@ -1043,36 +1111,23 @@ static bool clip_cancelled() {
 static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk_running) {
     bool failed = false;
     if (!clip_cancelled()) {
-        ensure_speaker_started(spk_running, mic_running, false);
+        ensure_speaker_started(spk_running, mic_running, true);
         failed = !*spk_running;
     }
     if (*spk_running && !clip_cancelled()) {
         s_audio.playing_tone = true;
         const tab5_evp_mode_t play_mode = cmd.evp_mode;
         const uint32_t total = cmd.count;
+        const float clip_gain = audio_gain::computeClipPlaybackGain(cmd.samples, total);
         uint32_t src_pos = 0;
         int slot = 0;
         int last_out_samples = 0;
 
         while (src_pos < total && !failed && !clip_cancelled()) {
-            if (s_volume_dirty) {
-                s_volume_dirty = false;
-                s_audio.volume = s_target_volume;
-                hal_i2c_lock();
-                apply_speaker_amp_gate_locked(true);
-                M5.Speaker.setVolume(compute_output_volume(false));
-                hal_i2c_unlock();
-            }
+            apply_pending_volume_if_dirty(true, true);
             const uint32_t wait_t0 = millis();
             while (M5.Speaker.isPlaying(0) > 1 && !clip_cancelled()) {
-                if (s_volume_dirty) {
-                    s_volume_dirty = false;
-                    s_audio.volume = s_target_volume;
-                    hal_i2c_lock();
-                    apply_speaker_amp_gate_locked(true);
-                    M5.Speaker.setVolume(compute_output_volume(false));
-                    hal_i2c_unlock();
-                }
+                apply_pending_volume_if_dirty(true, true);
                 if (millis() - wait_t0 >= 550u) {
                     failed = true;
                     break;
@@ -1114,6 +1169,7 @@ static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk
             }
             if (out_samples <= 0 || clip_cancelled()) break;
 
+            audio_gain::processClipBlock(out, out, static_cast<size_t>(out_samples), clip_gain);
             if (!M5.Speaker.playRaw(out, (size_t)out_samples, EVP_SAMPLE_RATE, false, 1, 0, slot == 0)) {
                 failed = true;
                 break;
@@ -1131,14 +1187,7 @@ static void run_review_clip(const audio_cmd_t& cmd, bool* mic_running, bool* spk
                 : (uint32_t)(REVIEW_CHUNK_LEN + last_out_samples);
             const uint32_t tail_ms = (max_queued_samples * 1000u + EVP_SAMPLE_RATE - 1) / EVP_SAMPLE_RATE;
             while (!clip_cancelled()) {
-                if (s_volume_dirty) {
-                    s_volume_dirty = false;
-                    s_audio.volume = s_target_volume;
-                    hal_i2c_lock();
-                    apply_speaker_amp_gate_locked(true);
-                    M5.Speaker.setVolume(compute_output_volume(false));
-                    hal_i2c_unlock();
-                }
+                apply_pending_volume_if_dirty(true, true);
                 const uint32_t elapsed = millis() - drain_t0;
                 if (!M5.Speaker.isPlaying()) {
                     // The speaker can release the slot before DMA clocks out the last ~16 ms block.
@@ -1186,16 +1235,7 @@ static void audio_worker_task(void* arg) {
     }
 
     while (true) {
-        if (s_volume_dirty) {
-            s_volume_dirty = false;
-            s_audio.volume = s_target_volume;
-            if (spk_running) {
-                hal_i2c_lock();
-                apply_speaker_amp_gate_locked(true);
-                M5.Speaker.setVolume(compute_output_volume(false));
-                hal_i2c_unlock();
-            }
-        }
+        apply_pending_volume_if_dirty(spk_running, false);
 
         if (xQueueReceive(s_audio_queue, &cmd, 0) == pdTRUE) {
             if (cmd.type == ACMD_REVIEW_CLIP) {
@@ -1236,6 +1276,7 @@ static void audio_worker_task(void* arg) {
                 s_audio.playing_tone = true;
                 do {
                     if (audio_cancelled()) break;
+                    apply_pending_volume_if_dirty(true, false);
                     if (cmd.type == ACMD_GEIGER) {
                         s_geiger_queued = false;
                         play_geiger_click_pcm(cmd.level, geiger_pp++);
@@ -1285,6 +1326,7 @@ void hal_audio_init(void) {
     auto speaker = M5.Speaker.config();
     speaker.task_pinned_core = 0;
     speaker.task_priority = 3;
+    speaker.magnification = audio_gain::kSpeakerMagnification;
     M5.Speaker.config(speaker);
     memset(&s_audio, 0, sizeof(s_audio));
     memset(&s_evp,   0, sizeof(s_evp));
@@ -1304,7 +1346,13 @@ void hal_audio_init(void) {
         memset(s_evp_latest_pcm, 0, EVP_MAX_SAMPLES * sizeof(int16_t));
     }
 
-    s_audio.volume            = s_target_volume;
+    const uint8_t initial_vol = load_persisted_volume();
+    s_target_volume.store(initial_vol);
+    s_persisted_volume = initial_vol;
+    s_volume_dirty.store(false);
+    s_volume_save_pending.store(false);
+    s_volume_changed_ms.store(0);
+    s_audio.volume            = initial_vol;
     s_audio.mic_db            = 32.0f;
 
     s_evp.mode            = TAB5_EVP_IDLE;
@@ -1328,7 +1376,8 @@ void hal_audio_init(void) {
         return;
     }
 
-    Serial.printf("[TAB5-AUDIO] ES7210 Dual-Mic EVP + ES8388 Ghost Synth started (3.5mm HP=%s)\n",
+    Serial.printf("[TAB5-AUDIO] ES7210 Dual-Mic EVP + ES8388 Ghost Synth started (vol=%u mag=%u 3.5mm HP=%s)\n",
+                  (unsigned)initial_vol, (unsigned)audio_gain::kSpeakerMagnification,
                   s_audio.headphones_inserted ? "INSERTED" : "SPEAKER");
 }
 
@@ -1342,11 +1391,11 @@ void hal_audio_update(void) {
         s_audio.headphones_inserted = hp;
         if (!hp && s_evp.live_hp_monitor) {
             s_evp.live_hp_monitor = false;
-            s_volume_dirty = true;
+            s_volume_dirty.store(true);
         }
         if (hp != prev_hp) {
             apply_speaker_amp_gate_locked(s_spk_hw_active);
-            s_volume_dirty = true;
+            s_volume_dirty.store(true);
         }
     }
 }
@@ -1431,13 +1480,15 @@ extern "C" void tab5_audio_play_sfx(tab5_sfx_t sfx) {
 }
 
 extern "C" void tab5_audio_set_volume(uint8_t volume_0_255) {
-    s_target_volume = volume_0_255;
-    s_audio.volume  = volume_0_255;
-    s_volume_dirty  = true;
+    s_target_volume.store(volume_0_255);
+    s_audio.volume = volume_0_255;
+    s_volume_changed_ms.store(millis());
+    s_volume_save_pending.store(true);
+    s_volume_dirty.store(true);
 }
 
 extern "C" uint8_t tab5_audio_get_volume(void) {
-    return s_audio.volume;
+    return s_target_volume.load();
 }
 
 extern "C" void tab5_audio_reset_claps(void) {
@@ -1488,7 +1539,7 @@ extern "C" void tab5_evp_stop(void) {
 
 extern "C" void tab5_evp_set_hp_monitor(bool enabled) {
     s_evp.live_hp_monitor = enabled && s_audio.headphones_inserted;
-    s_volume_dirty = true;
+    s_volume_dirty.store(true);
 }
 
 extern "C" int tab5_evp_saved_count(void) {
